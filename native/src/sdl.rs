@@ -95,6 +95,9 @@ api!(Sdl {
     free_surface: b"SDL_FreeSurface\0" => fn(*mut c_void);
     poll_event: b"SDL_PollEvent\0" => fn(*mut Event) -> c_int;
     get_ticks: b"SDL_GetTicks\0" => fn() -> u32;
+    // LG's SDL: a video window the media server draws into, under this app's (transparent) surface
+    create_exported_window: b"SDL_webOSCreateExportedWindow\0" => fn(c_int) -> *const c_char;
+    set_exported_window: b"SDL_webOSSetExportedWindow\0" => fn(*const c_char, *const Rect, *const Rect) -> c_int;
 });
 
 api!(Ttf {
