@@ -95,13 +95,17 @@ pub enum Action {
 #[derive(Default)]
 pub struct LiveState {
     pub channels: Vec<Channel>,
-    /// The channel playing (or to play when Live opens)
+    /// The channel playing (or to play when Live opens). The live data and stream are `views/livehub.rs`'s now.
+    #[allow(dead_code)]
     pub index: usize,
     pub status: Status,
     /// Fetching the channels failed (shown in Live)
     pub error: String,
     /// Commands for the media server (a player view sends its own: PlayVod, Seek, Stop)
     pub media: Option<MediaHandle>,
+    /// Where the video window shows on screen, x y w h (the Live preview box); all zero: full screen. A view
+    /// sets it, the shell moves the exported window when it changed (`SDL_webOSSetExportedWindow`)
+    pub video: std::cell::Cell<[i32; 4]>,
 }
 
 pub struct Ctx<'a> {

@@ -127,6 +127,11 @@ impl Gfx {
         }
     }
 
+    /// Drawing is cut off outside r until the next call with None (a scrolling strip: the guide's window, the shelf)
+    pub fn clip(&mut self, r: Option<Rect>) {
+        unsafe { (self.sdl.set_clip_rect)(self.ren, r.as_ref().map_or(std::ptr::null(), |r| r as *const Rect)) };
+    }
+
     pub fn fill(&mut self, r: Rect, c: Color) {
         if c.a == 0 || r.w <= 0 || r.h <= 0 {
             return;

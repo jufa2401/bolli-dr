@@ -86,6 +86,7 @@ api!(Sdl {
     set_draw_color: b"SDL_SetRenderDrawColor\0" => fn(*mut c_void, u8, u8, u8, u8) -> c_int;
     set_draw_blend_mode: b"SDL_SetRenderDrawBlendMode\0" => fn(*mut c_void, c_int) -> c_int;
     clear: b"SDL_RenderClear\0" => fn(*mut c_void) -> c_int;
+    set_clip_rect: b"SDL_RenderSetClipRect\0" => fn(*mut c_void, *const Rect) -> c_int;
     fill_rect: b"SDL_RenderFillRect\0" => fn(*mut c_void, *const Rect) -> c_int;
     copy: b"SDL_RenderCopy\0" => fn(*mut c_void, *mut c_void, *const Rect, *const Rect) -> c_int;
     present: b"SDL_RenderPresent\0" => fn(*mut c_void);

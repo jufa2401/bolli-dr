@@ -279,6 +279,9 @@ pub struct VodPlayerView {
     item: Item,
     /// The title's season: what comes after an episode when DR does not say
     playlist: Vec<Item>,
+    /// A pending start position for the title (seconds): "Se fra start" on a live programme starts at 0 whatever
+    /// the resume store says
+    start_at: Option<f64>,
     base: Instant,
     now_ms: u64,
     started: bool,
@@ -338,6 +341,7 @@ impl VodPlayerView {
         VodPlayerView {
             item,
             playlist,
+            start_at: None,
             base: Instant::now(),
             now_ms: 0,
             started: false,
@@ -381,6 +385,12 @@ impl VodPlayerView {
             report_jobs: Vec::new(),
             seen: String::new(),
         }
+    }
+
+    /// Starts the title at `seconds` instead of where it was left (the live channel's "Se fra start": 0)
+    pub fn starting_at(mut self, seconds: f64) -> VodPlayerView {
+        self.start_at = Some(seconds);
+        self
     }
 
     fn tick_clock(&mut self, ctx: &Ctx) {
@@ -581,6 +591,7 @@ impl VodPlayerView {
             line,
             quality: osd::quality_tag(st.height, st.frame_rate),
             message: self.problem.clone(),
+            ..Default::default()
         }
     }
 
@@ -775,7 +786,7 @@ impl View for VodPlayerView {
         if !self.started {
             self.started = true;
             let item = self.item.clone();
-            self.begin(ctx, item, None, false);
+            self.begin(ctx, item, self.start_at, false);
         }
     }
 
