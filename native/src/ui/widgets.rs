@@ -49,6 +49,11 @@ impl ButtonRow {
         self.active = active;
     }
 
+    /// The focused button
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
     /// Left/Right: stops at the ends
     pub fn move_by(&mut self, delta: i32) {
         if !self.labels.is_empty() {

@@ -2,6 +2,8 @@
 //! pushed screens over the current section, the focus between menu and screen, and live playback, which runs
 //! exactly while the Live section is in front. Back pops a pushed screen, then returns to Forside, then exits.
 
+use crate::api::account::PersonalEvent;
+use crate::api::auth::{KeepAlive, text as login_text};
 use crate::api::catalog::{Item, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
@@ -13,9 +15,15 @@ use crate::ui::images::Images;
 use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, LiveState, View};
-use crate::views::{detail::DetailView, grid::GridView, live::LiveView, page::PageView, player::VodPlayerView, soon::SoonView};
+use crate::views::{
+    account::AccountView, detail::DetailView, grid::GridView, live::LiveView, page::PageView, player::VodPlayerView, settings::SettingsView,
+    soon::SoonView,
+};
+use crate::{playstate, session, settings::Effect};
 use std::collections::HashMap;
 use std::ffi::CString;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -85,12 +93,32 @@ pub struct App {
     playing: Option<usize>,
     toast: Option<(String, Instant)>,
     quit: bool,
+    /// Changes of the user's lists, of the login (main.ts `loginChanged`, `listChanged`, `refreshPersonal`)
+    events: Receiver<PersonalEvent>,
+    /// DR ended the login (told from a worker thread)
+    login_ended: Arc<AtomicBool>,
+    /// Renews the login now and every hour while the app runs
+    _keep_alive: KeepAlive,
 }
 
 impl App {
     fn new(env: &mut Env, media: Media) -> App {
         let sections = SECTIONS.iter().map(|&(id, label)| Section { id, label }).collect();
         let channels = env.jobs.run(|net: &Net| dr::channels(net));
+        // The store, the saved login and the settings, at start; a login stays until the user logs out
+        let services = session::init();
+        let login_ended = Arc::new(AtomicBool::new(false));
+        {
+            let (flag, account) = (login_ended.clone(), services.account.clone());
+            services.auth.on_login_ended(move || {
+                flag.store(true, Ordering::SeqCst);
+                account.login_changed();
+            });
+        }
+        if services.auth.is_logged_in() {
+            // DR's positions into the resume store
+            let _ = env.jobs.run(|_| playstate::sync_watched());
+        }
         let mut app = App {
             sections: HashMap::new(),
             current: "forside",
@@ -105,6 +133,9 @@ impl App {
             playing: None,
             toast: None,
             quit: false,
+            events: services.account.subscribe(),
+            login_ended,
+            _keep_alive: services.auth.keep_alive(),
         };
         app.live.media = Some(app.media.handle());
         app.switch_section(env, "forside");
@@ -119,8 +150,8 @@ impl App {
                 "live" => Box::new(LiveView::new()),
                 "guide" => Box::new(SoonView::new("Guide")),
                 "soeg" => Box::new(SoonView::new("Søg")),
-                "konto" => Box::new(SoonView::new("Konto")),
-                _ => Box::new(SoonView::new("Indstillinger")),
+                "konto" => Box::new(AccountView::new()),
+                _ => Box::new(SettingsView::new()),
             }
         })
     }
@@ -364,6 +395,15 @@ impl App {
                         self.sync_video();
                     }
                     Action::Toast(t) => self.show_toast(&t),
+                    Action::Setting(effect) => match effect {
+                        // The Live section is built again as Indstillinger says (the guide or the channel list)
+                        Effect::RebuildLive => {
+                            self.sections.remove("live");
+                        }
+                        Effect::Reload => self.rebuild_catalogue(env),
+                        Effect::ApplyRemote | Effect::None => {}
+                    },
+                    Action::ShowRemote => self.show_toast("Fjernbetjeningen vises snart."),
                 }
             }
             self.update_menu();
@@ -371,7 +411,67 @@ impl App {
         }
     }
 
+    /// Every screen alive: the stack's and the sections built so far
+    fn each_view(&mut self, env: &mut Env, mut call: impl FnMut(&mut dyn View, &mut Ctx)) {
+        let live = &self.live;
+        for v in self.stack.iter_mut() {
+            call(&mut **v, ctx!(env, live));
+        }
+        for v in self.sections.values_mut() {
+            call(&mut **v, ctx!(env, live));
+        }
+    }
+
+    /// Logged in or out: DR sends other pages (the personal rows), so what was fetched is forgotten and Forside is
+    /// built again; Live and the screens on the stack stay (main.ts `loginChanged`)
+    fn login_changed(&mut self, env: &mut Env) {
+        crate::api::cache::cache().clear();
+        playstate::playback_cache().clear();
+        if session::logged_in() {
+            let _ = env.jobs.run(|_| playstate::sync_watched());
+        }
+        self.rebuild_catalogue(env);
+    }
+
+    fn rebuild_catalogue(&mut self, env: &mut Env) {
+        if let Some(mut old) = self.sections.remove("forside") {
+            old.hide(ctx!(env, &self.live));
+        }
+        if self.current == "forside" {
+            // (Built at once: Back from a pushed screen finds it)
+            self.section("forside");
+            if self.stack.is_empty() {
+                if let Some(v) = self.sections.get_mut("forside") {
+                    v.show(ctx!(env, &self.live));
+                }
+            }
+        }
+        env.redraw_until = env.redraw_until.max(Instant::now() + Duration::from_millis(300));
+    }
+
+    /// What the account tells: lists changed, watching done, the login changed
+    fn personal(&mut self, env: &mut Env) {
+        while let Ok(event) = self.events.try_recv() {
+            match event {
+                PersonalEvent::ListChanged(c) => {
+                    let change = session::list_change(&c);
+                    self.each_view(env, |v, ctx| v.list_changed(ctx, &change));
+                }
+                PersonalEvent::RefreshPersonal => {
+                    let _ = env.jobs.run(|_| playstate::sync_watched());
+                    self.each_view(env, |v, ctx| v.refresh_personal(ctx));
+                }
+                PersonalEvent::LoginChanged => self.login_changed(env),
+            }
+            env.redraw_until = env.redraw_until.max(Instant::now() + Duration::from_millis(400));
+        }
+        if self.login_ended.swap(false, Ordering::SeqCst) {
+            self.show_toast(login_text::ENDED);
+        }
+    }
+
     fn update(&mut self, env: &mut Env) {
+        self.personal(env);
         match self.channels.poll() {
             Some(Ok(c)) => {
                 crate::log(&format!("channels: {}", c.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join(", ")));

@@ -23,6 +23,9 @@ pub enum Key {
     ChUp,
     ChDown,
     Digit(u8),
+    /// LIST, next to 0: puts the tile on Min liste (its scancode is not measured yet: `from_sdl` does not give it)
+    #[allow(dead_code)]
+    List,
     Red,
     Green,
     Yellow,
@@ -89,6 +92,10 @@ pub enum Action {
     /// Live channel by its index in the channel list (zap)
     Zap(usize),
     Toast(String),
+    /// A setting was changed in Indstillinger: what the app must do about it
+    Setting(crate::settings::Effect),
+    /// Indstillinger › Fjernbetjening › "Vis fjernbetjeningen": the key help
+    ShowRemote,
 }
 
 /// The live channels and the media server's state, owned by the app (the Live section shows them)
@@ -168,6 +175,10 @@ pub trait View {
     fn path(&self) -> Option<&str> {
         None
     }
+    /// One of the user's lists (Min liste, Se videre) changed on some screen: the tile comes or goes here too
+    fn list_changed(&mut self, _ctx: &mut Ctx, _change: &crate::session::ListChange) {}
+    /// After watching: the user's own rows ("Se videre") are fetched again
+    fn refresh_personal(&mut self, _ctx: &mut Ctx) {}
     /// OK on a screen whose content failed: try again (false if it had not failed)
     fn retry(&mut self, _ctx: &mut Ctx) -> bool {
         false

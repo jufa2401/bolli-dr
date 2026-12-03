@@ -3,13 +3,15 @@
 //! it has loaded); rows below load as they come near the screen. The focused row's top lands at SCROLL_TOP while
 //! the menu slides away; at the top the page rests.
 
-use crate::api::catalog::{self, Item, Page, RowKind};
+use crate::api::catalog::{self, Item, Page, RowKind, Source, UserList};
 use crate::jobs::Pending;
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, scaled, white};
 use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::session::ListChange;
+use crate::views::personal::ListActions;
 use std::time::{Duration, Instant};
 
 const HERO_ADVANCE: Duration = Duration::from_secs(6);
@@ -185,6 +187,8 @@ pub struct PageView {
     has_focus: bool,
     shown: bool,
     offset: Anim,
+    /// LIST and 0 on tiles of the user's lists
+    actions: ListActions,
 }
 
 impl PageView {
@@ -201,6 +205,7 @@ impl PageView {
             has_focus: true,
             shown: false,
             offset: Anim::new(0.0),
+            actions: ListActions::default(),
         }
     }
 
@@ -307,6 +312,7 @@ impl View for PageView {
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
+        self.actions.update(ctx);
         match self.pending.poll() {
             Some(Ok(page)) => {
                 crate::log(&format!("page {}: {} rows", self.path, page.rows.len()));
@@ -406,7 +412,48 @@ impl View for PageView {
                 }
                 true
             }
+            // 0 on a tile of Se videre / Min liste removes it (asks first)
+            Key::Digit(0) => {
+                let Some(row) = self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0) else { return false };
+                let (item, list) = (row.focused().cloned(), row.data.list);
+                item.is_some_and(|it| self.actions.remove_key(ctx, &it, list))
+            }
+            Key::List => self.focused_item().is_some_and(|it| self.actions.list_key(ctx, &it)),
             _ => false,
+        }
+    }
+
+    /// One of the user's lists changed (here or elsewhere): the tile comes or goes in its rows, a row that empties
+    /// is hidden and one that fills shows
+    fn list_changed(&mut self, ctx: &mut Ctx, change: &ListChange) {
+        let mut changed = false;
+        for r in &mut self.rows {
+            if r.data.list == Some(change.list) {
+                changed |= if change.index < 0 { r.remove(&change.item.id) } else { r.insert(change.item.clone(), change.index as usize) };
+            }
+        }
+        if changed {
+            self.relayout();
+            ctx.animate(Duration::from_millis(300));
+        }
+    }
+
+    /// After watching: "Se videre" and "Se igen" are fetched again, shown or not (Min liste stays as it is). The
+    /// tiles that changed are replaced in place; a row that had emptied is shown again until it turns out empty
+    fn refresh_personal(&mut self, ctx: &mut Ctx) {
+        let mut shown_again = false;
+        for r in &mut self.rows {
+            if r.data.source != Source::User || r.data.list == Some(UserList::Bookmarks) {
+                continue;
+            }
+            if r.loaded && !r.items.is_empty() {
+                r.refresh(ctx);
+            } else if r.empty() && r.reset() {
+                shown_again = true;
+            }
+        }
+        if shown_again {
+            self.relayout();
         }
     }
 

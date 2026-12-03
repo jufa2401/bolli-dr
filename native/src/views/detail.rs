@@ -4,8 +4,9 @@
 //! Left/Right within one. Resting focus fetches ahead: on Afspil or an episode, the playback info (so OK starts
 //! at once); on the season tabs, the page of the season chosen (once the focus rests).
 //!
-//! Not yet (account phase): "Log ind for at afspille" (playing needs no login here), LIST adds to "Min liste",
-//! a held OK's panel.
+//! Min liste: LIST adds the focused title (the page's own on the buttons), and a button next to Afspil does the same
+//! (the LG remote's LIST key has no measured scancode yet). Not yet: "Log ind for at afspille" (playing needs no
+//! login here), a held OK's panel.
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
 use crate::session::LoginSession;
@@ -18,6 +19,7 @@ use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::{BUTTON_H, ButtonRow};
 use crate::views::page::LoadStatus;
+use crate::views::personal::{ListActions, ListPlan, plan_list_key};
 use crate::views::player::VodPlayerView;
 use crate::vod;
 use std::time::{Duration, Instant};
@@ -240,7 +242,14 @@ pub struct DetailView {
     prepare_job: Pending<()>,
     prefetch_seasons: Vec<Pending<()>>,
     started: bool,
+    /// LIST, and the button next to Afspil: put it on Min liste
+    actions: ListActions,
+    /// The button that adds to Min liste (None: the page's item cannot go there)
+    list_button: Option<usize>,
 }
+
+/// What the Min liste button says (the held-OK panel's label in the web app)
+const LIST_LABEL: &str = "Tilføj til Min liste";
 
 impl DetailView {
     pub fn new(path: &str) -> DetailView {
@@ -269,6 +278,17 @@ impl DetailView {
             prepare_job: Pending::none(),
             prefetch_seasons: Vec::new(),
             started: false,
+            actions: ListActions::default(),
+            list_button: None,
+        }
+    }
+
+    /// What LIST acts on: the focused tile of an episode or page row, else the page's own item
+    fn list_target(&self) -> Option<Item> {
+        match self.zone {
+            Zone::Episodes => self.episodes.as_ref().and_then(|e| e.focused().cloned()),
+            Zone::Row(i) => self.rows.get(i).and_then(|r| r.focused().cloned()),
+            _ => self.item.clone(),
         }
     }
 
@@ -298,6 +318,10 @@ impl DetailView {
         if let Some(first) = &first {
             self.buttons.add(&play_label(self.season, first));
         }
+        self.list_button = (plan_list_key(&item, true) != ListPlan::Ignore).then(|| {
+            self.buttons.add(LIST_LABEL);
+            usize::from(first.is_some())
+        });
         self.play_target = first;
         if page.seasons.len() > 1 {
             let widths: Vec<i32> = page.seasons.iter().map(|s| ctx.gfx.measure(F_SEASON, &format!("Sæson {}", s.number))).collect();
@@ -432,6 +456,7 @@ impl View for DetailView {
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
+        self.actions.update(ctx);
         match self.pending.poll() {
             Some(Ok(page)) => {
                 crate::log(&format!("detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len()));
@@ -580,7 +605,11 @@ impl View for DetailView {
             Key::Ok => {
                 match self.zone {
                     Zone::Buttons => {
-                        if let Some(t) = self.play_target.clone() {
+                        if self.list_button == Some(self.buttons.index()) {
+                            if let Some(it) = self.item.clone() {
+                                self.actions.list_key(ctx, &it);
+                            }
+                        } else if let Some(t) = self.play_target.clone() {
                             self.play(ctx, t);
                         }
                     }
@@ -599,6 +628,7 @@ impl View for DetailView {
                 }
                 true
             }
+            Key::List => self.list_target().is_some_and(|it| self.actions.list_key(ctx, &it)),
             _ => false,
         }
     }
