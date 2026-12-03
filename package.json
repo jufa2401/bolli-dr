@@ -2,14 +2,15 @@
   "name": "bolli-dr",
   "version": "0.9.84",
   "private": true,
-  "description": "A fast DR app for LG webOS TVs, Android TV and Google TV",
+  "description": "A fast DR app for LG webOS TVs (webOS 5+ in this fork), Android TV and Google TV",
   "license": "GPL-3.0-only",
   "scripts": {
-    "build": "node build.mjs"
+    "build": "bun build.mjs",
+    "check": "tsrs -p . --noEmit --fast"
   },
   "devDependencies": {
     "acorn": "8.14.0",
     "rollup": "4.24.0",
-    "typescript": "5.6.3"
+    "tsrs": "7.1.0-beta.tsrs9"
   }
 }
