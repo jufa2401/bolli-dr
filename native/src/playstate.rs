@@ -7,7 +7,7 @@
 //! (`sync_watched`, on a worker); positions are reported to DR with the login (`report_to_dr`).
 
 use crate::api::account::PersonalEvent;
-use crate::api::playback::{Latest, PlaybackCache, Wishes};
+use crate::api::playback::{Access, Latest, PlaybackCache, Wishes};
 use crate::api::store::Store;
 use crate::net::Net;
 use crate::session;
@@ -162,6 +162,31 @@ pub fn wishes() -> Wishes {
     wishes_of(&session::settings())
 }
 
+/// The same wishes in the live player's own types (`live::player::Wishes`), for the Live screen
+pub fn live_wishes() -> crate::live::player::Wishes {
+    use crate::live::player as live;
+    let w = wishes();
+    live::Wishes {
+        subtitles: match w.subtitles {
+            crate::api::playback::Subtitles::Off => live::Subtitles::Off,
+            crate::api::playback::Subtitles::Foreign => live::Subtitles::Foreign,
+            crate::api::playback::Subtitles::All => live::Subtitles::All,
+        },
+        access: match w.access {
+            Access::Off => live::Access::Off,
+            Access::Spoken => live::Access::Spoken,
+            Access::Described => live::Access::Described,
+            Access::Signed => live::Access::Signed,
+            Access::Syn => live::Access::Syn,
+        },
+        latest: match w.latest {
+            Latest::Subtitles => live::Latest::Subtitles,
+            Latest::Access => live::Latest::Access,
+        },
+        quality_height: w.quality.max_height(),
+    }
+}
+
 /// Changes the wishes (a player menu's choice) and saves them
 pub fn change_wishes(f: impl FnOnce(&mut Wishes)) {
     let s = session::settings();
@@ -225,7 +250,10 @@ pub fn sync_watched() -> Result<usize, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::playback::{Access, Quality, Subtitles};
+    use crate::api::playback::{Quality, Subtitles};
+
+    /// The tests that change the process's one set of wishes run one at a time
+    static GLOBAL: Mutex<()> = Mutex::new(());
 
     fn w(position: f64, fully: bool) -> Watched {
         Watched { position, is_fully_watched: fully }
@@ -303,6 +331,7 @@ mod tests {
 
     #[test]
     fn the_global_wishes_follow_the_settings() {
+        let _one = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
         // (Before init the settings are in memory, shared by the process)
         change_wishes(|w| w.wish_subtitles(Subtitles::All));
         change_wishes(|w| w.wish_access(Access::Described));
@@ -310,6 +339,21 @@ mod tests {
         assert_eq!((got.subtitles, got.access), (Subtitles::All, Access::Described));
         change_wishes(|w| *w = Wishes::default());
         assert_eq!(wishes(), Wishes::default());
+    }
+
+    #[test]
+    fn the_live_player_gets_the_same_wishes() {
+        let _one = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::live::player as live;
+        let settings = Settings::new(Arc::new(Store::in_memory()));
+        settings.wish_quality(settings::Quality::P540);
+        settings.wish_subtitles(settings::Subtitles::All);
+        settings.wish_access(settings::Access::Syn);
+        // (The global ones follow the process's in-memory settings: set the same there)
+        change_wishes(|w| *w = wishes_of(&settings));
+        let l = live_wishes();
+        assert_eq!((l.subtitles, l.access, l.latest, l.quality_height), (live::Subtitles::All, live::Access::Syn, live::Latest::Access, 540));
+        change_wishes(|w| *w = Wishes::default());
     }
 
     #[test]
