@@ -194,6 +194,25 @@ impl View for LivePlayerView {
         self.show_osd(ctx, false);
     }
 
+    /// Back in front after the background: the channel starts again at the live edge (the app stopped the stream)
+    fn foreground(&mut self, ctx: &mut Ctx) {
+        self.tick_clock(ctx);
+        let n = self.hub.borrow().data.channels.len();
+        if n > 0 {
+            self.hub.borrow_mut().tune(ctx, self.index % n);
+        }
+        self.show_osd(ctx, false);
+    }
+
+    /// The internet is back: a channel given up on tries again (live-player.ts `onNetwork` → `retry`)
+    fn network_back(&mut self, ctx: &mut Ctx) {
+        if self.hub.borrow().tuner.gave_up {
+            self.hub.borrow_mut().retune(ctx, self.index);
+            self.tick_clock(ctx);
+            self.show_osd(ctx, false);
+        }
+    }
+
     /// Leaving: the Live screen comes back on this channel. The stream is left to the shell (it stops it unless the
     /// screen under keeps it as its preview)
     fn hide(&mut self, _ctx: &mut Ctx) {

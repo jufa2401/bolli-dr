@@ -314,6 +314,12 @@ impl LiveHub {
         }
     }
 
+    /// The half-minute tick comes at the next update (the app is back in front, or the internet is): clock, texts and
+    /// the schedules when they are due
+    pub fn tick_now(&mut self) {
+        self.next_tick = 0;
+    }
+
     /// Schedules for the channels, on a worker (one at a time)
     fn refresh(&mut self, jobs: &Jobs, now: i64) {
         if self.schedules.waiting() {
