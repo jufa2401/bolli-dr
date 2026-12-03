@@ -28,9 +28,19 @@ land on the TV, with the commit that did it.
 - [x] Image loading + cache (tile artwork), async with placeholders (80e87ee, b5ac009; pending TV test)
 - [x] Section menu (Forside, Live, Guide, Søg, Konto, Indstillinger) — `main.ts` `section/switchSection` (e368c6f;
   Guide/Søg/Konto/Indstillinger say "Kommer snart."; pending TV test)
-- [ ] Key help overlay (`dr/ui/keyhelp.ts`), colour keys (`colourKeys`, `applyRemote`)
-- [ ] Toasts / status (`ui/status.ts`), network-down handling (`core/network.ts`)
-- [ ] Screensaver (`core/screensaver.ts`)
+- [x] Key help overlay (`dr/ui/keyhelp.ts`: `ui/keyhelp.rs` draws `misc::keyhelp::HelpContent`, both remotes) and colour keys / key
+  routing (`App::route_global` = `route` of main.ts up to the panel: colour keys off, help takes keys, GUIDE, red = fresh start,
+  green = Mit indhold (`/mit-indhold` key page; logged out: the Konto section, TODO log in then on), yellow = Søg, 8/9 =
+  Dokumentar / Nyheder key pages) (d2d1421; pending TV test). Not yet: the GUIDE and LIST scancodes (unmeasured: add arms to
+  `Key::from_sdl` once `tv keys` shows them, until then the help opens via `Action::KeyHelp` only), a held OK (needs key-up
+  events), `applyRemote`/Settings (settings phase), the info panel (account phase)
+- [x] Toasts (`misc::toasts::Toast`, single slot 3.5 s, frosted look as `#toast`; `ctx.toast` / `Action::Toast`) and network-down handling
+  (`shell.rs` system thread subscribes `com.palm.connectionmanager/getStatus` + 2 s recheck while offline; "Ingen
+  internetforbindelse" screen over the app, Back leaves; online again refetches the channels) (d2d1421; pending TV test: whether the
+  app's bus name may call the connection manager, see the `net:` log lines). Not yet: `StatusBoard` retry on network back (views keep
+  their own `LoadStatus`), `visible()` recheck on app unhide
+- [x] Screensaver (`core/screensaver.ts`): `shell.rs` registers `registerScreenSaverRequest` under a unique client name and answers
+  each request `ack = !watching` (watching = media status "spiller"), cancels on exit (d2d1421; pending TV test: `screensaver:` log lines)
 - [ ] Hide/unhide app (relaunch keeps state), `freshStart`
 
 ### Pages (`dr/views/page.ts`, `grid.ts`, `api/catalog.ts`, `api/cache.ts`)
@@ -75,7 +85,10 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
 - [ ] Guide (EPG grid), open programme / event from guide
 
 ### Search (`views/search.ts`)
-- [ ] On-screen keyboard, `/v2/search?`, results rows
+- [x] On-screen keyboard (æøå, Slet/Ryd/Mellemrum), query line, debounced `/v2/search?` on a worker, A–Å letter row before two
+  characters, results as rows (Serier / Film / Programmer og afsnit), status texts, OK opens via `Action::Open` (`views/search.rs`,
+  d2d1421; pending TV test). Not yet: LIST on a result (logged in: toast "Min liste kommer snart.", wire `Account::list_key` in the
+  account phase), held OK, voice (the TV cannot listen)
 
 ### Account (`api/auth.ts`, `views/account.ts`, `ui/qr.ts`)
 - [ ] Device login: `/device/authorize`, QR code + code, poll `/token`, `/authorization/exchange|refresh`
@@ -128,6 +141,9 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation.
 - **Play state**: `playstate.rs`: the user's wishes (subtitles, access, quality; in memory, TODO settings/`store.rs`), the resume
   store, the playback cache, `report_to_dr`.
+- **Shell pieces** (`src/shell.rs`, `ui/keyhelp.rs`, `ui/overlays.rs`): `ctx.toast(text)` raises the single-slot toast (also from
+  players); `Action::KeyHelp` opens the key help (Indstillinger › Fjernbetjening); `shell::logged_in()` reads the saved session;
+  `views::search::searcher().clear()` on login/logout; `Key::misc()` maps the shell's key to `misc::keymap::Key`.
 - **Live**: `ctx.live` (`LiveState`: channels, index, the media server's `Status`). The shell plays while the Live
   section is in front (`App::sync_video`) and sends `Cmd::Stop` when it is left; a full-screen player for other
   sections would extend `sync_video`.
