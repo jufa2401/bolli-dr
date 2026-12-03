@@ -101,6 +101,15 @@ impl RowView {
         }
     }
 
+    /// Focus tile `index` at once, the strip scrolled to it without animation (a season's row starts at its episode)
+    pub fn set_focus(&mut self, ctx: &mut Ctx, index: usize) {
+        if index < self.items.len() {
+            self.focus = index;
+            self.measure(ctx);
+            self.offset.jump(self.scroll_for(index) as f32);
+        }
+    }
+
     pub fn set_active(&mut self, active: bool) {
         if active != self.active {
             self.active = active;

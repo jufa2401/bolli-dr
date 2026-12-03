@@ -21,6 +21,7 @@ mod ndl;
 mod net;
 #[allow(dead_code)]
 mod player;
+mod playstate;
 mod sdl;
 #[allow(dead_code)]
 mod subtitles;

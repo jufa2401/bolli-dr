@@ -188,7 +188,21 @@ pub struct Media {
     thread: Option<JoinHandle<()>>,
 }
 
+/// A way to send commands that views hold (the same queue as `Media::send`, so the order is kept)
+#[derive(Clone)]
+pub struct MediaHandle(Sender<Cmd>);
+
+impl MediaHandle {
+    pub fn send(&self, cmd: Cmd) {
+        let _ = self.0.send(cmd);
+    }
+}
+
 impl Media {
+    pub fn handle(&self) -> MediaHandle {
+        MediaHandle(self.tx.clone())
+    }
+
     pub fn spawn(app_id: String, window_id: String, net: Net) -> Media {
         let (tx, rx) = mpsc::channel();
         let status = Arc::new(Mutex::new(Status { state: "starter".into(), ..Default::default() }));

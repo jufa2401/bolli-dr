@@ -7,7 +7,7 @@ use super::images::Images;
 use crate::api::catalog::Item;
 use crate::dr::Channel;
 use crate::jobs::Jobs;
-use crate::media::Status;
+use crate::media::{Cmd, MediaHandle, Status};
 use std::time::{Duration, Instant};
 
 /// The remote's keys (SDL scancodes measured on the CX; LG's SDL event layout: src/sdl.rs)
@@ -78,7 +78,7 @@ impl Key {
 }
 
 /// What a view asks the app shell to do (handled after the key or frame)
-#[allow(dead_code)] // Push, Back, Toast: for the screens of later phases (detail, account, settings)
+#[allow(dead_code)] // Toast: for the screens of later phases (account, settings)
 pub enum Action {
     /// OK on a tile: a "Se alle" grid, a channel, a link's page, a programme (main.ts openItem)
     Open(Item),
@@ -100,6 +100,8 @@ pub struct LiveState {
     pub status: Status,
     /// Fetching the channels failed (shown in Live)
     pub error: String,
+    /// Commands for the media server (a player view sends its own: PlayVod, Seek, Stop)
+    pub media: Option<MediaHandle>,
 }
 
 pub struct Ctx<'a> {
@@ -116,6 +118,13 @@ pub struct Ctx<'a> {
 impl Ctx<'_> {
     pub fn act(&mut self, a: Action) {
         self.actions.push(a);
+    }
+
+    /// A command for the TV's media server, sent at once (the shell's own live commands go through the same queue)
+    pub fn media(&self, cmd: Cmd) {
+        if let Some(m) = &self.live.media {
+            m.send(cmd);
+        }
     }
 
     #[allow(dead_code)]
@@ -154,6 +163,10 @@ pub trait View {
     /// The video plane shows through (the surface is cleared transparent under this view)
     fn transparent(&self) -> bool {
         false
+    }
+    /// The catalogue path a detail screen shows (the shell does not open one that is already in front)
+    fn path(&self) -> Option<&str> {
+        None
     }
     /// OK on a screen whose content failed: try again (false if it had not failed)
     fn retry(&mut self, _ctx: &mut Ctx) -> bool {

@@ -396,6 +396,11 @@ pub fn get_page(net: &Net, path: &str) -> Result<Page, String> {
     cache().cached(&page_url(path), PAGE_TTL, |raw: Value| to_page(&raw), |url| load_json(net, url))
 }
 
+/// A page already in the cache (a season whose tab is chosen shows at once)
+pub fn page_kept(path: &str) -> bool {
+    cache().is_kept(&page_url(path), PAGE_TTL)
+}
+
 fn get_list(net: &Net, url: &str) -> Result<Vec<Item>, String> {
     cache().cached(url, PAGE_TTL, |raw: Value| map_items(&raw["items"]), |url| load_json(net, url))
 }
@@ -508,7 +513,6 @@ pub fn opens_detail(item: &Item) -> bool {
 }
 
 /// "58 min" / "1 t 29 min" / "1 t" (detail pages, the player)
-#[allow(dead_code)]
 pub fn format_duration(seconds: u32) -> String {
     if seconds == 0 {
         return String::new();
@@ -521,6 +525,33 @@ pub fn format_duration(seconds: u32) -> String {
     } else {
         format!("{} t", min / 60)
     }
+}
+
+pub fn next_url(id: &str) -> String {
+    format!("{API}/items/{id}/next?{SHORT}")
+}
+
+pub fn related_url(id: &str) -> String {
+    format!("{API}/items/{id}/related?{SHORT}")
+}
+
+/// DR's answer to `next`: `{"next": {item}}`; an empty body, or none, after a film, a single programme or a
+/// series' last episode
+pub fn parse_next(body: &str) -> Option<Item> {
+    let raw: Value = serde_json::from_str(body.trim()).ok()?;
+    raw.get("next").filter(|n| n.is_object()).map(to_item)
+}
+
+/// What DR plays after an item (the next episode, also into the next season). The web app asks with the profile's
+/// token; DR answers the same without one (checked live), so this works logged out. None: nothing comes after.
+pub fn get_next(net: &Net, id: &str) -> Result<Option<Item>, String> {
+    Ok(parse_next(&net.text(&next_url(id))?))
+}
+
+/// DR's "Du vil måske også kunne lide" for an item. DR answers 401 without a login: an Err until the account
+/// phase swaps in the login's host and token.
+pub fn get_related(net: &Net, id: &str) -> Result<Vec<Item>, String> {
+    get_list(net, &related_url(id))
 }
 
 fn set_param(url: &str, name: &str, value: &str) -> String {
@@ -714,6 +745,16 @@ mod tests {
         it.kind = "program".into();
         it.path = "/kanal/dr1_20875".into();
         assert!(!opens_detail(&it));
+    }
+
+    #[test]
+    fn next_and_related() {
+        assert_eq!(next_url("622108"), format!("{API}/items/622108/next?{SHORT}"));
+        assert!(related_url("1").contains("/items/1/related?"));
+        let it = parse_next(&json!({"sourceItemId": "1", "next": {"id": 2, "type": "episode", "title": "Næste", "path": "/episode/n_2"}}).to_string()).unwrap();
+        assert_eq!((it.id.as_str(), it.kind.as_str(), it.title.as_str()), ("2", "episode", "Næste"));
+        // The last episode: an empty body, or no "next"
+        assert!(parse_next("").is_none() && parse_next("  \n").is_none() && parse_next("{}").is_none() && parse_next("null").is_none());
     }
 
     #[test]

@@ -54,9 +54,9 @@ choice.subtitles    // Subtitles to show (Off/Foreign/All); choice.subtitle_opti
 
 `parse_vtt(text) -> Vec<Cue>`, `SubtitleTrack::new(&cues)`, `track.text_at(seconds)` / `text_at_ms(ms)` →
 `Option<&str>` (lines joined with `\n`, tags stripped, entities decoded). The string is the same for as long as
-a piece lasts: redraw only when it changes. `subtitles::style` holds the web app's CSS numbers for the 1920x1080
-canvas (centred, 120 px side margins, bottom 60 px, raised 150 px while the info bar shows, 34/46 px
-SemiBold, each line on a rgba(0,0,0,.72) box with 12x2 px padding and 6 px radius).
+a piece lasts: redraw only when it changes. `subtitles::style` holds the web app's CSS numbers x 1.5 for the 1920x1080
+screen (centred, 180 px side margins, bottom 90 px, raised 225 px while the info bar shows, 51/69 px
+SemiBold, each line on a rgba(0,0,0,.72) box with 18x3 px padding and 9 px radius).
 
 ## `media.rs` (VOD controls)
 

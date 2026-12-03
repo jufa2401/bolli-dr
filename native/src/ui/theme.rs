@@ -51,6 +51,24 @@ pub const F_HINT: Font = font(24, true);
 pub const F_TOAST: Font = font(28, true);
 pub const F_BIG: Font = font(56, true);
 pub const F_TEXT: Font = font(30, false);
+/// Detail page: title, season tabs
+pub const F_DETAIL_TITLE: Font = font(75, true);
+pub const F_SEASON: Font = font(24, true);
+/// The player's info bar (osd.ts, bolli.css .osd-*)
+pub const F_OSD_LABEL: Font = font(26, true);
+pub const F_OSD_TITLE: Font = font(51, true);
+pub const F_OSD_TIME: Font = font(24, true);
+pub const F_OSD_TEXT: Font = font(28, false);
+pub const F_OSD_LINE: Font = font(26, false);
+pub const F_OSD_TAG: Font = font(21, true);
+/// The player's menu and end card (.player-menu-*, .player-next-*)
+pub const F_PM_HEADING: Font = font(22, true);
+pub const F_PM_ITEM: Font = font(30, false);
+pub const F_PM_ITEM_CHOSEN: Font = font(30, true);
+pub const F_NEXT_LABEL: Font = font(22, true);
+pub const F_NEXT_TITLE: Font = font(30, true);
+/// DR's subtitles on demand (.subtitle-text)
+pub const F_SUBTITLE: Font = font(51, true);
 
 /// A tile kind's geometry
 #[derive(Clone, Copy, Debug, PartialEq)]

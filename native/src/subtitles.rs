@@ -8,20 +8,21 @@
 
 use std::cell::Cell;
 
-/// How the web app styles the text (`.vod-subtitles` / `.subtitle-text` in themes/bolli.css), on the 1920x1080
-/// canvas: centred text between `SIDE_MARGIN` and the right margin, its bottom edge `BOTTOM_MARGIN` above the
-/// screen's, raised by `RAISE_WITH_BAR` while the info bar shows. Each line of text sits on its own background
-/// box (`bg`: black at 72 %, 6 px radius, 12 px side / 2 px top-bottom padding), long lines wrap at the margins.
+/// How the web app styles the text (`.vod-subtitles` / `.subtitle-text` in themes/bolli.css), in 1920x1080 screen
+/// pixels: the web app lays out in 1280x720 units scaled by 1.5, so these are its CSS numbers x 1.5 (120 / 60 / 150 /
+/// 34 / 46 / 12 / 2 / 6): centred text between `SIDE_MARGIN` and the right margin, its bottom edge `BOTTOM_MARGIN`
+/// above the screen's, raised by `RAISE_WITH_BAR` while the info bar shows. Each line of text sits on its own
+/// background box (`BACKGROUND`: black at 72 %, rounded, side / top-bottom padding), long lines wrap at the margins.
 pub mod style {
-    pub const SIDE_MARGIN: i32 = 120;
-    pub const BOTTOM_MARGIN: i32 = 60;
-    pub const RAISE_WITH_BAR: i32 = 150;
+    pub const SIDE_MARGIN: i32 = 180;
+    pub const BOTTOM_MARGIN: i32 = 90;
+    pub const RAISE_WITH_BAR: i32 = 225;
     /// SemiBold, px
-    pub const FONT_SIZE: i32 = 34;
-    pub const LINE_HEIGHT: i32 = 46;
-    pub const PAD_X: i32 = 12;
-    pub const PAD_Y: i32 = 2;
-    pub const RADIUS: i32 = 6;
+    pub const FONT_SIZE: i32 = 51;
+    pub const LINE_HEIGHT: i32 = 69;
+    pub const PAD_X: i32 = 18;
+    pub const PAD_Y: i32 = 3;
+    pub const RADIUS: i32 = 9;
     /// r, g, b, a
     pub const BACKGROUND: (u8, u8, u8, u8) = (0, 0, 0, 184);
     pub const COLOR: (u8, u8, u8, u8) = (255, 255, 255, 255);
