@@ -19,12 +19,12 @@
 //! to the upstream and the tag goes away; the same for the init section's `BYTERANGE`.
 
 use std::collections::{HashMap, VecDeque};
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::io::{self, Cursor};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use aes::Aes128;
+use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use m3u8_rs::{AlternativeMediaType, KeyMethod, Playlist};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
@@ -471,109 +471,72 @@ fn content_type(ext: &str) -> &'static str {
 
 // ---- The server
 
-struct Request {
-    method: String,
-    target: String,
-    range: Option<String>,
-    keep_alive: bool,
+/// The part of a decrypted body a response sends, as a reader's source
+struct Piece {
+    body: Arc<Vec<u8>>,
+    from: usize,
+    to: usize,
 }
 
-fn read_line(reader: &mut impl BufRead) -> Option<String> {
-    let mut line = String::new();
-    // A head line is short; this also stops a peer that never sends a newline
-    let n = reader.take(16 * 1024).read_line(&mut line).ok()?;
-    if n == 0 || !line.ends_with('\n') {
-        return None;
+impl Piece {
+    fn whole(body: Arc<Vec<u8>>) -> Piece {
+        let to = body.len();
+        Piece { body, from: 0, to }
     }
-    Some(line.trim_end().to_string())
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
-    let first = read_line(reader)?;
-    let mut parts = first.split_whitespace();
-    let method = parts.next()?.to_string();
-    let target = parts.next()?.to_string();
-    let http11 = parts.next().is_none_or(|v| v != "HTTP/1.0");
-    let mut req = Request { method, target, range: None, keep_alive: http11 };
-    loop {
-        let line = read_line(reader)?;
-        if line.is_empty() {
-            return Some(req);
+impl AsRef<[u8]> for Piece {
+    fn as_ref(&self) -> &[u8] {
+        &self.body[self.from..self.to]
+    }
+}
+
+fn header(name: &str, value: &str) -> Header {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).expect("a header of ASCII")
+}
+
+/// One reply: `tiny_http` writes the head and, unless the request was a HEAD, the body, and keeps or closes the
+/// connection as the request asks. The length is always sent (never chunked): the media server reads ranges by it.
+fn reply(req: Request, status: u16, ctype: &str, extra: Vec<Header>, piece: Piece) -> io::Result<()> {
+    let len = piece.to - piece.from;
+    let mut res = Response::new(
+        StatusCode(status),
+        vec![header("Content-Type", ctype), header("Accept-Ranges", "bytes")],
+        Cursor::new(piece),
+        Some(len),
+        None,
+    )
+    .with_chunked_threshold(usize::MAX);
+    for h in extra {
+        res.add_header(h);
+    }
+    req.respond(res)
+}
+
+fn serve(shared: &Shared, req: Request) {
+    let started = Instant::now();
+    let (method, target) = (req.method().clone(), req.url().to_string());
+    let range = req.headers().iter().find(|h| h.field.equiv("Range")).map(|h| h.value.as_str().trim().to_string());
+    if method != Method::Get && method != Method::Head {
+        let body = Piece::whole(Arc::new(b"method not allowed".to_vec()));
+        let _ = reply(req, 405, "text/plain", vec![], body);
+        return;
+    }
+    match shared.route(&target) {
+        Ok((ctype, body, note)) => {
+            let total = body.len();
+            let (status, piece, extra) = match parse_range(range.as_deref(), total) {
+                Span::Whole => (200, Piece::whole(body), vec![]),
+                Span::Part(a, b) => (206, Piece { body, from: a, to: b + 1 }, vec![header("Content-Range", &format!("bytes {a}-{b}/{total}"))]),
+                Span::Unsatisfiable => (416, Piece { body, from: 0, to: 0 }, vec![header("Content-Range", &format!("bytes */{total}"))]),
+            };
+            let sent = piece.to - piece.from;
+            let r = reply(req, status, &ctype, extra, piece);
+            log(&format!("{method} {note}{} -> {status} {sent}B {}ms{}", range.as_deref().map(|r| format!(" [{r}]")).unwrap_or_default(), started.elapsed().as_millis(), if r.is_err() { " (client gone)" } else { "" }));
         }
-        if let Some((k, v)) = line.split_once(':') {
-            match k.trim().to_ascii_lowercase().as_str() {
-                "range" => req.range = Some(v.trim().to_string()),
-                "connection" => {
-                    let v = v.trim().to_ascii_lowercase();
-                    if v.contains("close") {
-                        req.keep_alive = false;
-                    } else if v.contains("keep-alive") {
-                        req.keep_alive = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-}
-
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        206 => "Partial Content",
-        400 => "Bad Request",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        416 => "Range Not Satisfiable",
-        _ => "Bad Gateway",
-    }
-}
-
-fn respond(w: &mut TcpStream, req: &Request, status: u16, ctype: &str, extra: &[(&str, String)], body: &[u8]) -> io::Result<()> {
-    let mut head = format!("HTTP/1.1 {status} {}\r\nContent-Type: {ctype}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\n", reason(status), body.len());
-    for (k, v) in extra {
-        head.push_str(&format!("{k}: {v}\r\n"));
-    }
-    head.push_str(if req.keep_alive { "Connection: keep-alive\r\n\r\n" } else { "Connection: close\r\n\r\n" });
-    w.write_all(head.as_bytes())?;
-    if req.method != "HEAD" {
-        w.write_all(body)?;
-    }
-    w.flush()
-}
-
-fn serve(shared: Arc<Shared>, stream: TcpStream) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let _ = stream.set_write_timeout(Some(Duration::from_secs(120)));
-    let _ = stream.set_nodelay(true);
-    let Ok(clone) = stream.try_clone() else { return };
-    let mut reader = BufReader::new(clone);
-    let mut w = stream;
-    while let Some(req) = read_request(&mut reader) {
-        let started = Instant::now();
-        let sent = if req.method != "GET" && req.method != "HEAD" {
-            respond(&mut w, &req, 405, "text/plain", &[], b"method not allowed")
-        } else {
-            match shared.route(&req.target) {
-                Ok((ctype, body, note)) => {
-                    let span = parse_range(req.range.as_deref(), body.len());
-                    let (status, piece, extra): (u16, &[u8], Vec<(&str, String)>) = match span {
-                        Span::Whole => (200, &body[..], vec![]),
-                        Span::Part(a, b) => (206, &body[a..=b], vec![("Content-Range", format!("bytes {a}-{b}/{}", body.len()))]),
-                        Span::Unsatisfiable => (416, &[][..], vec![("Content-Range", format!("bytes */{}", body.len()))]),
-                    };
-                    let r = respond(&mut w, &req, status, &ctype, &extra, piece);
-                    log(&format!("{} {note}{} -> {status} {}B {}ms{}", req.method, req.range.as_deref().map(|r| format!(" [{r}]")).unwrap_or_default(), piece.len(), started.elapsed().as_millis(), if r.is_err() { " (client gone)" } else { "" }));
-                    r
-                }
-                Err(f) => {
-                    log(&format!("{} {} -> {} {}", req.method, req.target.split('?').next().unwrap_or(""), f.status, f.message));
-                    respond(&mut w, &req, f.status, "text/plain", &[], f.message.as_bytes())
-                }
-            }
-        };
-        if sent.is_err() || !req.keep_alive {
-            break;
+        Err(f) => {
+            log(&format!("{method} {} -> {} {}", target.split('?').next().unwrap_or(""), f.status, f.message));
+            let _ = reply(req, f.status, "text/plain", vec![], Piece::whole(Arc::new(f.message.into_bytes())));
         }
     }
 }
@@ -583,15 +546,16 @@ pub struct Proxy {
 }
 
 impl Proxy {
-    /// Binds 127.0.0.1 on a free port and serves it on its own threads (one per connection)
+    /// Binds 127.0.0.1 on a free port and serves it from its own thread, a thread for each request (a segment
+    /// takes seconds to fetch and the media server asks for several at once)
     pub fn start() -> io::Result<Proxy> {
-        let listener = TcpListener::bind(("127.0.0.1", 0))?;
-        let port = listener.local_addr()?.port();
+        let server = Server::http("127.0.0.1:0").map_err(|e| io::Error::other(e.to_string()))?;
+        let port = server.server_addr().to_ip().map(|a| a.port()).ok_or_else(|| io::Error::other("no address"))?;
         let shared = Arc::new(Shared { port, agent: make_agent(), keys: Mutex::new(HashMap::new()), cache: Mutex::new(SegCache::default()) });
         std::thread::Builder::new().name("hlsproxy".into()).spawn(move || {
-            for stream in listener.incoming().flatten() {
+            for req in server.incoming_requests() {
                 let shared = shared.clone();
-                let _ = std::thread::Builder::new().name("hlsproxy-conn".into()).spawn(move || serve(shared, stream));
+                let _ = std::thread::Builder::new().name("hlsproxy-req".into()).spawn(move || serve(&shared, req));
             }
         })?;
         log(&format!("listening on 127.0.0.1:{port}"));
@@ -619,6 +583,18 @@ pub fn url_for(master: &str) -> Result<String, String> {
 mod tests {
     use super::*;
     use cbc::cipher::BlockEncryptMut;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    /// One head line of a raw HTTP exchange (None at the end of the stream)
+    fn read_line(reader: &mut impl BufRead) -> Option<String> {
+        let mut line = String::new();
+        let n = reader.read_line(&mut line).ok()?;
+        if n == 0 || !line.ends_with('\n') {
+            return None;
+        }
+        Some(line.trim_end().to_string())
+    }
 
     const KEY: [u8; 16] = *b"0123456789abcdef";
 
@@ -1101,10 +1077,9 @@ mod tests {
         let mut w = s.try_clone().unwrap();
         let mut r = BufReader::new(s);
         write!(w, "GET {} HTTP/1.1\r\nHost: x\r\n\r\n", path_of(segs[0])).unwrap();
-        let (st, h, body) = read_reply(&mut r, false);
+        let (st, _, body) = read_reply(&mut r, false);
         assert_eq!(st, 502);
         assert!(String::from_utf8_lossy(&body).contains("not 16"), "{body:?}");
-        assert_eq!(h["connection"], "keep-alive");
         write!(w, "GET {} HTTP/1.1\r\nHost: x\r\n\r\n", path_of(segs[1])).unwrap();
         let (st, _, body) = read_reply(&mut r, false);
         assert_eq!((st, &body[..]), (200, &b"ts bytes"[..]));
