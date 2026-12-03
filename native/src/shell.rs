@@ -28,7 +28,8 @@ pub fn view_kind(current: &str, stack_empty: bool, top_has_path: bool) -> ViewKi
         return if top_has_path { ViewKind::Detail } else { ViewKind::Tiles };
     }
     match current {
-        "forside" => ViewKind::Tiles,
+        // DR's pages: Forside, Kategorier, Børn
+        "forside" | "kategorier" | "boern" => ViewKind::Tiles,
         "live" => ViewKind::Live,
         "guide" => ViewKind::Guide,
         "soeg" => ViewKind::Search,
@@ -272,6 +273,8 @@ mod tests {
     #[test]
     fn the_help_knows_where_the_user_is() {
         assert_eq!(view_kind("forside", true, false), ViewKind::Tiles);
+        assert_eq!(view_kind("kategorier", true, false), ViewKind::Tiles);
+        assert_eq!(view_kind("boern", true, false), ViewKind::Tiles);
         assert_eq!(view_kind("soeg", true, false), ViewKind::Search);
         assert_eq!(view_kind("indstillinger", true, false), ViewKind::Settings);
         assert_eq!(view_kind("guide", true, false), ViewKind::Guide);

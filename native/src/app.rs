@@ -42,8 +42,20 @@ const SECTION_WAIT: Duration = Duration::from_millis(250);
 /// A live event's channel opens this long before it starts
 const EVENT_EARLY_MS: i64 = 15 * 60 * 1000;
 
-const SECTIONS: [(&str, &str); 6] =
-    [("forside", "Forside"), ("live", "Live"), ("guide", "Guide"), ("soeg", "Søg"), ("konto", "Konto"), ("indstillinger", "Indstillinger")];
+/// The web app's menu is Forside, Live, Kategorier, Børn, Søg; Guide, Konto and Indstillinger are this app's own sections
+const SECTIONS: [(&str, &str); 8] = [
+    ("forside", "Forside"),
+    ("live", "Live"),
+    ("kategorier", "Kategorier"),
+    ("boern", "Børn"),
+    ("guide", "Guide"),
+    ("soeg", "Søg"),
+    ("konto", "Konto"),
+    ("indstillinger", "Indstillinger"),
+];
+
+/// The catalogue sections: DR's pages, built again when the login changes (main.ts `loginChanged`)
+const CATALOGUE: [&str; 3] = ["forside", "kategorier", "boern"];
 
 /// What views draw and work with, owned by the loop (separate from the App so a view can borrow both)
 pub struct Env {
@@ -163,6 +175,7 @@ impl App {
             login_ended,
             _keep_alive: services.auth.keep_alive(),
         };
+        crate::misc::sdlkeys::load_overrides(&crate::api::store::data_dir());
         app.live.media = Some(app.media.handle());
         // Google TV's remote: OK held is a key of its own (Indstillinger › Fjernbetjening)
         app.keys.set_hold_ok(app.shell.remote_kind().hold_ok());
@@ -176,6 +189,9 @@ impl App {
         self.sections.entry(id).or_insert_with(|| -> Box<dyn View> {
             match id {
                 "forside" => Box::new(PageView::new("/", "")),
+                // main.ts `section`: DR's category page and the children's page
+                "kategorier" => Box::new(PageView::new("/kategorier", "")),
+                "boern" => Box::new(PageView::new("/ramasjang", "")),
                 // As Indstillinger says (main.ts `makeLive`): the channel list or the Tv-guide; the Guide section is the guide
                 "live" if session::settings().live_page() == LivePage::Guide => Box::new(GuideView::new(hub)),
                 "live" => Box::new(LiveView::new(hub)),
@@ -770,14 +786,17 @@ impl App {
     }
 
     fn rebuild_catalogue(&mut self, env: &mut Env) {
-        if let Some(mut old) = self.sections.remove("forside") {
-            old.hide(ctx!(env, &self.live));
+        for id in CATALOGUE {
+            if let Some(mut old) = self.sections.remove(id) {
+                old.hide(ctx!(env, &self.live));
+            }
         }
-        if self.current == "forside" {
+        if CATALOGUE.contains(&self.current) {
             // (Built at once: Back from a pushed screen finds it)
-            self.section("forside");
+            let current = self.current;
+            self.section(current);
             if self.stack.is_empty() {
-                if let Some(v) = self.sections.get_mut("forside") {
+                if let Some(v) = self.sections.get_mut(current) {
                     v.show(ctx!(env, &self.live));
                 }
             }
