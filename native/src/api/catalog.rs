@@ -352,18 +352,7 @@ pub fn to_page(raw: &Value) -> Page {
 }
 
 /// encodeURIComponent
-pub fn encode(s: &str) -> String {
-    let mut out = String::new();
-    for b in s.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
-                out.push(b as char)
-            }
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
+pub use super::http::url_encode as encode;
 
 /// A page's URL: logged in, from DR's non-CDN host with the registered parameters (the page then carries the
 /// user's own rows)

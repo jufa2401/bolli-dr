@@ -1,5 +1,7 @@
 //! HLS playlists: the master's variants and a media playlist's segments (DR's live channels are HLS v3, MPEG-TS)
 
+use url::Url;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Variant {
     pub url: String,
@@ -67,21 +69,10 @@ fn attr<'a>(a: &'a [(String, String)], name: &str) -> Option<&'a str> {
     a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
 }
 
-/// url against the playlist it is in
+/// url against the playlist it is in (RFC 3986: `../` and `./` segments removed, a query kept as it is); a url
+/// that cannot be joined (no usable base) stays as it was
 pub fn resolve(url: &str, base: &str) -> String {
-    if url.starts_with("http://") || url.starts_with("https://") {
-        return url.to_string();
-    }
-    let path = base.split('?').next().unwrap_or(base);
-    if let Some(rest) = url.strip_prefix('/') {
-        let scheme_end = path.find("://").map(|i| i + 3).unwrap_or(0);
-        let host_end = path[scheme_end..].find('/').map(|i| scheme_end + i).unwrap_or(path.len());
-        return format!("{}/{}", &path[..host_end], rest);
-    }
-    match path.rfind('/') {
-        Some(i) => format!("{}{}", &path[..=i], url),
-        None => url.to_string(),
-    }
+    Url::parse(base).and_then(|b| b.join(url)).map_or_else(|_| url.to_string(), String::from)
 }
 
 pub fn parse_master(text: &str, base: &str) -> Vec<Variant> {

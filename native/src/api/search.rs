@@ -215,17 +215,7 @@ pub use crate::danish_time::parse_iso as parse_iso_ms;
 // ---- URL
 
 /// JS `encodeURIComponent`
-pub fn encode_uri_component(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3);
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
-}
+pub use super::http::url_encode as encode_uri_component;
 
 /// DR's search URL for term (`searchUrl`); DR wants a session id with every search
 pub fn search_url(term: &str, session: &str, logged_in: bool) -> String {

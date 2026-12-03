@@ -25,9 +25,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use aes::Aes128;
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 
-use crate::hls;
+use crate::hls::{self, resolve};
 
 /// Decrypted bytes kept for repeat requests (a segment is at most ~11 MB)
 const CACHE_BYTES: usize = 20 * 1024 * 1024;
@@ -42,34 +43,16 @@ fn log(line: &str) {
 
 // ---- Addresses
 
+/// Everything but the unreserved characters (A-Z a-z 0-9 - . _ ~) of an address inside an address
+const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+
 fn pct_encode(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() * 3 / 2);
-    for &b in s.as_bytes() {
-        if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.' | b'_' | b'~') {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    utf8_percent_encode(s, UNRESERVED).to_string()
 }
 
 /// %XX only: DR's addresses carry a literal `+` that must stay a plus
 fn pct_decode(s: &str) -> String {
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        let hex = |c: u8| (c as char).to_digit(16);
-        if b[i] == b'%' && i + 2 < b.len() && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
-            out.push((h * 16 + l) as u8);
-            i += 3;
-        } else {
-            out.push(b[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+    percent_decode_str(s).decode_utf8_lossy().into_owned()
 }
 
 fn query_of(target: &str) -> Vec<(String, String)> {
@@ -149,35 +132,6 @@ fn segment_url(port: u16, upstream: &str, key: Option<(&str, Iv)>, range: Option
 }
 
 // ---- Playlists
-
-/// `hls::resolve`, then `.` and `..` segments of the path removed (DR's subtitle rendition is `../subtitles/...`)
-fn resolve(uri: &str, base: &str) -> String {
-    let url = hls::resolve(uri, base);
-    let (head, tail) = match url.find(['?', '#']) {
-        Some(i) => url.split_at(i),
-        None => (url.as_str(), ""),
-    };
-    let after_scheme = head.find("://").map(|i| i + 3).unwrap_or(0);
-    let Some(path_at) = head[after_scheme..].find('/').map(|i| after_scheme + i) else {
-        return url;
-    };
-    let mut kept: Vec<&str> = Vec::new();
-    let segments: Vec<&str> = head[path_at + 1..].split('/').collect();
-    for (i, seg) in segments.iter().enumerate() {
-        match *seg {
-            "." => {}
-            ".." => {
-                kept.pop();
-            }
-            s => kept.push(s),
-        }
-        // A trailing dot segment leaves the directory slash
-        if i + 1 == segments.len() && matches!(*seg, "." | "..") {
-            kept.push("");
-        }
-    }
-    format!("{}/{}{}", &head[..path_at], kept.join("/"), tail)
-}
 
 fn attr<'a>(a: &'a [(String, String)], name: &str) -> &'a str {
     a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()).unwrap_or("")
