@@ -8,16 +8,19 @@ use crate::api::catalog::{Item, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
 use crate::media::Media;
+use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
 use crate::net::Net;
+use crate::shell::{self, Shell};
 use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
 use crate::ui::gfx::{Gfx, rect, rgba};
 use crate::ui::images::Images;
 use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
+use crate::ui::{keyhelp, overlays};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, LiveState, View};
 use crate::views::{
     detail::DetailView, grid::GridView, guide::GuideView, live::LiveView, live_player::LivePlayerView, livehub::{Hub, LiveHub}, page::PageView,
-    player::VodPlayerView, soon::SoonView,
+    player::VodPlayerView, search::SearchView, soon::SoonView,
 };
 use std::collections::HashMap;
 use std::ffi::CString;
@@ -31,10 +34,6 @@ const IMAGE_CAP: usize = 64 * 1024 * 1024;
 const SECTION_WAIT: Duration = Duration::from_millis(250);
 /// A held arrow repeats faster than the TV draws: repeats sooner than this after the last one are dropped
 const REPEAT_GAP: Duration = Duration::from_millis(80);
-/// Number keys 1-4: the live channels in list order; 5: the Live section
-const CHANNEL_KEYS: u8 = 4;
-const LIVE_KEY: u8 = 5;
-const TOAST_FOR: Duration = Duration::from_millis(3500);
 /// A live event's channel opens this long before it starts
 const EVENT_EARLY_MS: i64 = 15 * 60 * 1000;
 
@@ -88,7 +87,11 @@ pub struct App {
     media: Media,
     /// The live data and the stream, shared by the Live section, the guide and the full-screen player
     hub: Hub,
-    toast: Option<(String, Instant)>,
+    /// Toast, key help, network state, screensaver answers (shell.rs; misc/)
+    shell: Shell,
+    toast_shown: bool,
+    /// A page the number keys 8/9 or green opened (stack index, path): it replaces another of them instead of piling up
+    key_page: Option<(usize, &'static str)>,
     quit: bool,
 }
 
@@ -108,7 +111,9 @@ impl App {
             channels,
             media,
             hub: LiveHub::shared(Some(crate::api::store::global())),
-            toast: None,
+            shell: Shell::new(APP_ID),
+            toast_shown: false,
+            key_page: None,
             quit: false,
         };
         app.live.media = Some(app.media.handle());
@@ -124,7 +129,7 @@ impl App {
                 "forside" => Box::new(PageView::new("/", "")),
                 "live" => Box::new(LiveView::new(hub)),
                 "guide" => Box::new(GuideView::new(hub)),
-                "soeg" => Box::new(SoonView::new("Søg")),
+                "soeg" => Box::new(SearchView::new()),
                 "konto" => Box::new(SoonView::new("Konto")),
                 _ => Box::new(SoonView::new("Indstillinger")),
             }
@@ -210,6 +215,9 @@ impl App {
         if let Some(mut v) = self.stack.pop() {
             v.hide(ctx!(env, &self.live));
         }
+        if self.key_page.is_some_and(|(i, _)| i >= self.stack.len()) {
+            self.key_page = None;
+        }
     }
 
     fn clear_stack(&mut self, env: &mut Env) {
@@ -250,6 +258,9 @@ impl App {
     }
 
     fn route(&mut self, env: &mut Env, key: Key) {
+        if self.route_global(env, key) {
+            return;
+        }
         if self.menu_focused {
             match self.menu.key(key) {
                 MenuKey::Select(id) => self.pick_section(env, id),
@@ -284,14 +295,138 @@ impl App {
         self.number_key(env, key);
     }
 
-    /// 1-4 a live channel in list order, 5 the Live section (main.ts numberKey)
+    /// 1-4 a live channel in list order, 5 the Live section, 8/9 Dokumentar / Nyheder (main.ts numberKey)
     fn number_key(&mut self, env: &mut Env, key: Key) {
-        let Key::Digit(n) = key else { return };
-        if (1..=CHANNEL_KEYS).contains(&n) && (n as usize) <= self.live.channels.len() {
-            self.open_live(env, Some(n as usize - 1));
-        } else if n == LIVE_KEY {
-            self.open_live(env, None);
+        let Some(action) = key.misc().and_then(|k| keymap::number_key(k, self.live.channels.len())) else { return };
+        match action {
+            NumberAction::Channel(i) => self.open_live(env, Some(i)),
+            NumberAction::Live => self.open_live(env, None),
+            NumberAction::Category { path, title } => {
+                self.menu_focused = false;
+                self.open_key_page(env, path, title);
+            }
         }
+    }
+
+    // ---- shell-wide keys (main.ts route, before any screen sees the key) and the key help
+
+    fn route_ctx(&mut self) -> RouteCtx {
+        // A player (live or on demand) is a transparent screen on top: the offline screen lies under it
+        let live_playing = self.hub.borrow().player_open;
+        let vod_playing = !live_playing && self.stack.last().is_some_and(|v| v.transparent());
+        RouteCtx {
+            colour_keys: self.shell.colour_keys(),
+            help_open: self.shell.help.is_some(),
+            online: self.shell.online,
+            // The full-screen live player is in front (the Live section and the guide are pages, not players)
+            playing: live_playing,
+            vod_playing,
+            // The held-OK panel is not built yet (needs key-up events; see PARITY.md)
+            panel_open: false,
+            menu_focused: self.menu_focused,
+            logged_in: shell::logged_in(),
+            channels: self.hub.borrow().data.channels.len(),
+        }
+    }
+
+    /// What `route` does first: colour keys off (nothing), the key help taking keys, GUIDE, red (fresh start), the
+    /// offline screen (Back leaves), and green/yellow from anywhere. false: the key goes on to the menu / screen.
+    fn route_global(&mut self, env: &mut Env, key: Key) -> bool {
+        let Some(mk) = key.misc() else { return false };
+        let ctx = self.route_ctx();
+        let head = keymap::route_head(mk, &ctx);
+        if head.close_help {
+            self.shell.help = None;
+        }
+        match head.step {
+            HeadStep::Used => true,
+            HeadStep::OpenHelp => {
+                self.open_help();
+                true
+            }
+            HeadStep::FreshStart => {
+                self.fresh_start(env);
+                true
+            }
+            HeadStep::ExitApp => {
+                self.quit = true;
+                true
+            }
+            HeadStep::Panel => match keymap::route_tail(mk, &ctx) {
+                Tail::OpenSearch | Tail::OpenSearchVoice => {
+                    self.pending_section = None;
+                    self.menu_focused = false;
+                    self.leave_players(env);
+                    self.switch_section(env, "soeg");
+                    true
+                }
+                Tail::OpenMitIndhold => {
+                    self.menu_focused = false;
+                    self.open_key_page(env, "/mit-indhold", "Mit indhold");
+                    true
+                }
+                // TODO(account phase): log in there, then on to Mit indhold (`afterLogin` in main.ts)
+                Tail::LoginThenMitIndhold => {
+                    self.pending_section = None;
+                    self.menu_focused = false;
+                    self.leave_players(env);
+                    self.switch_section(env, "konto");
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+
+    /// GUIDE: the remote and the keys for where the user is
+    fn open_help(&mut self) {
+        let live_playing = self.hub.borrow().player_open;
+        let vod_playing = !live_playing && self.stack.last().is_some_and(|v| v.transparent());
+        let (current, menu, online) = (self.current, self.menu_focused, self.shell.online);
+        let stack_empty = self.stack.is_empty();
+        let has_path = self.top().path().is_some();
+        let place = shell::place(live_playing, vod_playing, online, menu, current, stack_empty, has_path);
+        let names: Vec<String> = self.live.channels.iter().take(keymap::CHANNEL_KEYS).map(|c| c.title.clone()).collect();
+        self.shell.open_help(place, &names);
+    }
+
+    /// Red (and the web app's reload): every screen built afresh, Forside with the focus in the menu; the login stays
+    fn fresh_start(&mut self, env: &mut Env) {
+        self.shell.help = None;
+        self.clear_stack(env);
+        if let Some(v) = self.sections.get_mut(self.current) {
+            v.hide(ctx!(env, &self.live));
+        }
+        self.sections.clear();
+        self.key_page = None;
+        // The live stream stops and the hub starts afresh (channels come from `live`, schedules and guides are asked again)
+        if let Some(cmd) = self.hub.borrow_mut().release() {
+            self.media.send(cmd);
+        }
+        self.hub = LiveHub::shared(Some(crate::api::store::global()));
+        self.switch_section(env, "forside");
+        self.menu_focused = true;
+    }
+
+    /// Back out of the players (a number key or colour key from a player goes where it goes)
+    fn leave_players(&mut self, env: &mut Env) {
+        while self.stack.last().is_some_and(|v| v.transparent()) {
+            self.back(env);
+        }
+    }
+
+    /// A page the remote's keys open (8, 9, green): it replaces another of them instead of piling up (`openKeyPage`)
+    fn open_key_page(&mut self, env: &mut Env, path: &'static str, title: &str) {
+        self.leave_players(env);
+        let on_one = self.key_page.filter(|(i, _)| i + 1 == self.stack.len());
+        if let Some((_, open)) = on_one {
+            if open == path {
+                return;
+            }
+            self.back(env);
+        }
+        self.push(env, Box::new(PageView::new(path, title)));
+        self.key_page = Some((self.stack.len() - 1, path));
     }
 
     /// A channel number key, a channel tile: that channel full screen over what is in front (main.ts openPlayer);
@@ -367,7 +502,7 @@ impl App {
     }
 
     fn show_toast(&mut self, text: &str) {
-        self.toast = Some((text.to_string(), Instant::now() + TOAST_FOR));
+        self.shell.show_toast(text);
     }
 
     fn act(&mut self, env: &mut Env) {
@@ -379,6 +514,7 @@ impl App {
                     Action::Back => self.back(env),
                     Action::Zap(i) => self.open_live(env, Some(i)),
                     Action::Toast(t) => self.show_toast(&t),
+                    Action::KeyHelp => self.open_help(),
                 }
             }
             self.update_menu();
@@ -405,6 +541,14 @@ impl App {
             let hub = self.hub.clone();
             hub.borrow_mut().update(ctx!(env, &self.live));
         }
+        // The network coming and going (the TV's connection manager) and the screensaver's answer (shell.rs)
+        for online in self.shell.poll(&self.live.status) {
+            crate::log(&format!("network: {}", if online { "online" } else { "offline" }));
+            if online && self.live.channels.is_empty() && !self.channels.waiting() {
+                self.channels = env.jobs.run(|net: &Net| dr::channels(net));
+            }
+            env.redraw_until = Instant::now() + Duration::from_millis(200);
+        }
         if let Some((id, at)) = self.pending_section {
             if Instant::now() >= at {
                 self.switch_section(env, id);
@@ -413,10 +557,11 @@ impl App {
         }
         top_of(&mut self.stack, &mut self.sections, self.current).update(ctx!(env, &self.live));
         self.act(env);
-        if self.toast.as_ref().is_some_and(|(_, until)| Instant::now() >= *until) {
-            self.toast = None;
+        let showing = self.shell.toast_text().is_some();
+        if self.toast_shown && !showing {
             env.redraw_until = Instant::now() + Duration::from_millis(50);
         }
+        self.toast_shown = showing;
     }
 
     fn draw(&mut self, env: &mut Env) {
@@ -430,16 +575,15 @@ impl App {
             env.gfx.gradient_v(rect(0, 0, W, 200), rgba(0, 0, 0, 255), 0.7, 0.0);
         }
         self.menu.draw(ctx!(env, live), unix_ms());
-        if let Some((text, _)) = &self.toast {
-            let w = 1080;
-            let lines = env.gfx.wrap(F_TOAST, text, w - 84, 3);
-            let h = 48 + lines.len() as i32 * 40;
-            let r = rect((W - w) / 2, H - 72 - h, w, h);
-            env.gfx.round_fill(r, 24, rgba(40, 40, 46, 230));
-            for (k, l) in lines.iter().enumerate() {
-                let lw = env.gfx.measure(F_TOAST, l);
-                env.gfx.text_in(F_TOAST, l, r.x + (w - lw) / 2, r.y + 24 + k as i32 * 40, 40, rgba(255, 255, 255, 255));
-            }
+        // Over the screens: the offline screen (the players show their own message), the key help, the toast
+        if !self.shell.online && !self.stack.last().is_some_and(|v| v.transparent()) {
+            overlays::draw_offline(&mut env.gfx);
+        }
+        if let Some(help) = &self.shell.help {
+            keyhelp::draw(&mut env.gfx, help);
+        }
+        if let Some(text) = self.shell.toast_text() {
+            overlays::draw_toast(&mut env.gfx, text);
         }
         env.gfx.present();
     }

@@ -9,4 +9,5 @@ pub mod live_player;
 pub mod livehub;
 pub mod page;
 pub mod player;
+pub mod search;
 pub mod soon;

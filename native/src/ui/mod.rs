@@ -4,8 +4,10 @@
 pub mod anim;
 pub mod gfx;
 pub mod images;
+pub mod keyhelp;
 pub mod menu;
 pub mod osd;
+pub mod overlays;
 pub mod pmenu;
 pub mod row;
 pub mod subs;
