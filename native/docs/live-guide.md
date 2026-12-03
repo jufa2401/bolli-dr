@@ -115,10 +115,11 @@ Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section)
   is popped first); in the player they zap directly; 5 goes to the Live section. `Action::Open` on a channel tile and
   `Action::Zap(i)` do the same.
 - **Actions** (`livehub::perform`): `WatchLive` pushes the player, `PlayOnDemand` / `StartOver` push `VodPlayerView`
-  (`starting_at(0)` for "Se fra start"). TODO(account phase): the web app opens the account view first when logged out.
+  (`starting_at(0)` for "Se fra start"). Logged out, the login opens first (`Action::Play`, as the web app's `playItem` / `startOver`).
 - Not ported: the stall watch (a frozen picture reloaded at the live edge; the media server reports no live position),
   `noteZap` timing, hide/unhide app around players, the key-help place names.
 
 ## Left for later phases
-Settings phase: `livePage` (the web app lets Indstillinger choose the channel list or the guide as the Live section; here
-both are sections), the wishes' persistence (`playstate`). Account phase: the login gate for on-demand actions.
+Done in the merge (0.6.0): `livePage` (Indstillinger › Live-siden makes the "live" section the channel list or the guide,
+`App::section`; the Guide section is always the guide), the wishes' persistence (`playstate::live_wishes()` is the one mapping),
+the login gate for on-demand actions (`Action::Play`).

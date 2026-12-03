@@ -26,36 +26,44 @@ land on the TV, with the commit that did it.
 - [x] View stack + focus model (rows of tiles, menu), `push/popView/back` like `main.ts` (0.4.0, e368c6f; pending TV test)
 - [x] Theme (`dr/ui/theme.ts`): colours, sizes, tile/row layout (`dr/ui/tile.ts`, `dr/ui/row.ts`) (b5ac009; pending TV test)
 - [x] Image loading + cache (tile artwork), async with placeholders (80e87ee, b5ac009; pending TV test)
-- [x] Section menu (Forside, Live, Guide, Søg, Konto, Indstillinger) — `main.ts` `section/switchSection` (e368c6f;
-  Konto/Indstillinger say "Kommer snart."; Live and Guide (2e23ba9) and Søg (d2d1421) are built; pending TV test)
+- [x] Section menu (Forside, Live, Guide, Søg, Konto, Indstillinger) — `main.ts` `section/switchSection` (e368c6f; all six built:
+  Live and Guide 2e23ba9, Søg d2d1421, Konto and Indstillinger 749ff9a; merged in ada262e, d7a140c; built, pending TV test). The web
+  app's menu is Forside, Live, Kategorier, Børn, Søg: Guide/Konto/Indstillinger are this app's own sections (the web app's login
+  and settings are pages on the logo's list)
 - [x] Key help overlay (`dr/ui/keyhelp.ts`: `ui/keyhelp.rs` draws `misc::keyhelp::HelpContent`, both remotes) and colour keys / key
   routing (`App::route_global` = `route` of main.ts up to the panel: colour keys off, help takes keys, GUIDE, red = fresh start,
-  green = Mit indhold (`/mit-indhold` key page; logged out: the Konto section, TODO log in then on), yellow = Søg, 8/9 =
-  Dokumentar / Nyheder key pages) (d2d1421; pending TV test). Not yet: the GUIDE and LIST scancodes (unmeasured: add arms to
-  `Key::from_sdl` once `tv keys` shows them, until then the help opens via `Action::KeyHelp` only), a held OK (needs key-up
-  events), `applyRemote`/Settings (settings phase), the info panel (account phase)
+  green = Mit indhold (`/mit-indhold` key page; logged out: the login on top, then on to Mit indhold, `Action::Login` /
+  `AfterLogin::MitIndhold`, d7a140c), yellow = Søg, 8/9 = Dokumentar / Nyheder key pages) (d2d1421, ada262e, d7a140c; built,
+  pending TV test). Indstillinger › Fjernbetjening › "Vis fjernbetjeningen" opens the key help (`Action::KeyHelp`, d7a140c).
+  Not yet: the GUIDE and LIST scancodes (unmeasured: add arms to `Key::from_sdl` once `tv keys` shows them, until then the help
+  opens from Indstillinger only and LIST does nothing), a held OK (needs key-up events), the info panel (`panel_open` is always
+  false in `route_ctx`)
 - [x] Toasts (`misc::toasts::Toast`, single slot 3.5 s, frosted look as `#toast`; `ctx.toast` / `Action::Toast`) and network-down handling
   (`shell.rs` system thread subscribes `com.palm.connectionmanager/getStatus` + 2 s recheck while offline; "Ingen
   internetforbindelse" screen over the app, Back leaves; online again refetches the channels) (d2d1421; pending TV test: whether the
   app's bus name may call the connection manager, see the `net:` log lines). Not yet: `StatusBoard` retry on network back (views keep
-  their own `LoadStatus`), `visible()` recheck on app unhide
+  their own `LoadStatus`; only the channel list is refetched), `visible()` recheck on app unhide
 - [x] Screensaver (`core/screensaver.ts`): `shell.rs` registers `registerScreenSaverRequest` under a unique client name and answers
   each request `ack = !watching` (watching = media status "spiller"), cancels on exit (d2d1421; pending TV test: `screensaver:` log lines)
-- [ ] Hide/unhide app (relaunch keeps state), `freshStart`
+- [x] Red = `freshStart` (`App::fresh_start`: every screen built afresh, the live stream stopped and the hub started anew, Forside
+  with the focus in the menu, the login stays) (d2d1421, ada262e; built, pending TV test)
+- [ ] Hide/unhide app (a relaunch while running does the fresh start; the app lets go of its pictures while a player is up)
 
 ### Pages (`dr/views/page.ts`, `grid.ts`, `api/catalog.ts`, `api/cache.ts`)
 - [x] Front page `/` and any page path (`/page?path=`), rows of lists, 5-min cache (8e6e472, e368c6f; pending TV test).
-  Not yet: the page kept for the next start (needs `api/store.rs`), `prefetchSoon` (detail pages), the login's rows
+  The login's rows (Se videre, Min liste, recommendations) are in the Account section below. Not yet: the page kept for the next
+  start (saved Forside state; the store exists now), `prefetchSoon` (detail pages)
 - [x] Grid view for a whole list (paged `/lists/<id>`) (e368c6f; pending TV test)
-- [ ] Category pages (`/kategorier`)
+- [ ] Category pages (`/kategorier`, and the web app's Børn section; keys 8/9 already open Dokumentar / Nyheder as pages)
 - [x] Seasons/series/episode pages (`/saeson/...`, `/episode/...`, `/program/...`): the detail view below (03cfd65; pending TV test)
 
 ### Detail + VOD (`views/detail.ts`, `player/vod-player.ts`, `api/playback.ts`, `player/choices.ts`)
 Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): every item is "built, pending TV test".
 - [x] Detail view: backdrop, title, meta line, description, Afspil / "Afspil afsnit N", zones with Up/Down (`views/detail.rs`,
   03cfd65; pending TV test). The web app has one button; resuming is automatic (toast "Fortsætter fra ..."), "Start forfra" is in
-  the player menu. Not yet: "Log ind for at afspille" (playing needs no login here, DR answers `/items/<id>/videos` anonymously),
-  the held-OK panel (`ui/actions.ts`; Google TV's remote only). LIST = add to Min liste: see the Account section
+  the player menu. Logged out, Afspil opens the
+  login on top instead (`Action::Play`, as `playItem`; d7a140c). Not yet: the held-OK panel (`ui/actions.ts`; Google TV's remote
+  only). LIST = add to Min liste: see the Account section
 - [x] Episode list / seasons: the season's episodes as a row starting at the open episode, season tabs (fetched once the focus
   rests, 300 ms), progress bars from the resume store, the page's own rows (03cfd65; pending TV test)
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
@@ -89,9 +97,9 @@ Built on the host only (no TV access): every item is "built, pending TV test", s
   box)`, that the video scales into the box)
 - [x] Full-screen live player: info bar on zap/OK/Up, CH+/CH− (skips off-air), number keys 1-4, menu (subtitles, DR1syn,
   Se fra start, Gå til programsiden), fallback ladder, "Kanalen kan ikke afspilles lige nu" (`views/live_player.rs`, 2e23ba9;
-  pending TV test). Not ported: the stall watch
+  pending TV test). Not ported: the stall watch, `noteZap` timing, hide/unhide around players
 - [x] Start over / restart programme on live channels: `StartOver` → the VOD player at 0 (`VodPlayerView::starting_at`, 2e23ba9;
-  pending TV test; no login gate yet, account phase)
+  pending TV test; logged out the login opens first, `Action::Play`, d7a140c)
 - [x] Programme ended → refresh, clock: `LiveHub` tick (30 s +1 s), 5-minute and programme-ended refresh, `live` key saved/restored
   (2e23ba9; pending TV test)
 - [x] Guide (EPG grid), open programme / event from guide: time grid, now line, window slide, pinned titles, preview,
@@ -101,8 +109,9 @@ Built on the host only (no TV access): every item is "built, pending TV test", s
 ### Search (`views/search.ts`)
 - [x] On-screen keyboard (æøå, Slet/Ryd/Mellemrum), query line, debounced `/v2/search?` on a worker, A–Å letter row before two
   characters, results as rows (Serier / Film / Programmer og afsnit), status texts, OK opens via `Action::Open` (`views/search.rs`,
-  d2d1421; pending TV test). Not yet: LIST on a result (logged in: toast "Min liste kommer snart.", wire `Account::list_key` in the
-  account phase), held OK, voice (the TV cannot listen)
+  d2d1421; built, pending TV test). LIST on a result = Min liste (`ListActions::list_key`: the login hint logged out, else DR on a
+  worker and its toast; the search cache is cleared on login/logout) (d7a140c). Not yet: LIST's scancode (unmeasured), held OK,
+  voice (the TV cannot listen)
 
 ### Account (`api/auth.ts`, `views/account.ts`, `ui/qr.ts`)
 Phase UI-account, built and unit-tested on the host only (no TV, no real DR account): every item is "built, pending TV test".
@@ -119,9 +128,29 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
   across restart and reboot unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
 ### Settings (`views/settings.ts`)
-- [x] Indstillinger section (`views/settings.rs`): Live-siden, Fjernbetjening (incl. "Vis fjernbetjeningen": toasts "kommer snart" until
-  the key help overlay exists), Farveknapper (LG remote only), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store
-  (the players read the same wishes); Live-siden rebuilds the Live section (749ff9a; pending TV test)
+- [x] Indstillinger section (`views/settings.rs`): Live-siden, Fjernbetjening (incl. "Vis fjernbetjeningen": opens the key help),
+  Farveknapper (LG remote only), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store (the players, the live
+  player included, read the same wishes: `playstate::live_wishes`); Live-siden = what the Live section is, the channel list or the
+  Tv-guide (`App::section("live")`, rebuilt on change; the Guide section is always the guide) (749ff9a, d7a140c; built, pending TV test)
+
+## Remaining gaps (what the web app does that the native app does not, yet)
+
+Everything ticked above is built and unit-tested on the host (486 tests, 3 more run against DR with `--ignored`) and cross-builds for armv7; none of it has run on the TV
+since 0.5.1 (no TV access while building). Not ported:
+
+- **App**: hide/unhide + `freshStart` on relaunch (red does the fresh start; a relaunch while running does not), the app letting go of
+  its pictures under a player, `visible()` recheck on unhide, `StatusBoard` retry on network back, the Kategorier and Børn sections
+  (`/kategorier`), the Forside kept for the next start (saved state), `prefetchSoon` for detail pages.
+- **Keys (unmeasured on the TV)**: LIST, GUIDE (`tv keys` on the CX remote; until then the key help opens from Indstillinger and LIST
+  does nothing), the info panel and the held OK (Google TV's remote needs key-up events: `sdl::KEYUP` is unused so far).
+- **Live**: the stall watch (frozen picture reloaded at the live edge), `noteZap` timing, hold-paused-60s after Back, the key-help
+  place names for the Live section when it shows the guide. Live-siden rebuilds the Live section without keeping its focused channel.
+- **Detail / VOD**: the held-OK panel, hold-paused-60s after Back.
+- **Unverified on the TV**: the exported video window into the Live box, DR's fMP4 / AES-128 via the proxy on the media server, the
+  connection-manager and screensaver Luna calls under this app's bus name, persistence of the store across restart / reboot, the
+  login on a real DR account, WebP artwork.
+- **Warnings left** (not from the merges): `player.rs` (the dead NDL fallback) and `sdl.rs` (`KEYUP`, `get_ticks`,
+  `get_renderer_output_size`).
 
 ## UI API (how a phase plugs in a screen)
 
@@ -135,9 +164,9 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   (OK after a failed load).
 - **Opening things**: a view never touches the stack itself; it queues an `Action` with `ctx.act(..)`:
   `Action::Push(Box::new(MyView::new(..)))` puts a screen on top, `Action::Back`, `Action::Open(item)` (the shell's
-  `open_item`, = `openItem`: grid / channel / link page / detail; detail pages currently toast "Programsider kommer
-  snart." — the VOD phase replaces that branch in `App::open_item` with a push of its DetailView),
-  `Action::Zap(index)` (live channel), `Action::Toast(text)` / `ctx.toast(text)`.
+  `open_item`, = `openItem`: grid / channel / link page / detail; programme pages are a `DetailView`; only a live
+  event that has not started toasts "Programsider kommer snart."),
+  `Action::Zap(index)` (live channel), `Action::Toast(text)` / `ctx.toast(text)`, `Action::Play` / `Action::Login` (see Login gates).
 - **A new section**: add it to `SECTIONS` and `App::section()` in `app.rs` (built on first visit, kept alive).
 - **Background work**: `let p = ctx.jobs.run(move |net| api::...(net, ..))` returns a `jobs::Pending<T>`; poll it
   in `update` (`p.poll() -> Option<Result<T, String>>`). API GETs go through `api::cache::cache().cached(url, ttl,
@@ -164,11 +193,18 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   `osd::draw`, bottom-anchored `layout`), `ui/subs.rs` (cue text on boxes, raise above the bar). Detail: `DetailView::new(path)`
   (`View::path()` lets the shell skip opening a page already in front); player: `VodPlayerView::new(item, playlist)`.
   `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation.
-- **Play state**: `playstate.rs`: the user's wishes (subtitles, access, quality; in memory, TODO settings/`store.rs`), the resume
-  store, the playback cache, `report_to_dr`.
+- **Play state**: `playstate.rs`: the user's wishes (= the saved settings, `wishes()` / `change_wishes`; `live_wishes()` for the live
+  player), the resume store (`StoreResume`, in the store), the playback cache, `report_to_dr`, `sync_watched`.
+- **Account**: `session.rs` (`session::init()` at start; `get()`, `logged_in()`, `settings()`, `store()`, `LoginSession`), `views/account.rs`
+  (Konto, also pushed by `Action::Login`), `views/settings.rs`, `views/personal.rs` (`ListActions`: LIST / 0 on a tile; give a view one
+  and call `list_key` / `remove_key` / `update`). The shell hands `PersonalEvent`s to every screen (`View::list_changed`,
+  `refresh_personal`); `login_changed` rebuilds Forside and clears the caches and `views::search::searcher()`.
+- **Login gates**: `Action::Play(player)` for an on-demand player (logged out: the login on top, nothing played after it, as
+  `playItem`), `Action::Login(Some(AfterLogin::MitIndhold))` for the login with a way on (as `openAccount(cb)`); one login page at a
+  time on the stack (`App::open_account`).
 - **Shell pieces** (`src/shell.rs`, `ui/keyhelp.rs`, `ui/overlays.rs`): `ctx.toast(text)` raises the single-slot toast (also from
-  players); `Action::KeyHelp` opens the key help (Indstillinger › Fjernbetjening); `shell::logged_in()` reads the saved session;
-  `views::search::searcher().clear()` on login/logout; `Key::misc()` maps the shell's key to `misc::keymap::Key`.
+  players); `Action::KeyHelp` opens the key help (Indstillinger › Fjernbetjening); `Key::misc()` maps the shell's key to
+  `misc::keymap::Key`; `App::route_global` / `open_help` / `fresh_start` / `leave_players` / `open_key_page`.
 - **Live**: `ctx.live` (`LiveState`: channels, the media server's `Status`, `video` = where the video window shows). The
   live data and stream are the shared `LiveHub` (`views/livehub.rs`); the Live and Guide views play their preview through
   it, `LivePlayerView` full screen, and `App::sync_video` sends `Cmd::Stop` when none of them is in front.
