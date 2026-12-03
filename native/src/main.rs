@@ -11,9 +11,13 @@
 mod aac;
 mod api;
 mod app;
+#[allow(dead_code)]
+mod danish_time;
 mod dr;
 mod hls;
 mod jobs;
+#[allow(dead_code)]
+mod live;
 mod luna;
 mod media;
 #[allow(dead_code)]
