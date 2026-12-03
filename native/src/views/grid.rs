@@ -196,6 +196,7 @@ impl View for GridView {
                     self.lift.jump(0.0);
                     self.lift.set(1.0, LIFT);
                     self.update_scroll(ctx);
+                    ctx.act(Action::Prefetch(self.items.get(self.focus).cloned()));
                 }
                 true
             }

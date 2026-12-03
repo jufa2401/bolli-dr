@@ -413,6 +413,15 @@ impl DetailView {
         }
     }
 
+    /// What the focus rests on in one of the page's rows: its page is fetched ahead (detail.ts `prefetchSoon`; not for
+    /// the buttons and the episodes, which play)
+    fn prefetch_target(&self) -> Option<Item> {
+        match self.zone {
+            Zone::Row(i) => self.rows.get(i).and_then(|r| r.focused().cloned()),
+            _ => None,
+        }
+    }
+
     /// What the focus rests on gets ready: the playback info for Afspil or an episode
     fn prepare_now(&mut self, ctx: &mut Ctx) {
         let target = match self.zone {
@@ -423,7 +432,16 @@ impl DetailView {
         if let Some(item) = target {
             if !self.prepare_job.waiting() && !item.id.is_empty() {
                 self.prepare_job = ctx.jobs.run(move |net| {
-                    let _ = playstate::playback_cache().get(net, &LoginSession, &item.id);
+                    // The playback info (cached 2 min) and, for an HLS title, its playlists and key: the connection to
+                    // DR's CDN is open and the DRM check done when Afspil is pressed (vod-player.ts `prepareStart`)
+                    if let Ok(pb) = playstate::playback_cache().get(net, &LoginSession, &item.id) {
+                        let wishes = playstate::wishes();
+                        if let Ok(choice) = crate::api::playback::choose(&pb, &wishes) {
+                            if let Some(s) = choice.streams.first().filter(|s| s.kind == crate::api::playback::StreamKind::Hls) {
+                                let _ = crate::api::playback::check_hls(net, &s.url, wishes.quality.max_height());
+                            }
+                        }
+                    }
                     Ok(())
                 });
             }
@@ -581,8 +599,13 @@ impl View for DetailView {
             self.prepare.touch(now);
         }
         match key {
-            Key::Up => self.move_to(ctx, -1),
-            Key::Down => self.move_to(ctx, 1),
+            Key::Up | Key::Down => {
+                let moved = self.move_to(ctx, if key == Key::Up { -1 } else { 1 });
+                if moved {
+                    ctx.act(Action::Prefetch(self.prefetch_target()));
+                }
+                moved
+            }
             Key::Left | Key::Right => {
                 let d = if key == Key::Left { -1 } else { 1 };
                 match self.zone {
@@ -600,6 +623,7 @@ impl View for DetailView {
                     }
                 }
                 ctx.animate(Duration::from_millis(100));
+                ctx.act(Action::Prefetch(self.prefetch_target()));
                 true
             }
             Key::Ok => {

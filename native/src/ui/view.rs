@@ -142,6 +142,9 @@ pub enum Action {
     Play(Box<dyn View>),
     /// The login on top of the current screen (one at a time), and on to `then` once logged in (main.ts `openAccount`)
     Login(Option<AfterLogin>),
+    /// The focus is on this tile (None: on nothing that opens a page): once it rests, what it opens is fetched ahead
+    /// (catalog.ts `prefetchSoon`)
+    Prefetch(Option<Item>),
 }
 
 /// Where the login goes on to

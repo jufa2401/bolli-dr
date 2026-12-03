@@ -33,6 +33,7 @@ mod osk;
 #[allow(dead_code)]
 mod player;
 mod playstate;
+mod prefetch;
 mod shell;
 #[allow(dead_code)]
 mod qr;

@@ -6,7 +6,7 @@
 
 use crate::api::account::PersonalEvent;
 use crate::api::auth::{KeepAlive, text as login_text};
-use crate::api::catalog::{Item, opens_detail};
+use crate::api::catalog::{self, Item, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
 use crate::keys::{KeyPump, RawKey};
@@ -14,6 +14,7 @@ use crate::lifecycle::{self, Behind, Edge, ImageRelease, Lifecycle, Visibility};
 use crate::media::{Cmd, Media};
 use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
 use crate::net::Net;
+use crate::prefetch::{self, PrefetchSoon, Target};
 use crate::shell::{self, Shell};
 use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
 use crate::ui::gfx::{Gfx, rect, rgba};
@@ -122,6 +123,9 @@ pub struct App {
     /// The pictures drawn in this frame or later stay when the rest is let go (the screen Back returns to)
     keep_frame: u64,
     base: Instant,
+    /// The tile the focus rests on: its page is fetched ahead (catalog.ts `prefetchSoon`), and its backdrop picture
+    prefetch: PrefetchSoon,
+    ahead: Pending<Option<String>>,
     /// Changes of the user's lists, of the login (main.ts `loginChanged`, `listChanged`, `refreshPersonal`)
     events: Receiver<PersonalEvent>,
     /// DR ended the login (told from a worker thread)
@@ -171,6 +175,8 @@ impl App {
             release: ImageRelease::default(),
             keep_frame: 0,
             base: Instant::now(),
+            prefetch: PrefetchSoon::default(),
+            ahead: Pending::none(),
             events: services.account.subscribe(),
             login_ended,
             _keep_alive: services.auth.keep_alive(),
@@ -261,6 +267,7 @@ impl App {
     /// A screen on top; the menu cannot keep the focus under it. Live stops (sync_video) before the new screen
     /// shows, so a player starting in show() is not stopped by it
     fn push(&mut self, env: &mut Env, view: Box<dyn View>) {
+        self.prefetch.soon(None, 0);
         self.leave_menu(env);
         {
             let live = &self.live;
@@ -739,6 +746,10 @@ impl App {
                     Action::KeyHelp => self.open_help(),
                     Action::Play(v) => self.play(env, v),
                     Action::Login(then) => self.open_account(env, then),
+                    Action::Prefetch(item) => {
+                        let now = self.now_ms();
+                        self.prefetch.soon(item.as_ref(), now);
+                    }
                     Action::Setting(effect) => match effect {
                         // The Live section is built again as Indstillinger says (the guide or the channel list)
                         Effect::RebuildLive => {
@@ -825,6 +836,28 @@ impl App {
         }
     }
 
+    /// Once the focus has rested on a tile: its page is fetched into the cache (opening it is then instant), and the
+    /// page's backdrop picture is asked for when the TV has the memory (main.ts `onPageAhead`)
+    fn prefetching(&mut self, env: &mut Env) {
+        let now = self.now_ms();
+        if let Some(target) = self.prefetch.poll(now) {
+            if !self.ahead.waiting() {
+                self.ahead = env.jobs.run(move |net: &Net| match target {
+                    Target::Page(path) => Ok(catalog::get_page(net, &path).ok().and_then(|p| p.item).map(|it| crate::ui::theme::banner_image(&it))),
+                    Target::List(row) => Ok(catalog::get_list_page(net, *row, 1).ok().and(None)),
+                });
+            }
+        }
+        if let Some(Ok(Some(url))) = self.ahead.poll() {
+            let available = prefetch::memory_available_kb();
+            if prefetch::memory_ok(available) {
+                env.images.prefetch(&url);
+            } else {
+                crate::log(&format!("prefetch: no backdrop ({available:?} kB available)"));
+            }
+        }
+    }
+
     fn update(&mut self, env: &mut Env) {
         self.personal(env);
         match self.channels.poll() {
@@ -850,6 +883,7 @@ impl App {
             env.redraw_until = Instant::now() + Duration::from_millis(200);
         }
         self.pictures(env);
+        self.prefetching(env);
         // In the background only the fresh start happens: the live data and the screens wait (main.ts `tick`)
         if self.life.hidden() {
             self.hidden_tick(env);

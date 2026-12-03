@@ -410,6 +410,7 @@ impl PageView {
 impl View for PageView {
     fn show(&mut self, ctx: &mut Ctx) {
         self.shown = true;
+        ctx.act(Action::Prefetch(self.focused_item()));
         if !self.pending.waiting() && self.rows.is_empty() && self.hero.is_none() && !self.status.failed {
             self.load(ctx);
             // The page of the last start at once; DR's replaces it when it comes
@@ -528,7 +529,7 @@ impl View for PageView {
     }
 
     fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
-        match key {
+        let used = match key {
             Key::Up => self.move_row(-1),
             Key::Down => self.move_row(1),
             Key::Left | Key::Right => {
@@ -557,7 +558,12 @@ impl View for PageView {
             }
             Key::List => self.focused_item().is_some_and(|it| self.actions.list_key(ctx, &it)),
             _ => false,
+        };
+        // The focus moved: what the tile opens is fetched once it rests (page.ts `prefetchSoon`)
+        if used && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) {
+            ctx.act(Action::Prefetch(self.focused_item()));
         }
+        used
     }
 
     /// One of the user's lists changed (here or elsewhere): the tile comes or goes in its rows, a row that empties
