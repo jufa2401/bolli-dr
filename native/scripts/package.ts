@@ -1,0 +1,77 @@
+// Packs the native app into an IPK for Homebrew Channel / opkg: an ar archive of debian-binary, control.tar.gz and
+// data.tar.gz (usr/palm/applications/<id>/...). Usage: bun scripts/package.ts [binary] -> dist/<id>_<version>_arm.ipk
+import { mkdirSync, rmSync, cpSync, writeFileSync, readFileSync, statSync, chmodSync } from "node:fs";
+import { join, resolve } from "node:path";
+
+const root = resolve(import.meta.dir, "..");
+const pkg = readFileSync(join(root, "Cargo.toml"), "utf8");
+const version = /^version = "([^"]+)"/m.exec(pkg)![1];
+const id = "org.bolli.dr.native";
+const bin = resolve(process.argv[2] ?? join(root, "target/armv7-unknown-linux-gnueabi/release/bolli-native"));
+const stage = join(root, "target/ipk");
+const app = join(stage, "data/usr/palm/applications", id);
+
+rmSync(stage, { recursive: true, force: true });
+mkdirSync(join(app, "bin"), { recursive: true });
+mkdirSync(join(stage, "control"), { recursive: true });
+
+cpSync(bin, join(app, "bin/bolli-native"));
+chmodSync(join(app, "bin/bolli-native"), 0o755);
+for (const icon of ["icon-bolli-80.png", "icon-bolli-130.png"]) cpSync(join(root, "../apps/bolli-dr", icon), join(app, icon));
+writeFileSync(join(app, "appinfo.json"), JSON.stringify({
+  id,
+  version,
+  vendor: "bolli",
+  type: "native",
+  main: "bin/bolli-native",
+  title: "Bolli DR Native",
+  icon: "icon-bolli-80.png",
+  largeIcon: "icon-bolli-130.png",
+  iconColor: "#0d0d12",
+}, null, 4) + "\n");
+
+const installedKb = Math.ceil(statSync(bin).size / 1024) + 64;
+writeFileSync(join(stage, "control/control"), [
+  `Package: ${id}`,
+  `Version: ${version}`,
+  "Section: misc",
+  "Priority: optional",
+  "Architecture: arm",
+  `Installed-Size: ${installedKb}`,
+  "Maintainer: jufa2401",
+  "Description: Bolli DR Native",
+  "webOS-Package-Format-Version: 2",
+  "webOS-Packager-Version: x.y.x",
+  "",
+].join("\n"));
+writeFileSync(join(stage, "debian-binary"), "2.0\n");
+
+function tar(dir: string, out: string): void {
+  const r = Bun.spawnSync(["/usr/bin/tar", "--uid", "0", "--gid", "0", "--uname", "root", "--gname", "root", "--no-xattrs",
+    "--no-mac-metadata", "--format", "ustar", "-czf", out, "-C", dir, "."], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
+  if (r.exitCode !== 0) throw new Error(`tar ${dir}: ${r.stderr.toString()}`);
+}
+tar(join(stage, "control"), join(stage, "control.tar.gz"));
+tar(join(stage, "data"), join(stage, "data.tar.gz"));
+
+/** A common-format ar archive (all member names are under 16 bytes) */
+function ar(members: [string, Uint8Array][]): Uint8Array {
+  const parts: Uint8Array[] = [new TextEncoder().encode("!<arch>\n")];
+  const now = Math.floor(Date.now() / 1000);
+  for (const [name, data] of members) {
+    const header = name.padEnd(16) + String(now).padEnd(12) + "0".padEnd(6) + "0".padEnd(6) + "100644".padEnd(8) +
+      String(data.length).padEnd(10) + "`\n";
+    parts.push(new TextEncoder().encode(header), data);
+    if (data.length % 2) parts.push(new TextEncoder().encode("\n"));
+  }
+  return Buffer.concat(parts);
+}
+mkdirSync(join(root, "dist"), { recursive: true });
+const out = join(root, "dist", `${id}_${version}_arm.ipk`);
+writeFileSync(out, ar([
+  ["debian-binary", readFileSync(join(stage, "debian-binary"))],
+  ["control.tar.gz", readFileSync(join(stage, "control.tar.gz"))],
+  ["data.tar.gz", readFileSync(join(stage, "data.tar.gz"))],
+]));
+const sha = new Bun.CryptoHasher("sha256").update(readFileSync(out)).digest("hex");
+console.log(`${out}\n${sha}`);
