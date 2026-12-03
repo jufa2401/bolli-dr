@@ -188,7 +188,7 @@ impl App {
         let hub = self.hub.clone();
         self.sections.entry(id).or_insert_with(|| -> Box<dyn View> {
             match id {
-                "forside" => Box::new(PageView::new("/", "")),
+                "forside" => Box::new(PageView::new("/", "").keeping(crate::api::store::keys::FORSIDE)),
                 // main.ts `section`: DR's category page and the children's page
                 "kategorier" => Box::new(PageView::new("/kategorier", "")),
                 "boern" => Box::new(PageView::new("/ramasjang", "")),

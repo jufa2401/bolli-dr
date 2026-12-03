@@ -4,6 +4,7 @@
 //! the menu slides away; at the top the page rests.
 
 use crate::api::catalog::{self, Item, Page, RowKind, Source, UserList};
+use crate::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept, same_ids};
 use crate::jobs::Pending;
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, scaled, white};
@@ -55,11 +56,13 @@ struct Hero {
     active: bool,
     /// The shown item's title and text broken into lines (measured once per item)
     lines: Option<(usize, Vec<String>, Vec<String>)>,
+    /// Fresh banners from DR, swapped in at the next move (which changes the banner anyway)
+    renewed: Option<Vec<Item>>,
 }
 
 impl Hero {
     fn new(items: Vec<Item>) -> Hero {
-        Hero { items, index: 0, shown: None, from: None, fade: Anim::new(1.0), next_at: Instant::now() + HERO_ADVANCE, active: false, lines: None }
+        Hero { items, index: 0, shown: None, from: None, fade: Anim::new(1.0), next_at: Instant::now() + HERO_ADVANCE, active: false, lines: None, renewed: None }
     }
 
     fn url(&self, i: usize) -> String {
@@ -67,7 +70,17 @@ impl Hero {
         banner_image(&self.items[(i + n) % n])
     }
 
+    /// Fresh banners from DR replace the stored ones from the next move on
+    fn renew(&mut self, items: Vec<Item>) {
+        self.renewed = (!items.is_empty() && !same_ids(&items, &self.items)).then_some(items);
+    }
+
     fn move_by(&mut self, delta: i32) -> bool {
+        if let Some(items) = self.renewed.take() {
+            self.index = self.index.min(items.len() - 1);
+            self.items = items;
+            self.lines = None;
+        }
         let n = self.items.len() as i32;
         if n < 2 {
             return false;
@@ -189,6 +202,16 @@ pub struct PageView {
     offset: Anim,
     /// LIST and 0 on tiles of the user's lists
     actions: ListActions,
+    /// The store key the page is kept under for the next start (Forside), and the page stored at the last start until
+    /// DR's page is drawn
+    keep: Option<&'static str>,
+    last_start: Option<Kept>,
+    /// DR's page as drawn (what is stored), and a page with other rows waiting to be built once this one is hidden
+    page: Option<Page>,
+    fresh: Option<Page>,
+    /// When the page was last stored or changed, and what it looked like then (the idle time before it is stored)
+    keep_at: Option<Instant>,
+    sig: usize,
 }
 
 impl PageView {
@@ -206,7 +229,20 @@ impl PageView {
             shown: false,
             offset: Anim::new(0.0),
             actions: ListActions::default(),
+            keep: None,
+            last_start: None,
+            page: None,
+            fresh: None,
+            keep_at: None,
+            sig: 0,
         }
+    }
+
+    /// The page is stored under `key` for the next start, which draws it at once (page.ts `keep`)
+    pub fn keeping(mut self, key: &'static str) -> PageView {
+        self.keep = Some(key);
+        self.last_start = crate::session::store().load_value(key).as_ref().and_then(Kept::from_json).filter(|k| k.who == kept::who() && !k.page.rows.is_empty());
+        self
     }
 
     fn load(&mut self, ctx: &mut Ctx) {
@@ -215,20 +251,95 @@ impl PageView {
         self.pending = ctx.jobs.run(move |net| catalog::get_page(net, &path));
     }
 
-    fn render(&mut self, page: Page) {
+    /// `kept`: each row's tiles stored at the last start (None for a row without), drawn at once
+    fn render(&mut self, page: Page, kept: Option<Vec<Option<Vec<Item>>>>) {
         self.status = LoadStatus::default();
-        let mut rows = page.rows.into_iter().peekable();
-        if let Some(first) = rows.peek() {
+        self.page = Some(page.clone());
+        let mut rows = page.rows.into_iter().enumerate().peekable();
+        if let Some((_, first)) = rows.peek() {
             if first.kind == RowKind::Hero && !first.items.is_empty() {
-                self.hero = Some(Hero::new(rows.next().unwrap().items));
+                self.hero = Some(Hero::new(rows.next().unwrap().1.items));
             }
         }
-        self.rows = rows.map(RowView::new).collect();
+        self.rows = rows
+            .map(|(i, row)| match kept.as_ref().and_then(|k| k.get(i).cloned().flatten()) {
+                Some(items) => RowView::kept(row, items),
+                None => RowView::new(row),
+            })
+            .collect();
         self.focus = self.first_focus();
         if self.rows.is_empty() && self.hero.is_none() {
             self.status.text = "Siden er tom.".into();
         }
         self.layout();
+        self.keep_soon();
+    }
+
+    /// Draws the page stored at the last start while DR's is not here yet (or failed)
+    fn draw_kept(&mut self) {
+        if let Some(k) = self.last_start.take().filter(|_| self.page.is_none()) {
+            crate::log(&format!("page {}: the page kept from the last start", self.path));
+            let items = k.items.clone();
+            self.render(k.page, Some(items));
+        }
+    }
+
+    /// DR's page replaces the stored one. Same rows (ids and kinds): the rows drawn from stored tiles fetch them again,
+    /// the banner changes at its next move. Different rows: the page is rebuilt once it is hidden (never in front of the
+    /// user), keeping the focus on the same row if it is still there
+    fn freshen(&mut self, ctx: &mut Ctx, page: Page) {
+        let Some(had) = &self.page else { return };
+        if !kept::same_rows(had, &page) {
+            self.fresh = Some(page);
+            if !self.shown {
+                self.rebuild();
+            }
+            return;
+        }
+        let start = usize::from(self.hero.is_some());
+        if let Some(h) = &mut self.hero {
+            h.renew(page.rows[0].items.clone());
+        }
+        for (i, r) in self.rows.iter_mut().enumerate() {
+            r.data = page.rows[i + start].clone();
+            if r.stale {
+                r.refresh(ctx);
+            }
+        }
+        self.page = Some(page);
+    }
+
+    fn rebuild(&mut self) {
+        let Some(page) = self.fresh.take() else { return };
+        let at = self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0).map(|r| r.data.id.clone());
+        self.hero = None;
+        self.rows.clear();
+        self.page = None;
+        self.render(page, None);
+        if let Some(i) = at.and_then(|id| self.rows.iter().position(|r| r.data.id == id)) {
+            self.focus = i as i32;
+            self.layout();
+        }
+    }
+
+    /// Stores the page for the next start once it has been idle for KEEP_MS
+    fn keep_soon(&mut self) {
+        if self.keep.is_some() {
+            self.keep_at = Some(Instant::now() + Duration::from_millis(KEEP_MS));
+        }
+    }
+
+    fn keep_now(&mut self) {
+        let (Some(key), Some(page), None) = (self.keep, &self.page, &self.fresh) else { return };
+        let start = usize::from(self.hero.is_some());
+        let items = (0..page.rows.len())
+            .map(|i| {
+                let row = i.checked_sub(start).and_then(|j| self.rows.get(j));
+                row.filter(|r| i < KEEP_ROWS && r.loaded).map(|r| r.items.iter().filter(|it| it.list.is_none()).cloned().collect())
+            })
+            .collect();
+        let kept = Kept { who: kept::who(), page: page.clone(), items };
+        crate::session::store().save(key, &kept.to_json());
     }
 
     fn first_focus(&self) -> i32 {
@@ -301,6 +412,8 @@ impl View for PageView {
         self.shown = true;
         if !self.pending.waiting() && self.rows.is_empty() && self.hero.is_none() && !self.status.failed {
             self.load(ctx);
+            // The page of the last start at once; DR's replaces it when it comes
+            self.draw_kept();
         }
         if let Some(h) = &mut self.hero {
             h.next_at = Instant::now() + HERO_ADVANCE;
@@ -309,31 +422,55 @@ impl View for PageView {
 
     fn hide(&mut self, _ctx: &mut Ctx) {
         self.shown = false;
+        // A page with other rows than the stored one is built now that nobody sees it
+        self.rebuild();
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
         self.actions.update(ctx);
         match self.pending.poll() {
-            Some(Ok(page)) => {
+            Some(Ok(mut page)) => {
                 crate::log(&format!("page {}: {} rows", self.path, page.rows.len()));
-                self.render(page);
+                if self.page.is_some() {
+                    self.freshen(ctx, page);
+                } else {
+                    let items = self.last_start.take().map(|k| kept::kept_for(&mut page, &k));
+                    self.render(page, items);
+                }
                 ctx.animate(Duration::from_millis(300));
             }
             Some(Err(e)) => {
                 crate::log(&format!("page {}: {e}", self.path));
-                self.status = LoadStatus { text: "Kunne ikke hente siden.".into(), failed: true };
+                if self.page.is_none() {
+                    if self.last_start.is_some() {
+                        self.draw_kept();
+                    } else {
+                        self.status = LoadStatus { text: "Kunne ikke hente siden.".into(), failed: true };
+                    }
+                }
                 ctx.animate(Duration::from_millis(100));
             }
             None => {}
         }
-        let mut collapsed = false;
+        let mut changed = false;
         for r in &mut self.rows {
-            if r.update(ctx) && r.empty() {
-                collapsed = true;
-            }
+            // (A row that collapsed, or one that was empty at the last start and now has tiles)
+            changed |= r.update(ctx);
         }
-        if collapsed {
+        if changed {
             self.relayout();
+        }
+        if self.keep.is_some() {
+            // Stored once the page has been idle: what is loaded changed
+            let sig: usize = self.rows.iter().take(KEEP_ROWS).map(|r| usize::from(r.loaded) + r.items.len()).sum();
+            if sig != self.sig {
+                self.sig = sig;
+                self.keep_soon();
+            }
+            if self.keep_at.is_some_and(|at| Instant::now() >= at) {
+                self.keep_at = None;
+                self.keep_now();
+            }
         }
         // Rows near the screen fetch their items
         let offset = self.offset.target() as i32;
