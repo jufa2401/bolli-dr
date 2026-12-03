@@ -23,8 +23,11 @@ mod net;
 mod player;
 mod sdl;
 #[allow(dead_code)]
+mod subtitles;
 mod ts;
 mod ui;
+#[allow(dead_code)]
+mod vod;
 mod views;
 
 use std::io::Write;

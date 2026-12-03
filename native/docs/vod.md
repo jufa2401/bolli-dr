@@ -1,0 +1,101 @@
+# On-demand playback (non-UI layer)
+
+Modules for the UI phase to plug the detail/player views into. Everything here is host-tested
+(`cargo test --release` in `native/`, no network) and cross-builds for armv7. The web app's TypeScript is the spec.
+
+**Not verified on the TV:** the media server's behaviour for DR's on-demand streams (fMP4 HLS master with a
+separate audio group, start position, `sourceInfo` duration unit) was not tested; see "Unverified" below.
+
+## Threading
+
+- `api::playback` functions that take `&dyn Http` **block on the network**: call them from a worker thread, never
+  the UI thread. `Net` (src/net.rs) implements `Http`.
+- `media::Media` owns its own thread (Luna calls, event pump). `send(Cmd)` never blocks; read `status()` each frame.
+- `subtitles`, `vod`, and the choosing functions are pure and cheap: fine on the UI thread.
+
+## `api/playback.rs`
+
+```rust
+// 1. Fetch (worker thread). session: the account module's `impl Session` (tokens + renew), or `&NoLogin`.
+let cache = PlaybackCache::default();                       // 2 min, like the web app
+let playback: Playback = cache.get(&net, &session, &item.id)?;   // Err(HttpError{status,..})
+
+// 2. Choose for the user's wishes (pure)
+let choice: Choice = choose(&playback, &wishes).map_err(|f| f /* Failure{message, retryable} */)?;
+choice.streams      // Vec<Stream{url, kind: Hls|Mp4|Ts, encrypted}>, best first; try in order on media error
+choice.access       // Access in use (Off/Spoken/Described/Signed/Syn)
+choice.subtitles    // Subtitles to show (Off/Foreign/All); choice.subtitle_options / access_options for the menu
+```
+
+- Endpoint: logged in `GET {API}/account/items/{id}/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da`
+  with `Authorization: Bearer <account token>` (401 → `Session::renew()` once, retry). Not logged in:
+  `GET {API}/items/{id}/videos?...&sub=Anonymous&lang=da` (not in the web app; checked live: answers without a token).
+- `choose` → `Err(Failure::only_dr())` ("Denne titel kan kun ses i DR's egen app.", not retryable) when the standard
+  version has no hls/mp4/ts at all. Other messages: `FAIL_FETCH` ("Kunne ikke hente programmet"), `FAIL_PLAY`
+  ("Programmet kan ikke afspilles lige nu"), `FAIL_STALLED` ("Programmet står stille"), all retryable via
+  `Failure::{fetch,play,stalled}()`.
+- DRM / encryption: `Version::hls_encrypted` / `Stream::encrypted` tell the HLS is AES-128 (DR had no clear
+  one). `check_hls(&net, master_url, max_height)` fetches the picked variant's and audio's playlists and returns
+  `Err(Failure::only_dr())` when a playlist has an EXT-X-KEY method other than AES-128/NONE (what the web app's
+  engine reports as `drm`). Optional pre-check, 2-3 small requests.
+- `Stream` order is hls → mp4 → ts. `streams(&version, skip_hls)`: after an HLS failure pass `true` (MP4 first
+  if there is one). `StreamKind::Ts` (live archive): play `ts_variant(master_text, master_url, max_height)` (the
+  variant for the quality, as live does) and always set the start position.
+- Choices (`choices.ts`): `Wishes` (`from_saved(..)` with the web app's keys `subtitles`, `access`, `choiceLatest`,
+  `quality`; `wish_subtitles/wish_access/wish_quality`), `subtitles_for`, `access_for`, labels
+  (`Subtitles::label`, `Access::label`), `Quality::max_height()`. Persistence is the caller's (settings module).
+- Subtitles: `subtitle_file(&playback, choice)` → url; `load_track(&net, url)` (worker thread) →
+  `SubtitleTrack`. Cache tracks by URL.
+- Reporting: `report_position(&net, &session, id, seconds)` (PUT, profile token). The caller then drops its
+  cached watched / continue-watching lists.
+- Master helpers: `parse_master`, `pick_variant`, `playlist_encryption`.
+
+## `subtitles.rs`
+
+`parse_vtt(text) -> Vec<Cue>`, `SubtitleTrack::new(&cues)`, `track.text_at(seconds)` / `text_at_ms(ms)` →
+`Option<&str>` (lines joined with `\n`, tags stripped, entities decoded). The string is the same for as long as
+a piece lasts: redraw only when it changes. `subtitles::style` holds the web app's CSS numbers for the 1920x1080
+canvas (centred, 120 px side margins, bottom 60 px, raised 150 px while the info bar shows, 34/46 px
+SemiBold, each line on a rgba(0,0,0,.72) box with 12x2 px padding and 6 px radius).
+
+## `media.rs` (VOD controls)
+
+```rust
+media.send(Cmd::PlayVod { url, start_pos: ms });   // load, wait loadCompleted, (seek to start_pos), play
+media.send(Cmd::Pause); media.send(Cmd::Resume);   // Resume after the end plays from the start
+media.send(Cmd::Seek(ms));                         // absolute; before the title can play it sets the start position
+media.send(Cmd::Stop);
+let st = media.status();   // state, error, vod, position_ms, duration_ms, paused, ended (+ the live fields)
+```
+
+`state` is one of "starter", "indlæser", "spiller", "pause", "slut", "stoppet", "fejl" (error text in `error`).
+`position_ms` comes from the subscription's `currentTime` (ms), `duration_ms` from `sourceInfo`
+(programInfo[].duration, else duration; 0 when unknown/live), `ended` from `endOfStream`. Burst commands are
+coalesced (only the last load; consecutive seeks collapse). The live path (`Cmd::Play`) is unchanged.
+`Cmd::PlayVod` loads the address as given: `mediaTransportType: HLS` only for `.m3u8`, no LIVE transmission.
+
+## `vod.rs` (pure bookkeeping)
+
+- Resume: `parse_watched(json)`, `watched_position(Option<&Watched>)`, `start_from(position, duration)`
+  (< 30 s or within the last 60 s → 0), `resume_toast(start)`, `progress(w, duration)` for tile bars.
+- Saving: `Reporter` — `tick(now_ms, position_ms)` every update while playing (due every 30 s), `report(position_ms)`
+  on pause, leaving and the end; both return `Some(seconds)` only when > 0 and changed. DR marks a title fully
+  watched itself from the end position: nothing is marked locally.
+- Keys: `SeekKeys` (`press`, `settle`; ±10 s, ±30 s on quick repeats, clamped), `time_line(position_ms, duration_ms)`,
+  `clock`, `countdown_line`, `next_label`, constants (`NEXT_COUNTDOWN_S`, `LEFT_MS`, `STALL_S`, ...).
+
+## Unverified on the TV (media server)
+
+No real VOD run happened on the TV (stopped by the user). A media-server load needs a persistent client with the
+app's exported window; luna-send attempts (windowless, and into the running live app's window while its own
+pipeline was loaded) all ended in error 104 "Failed To Load", even for a live stream, so they say nothing about
+VOD. The `currentTime` shape was confirmed from the running live app's subscription; the rest is inferred from the
+web app and the existing live handling:
+
+1. Whether the media server plays DR's fMP4 HLS master with its separate audio group (the web app uses Media Source
+   for this because webOS 3's player could not). If it fails (`error` event → `state == "fejl"`), try the next
+   `Stream` (mp4, ts) and/or `Cmd::PlayVod` with the picked variant.
+2. Whether `seek` is accepted between `loadCompleted` and `play`; if refused, the start seek is retried with the
+   first `currentTime` event after play.
+3. The `sourceInfo` duration unit (assumed ms, as `currentTime`); `paused`/`playing` events, if any exist, are
+   handled, otherwise `paused` follows the commands.
