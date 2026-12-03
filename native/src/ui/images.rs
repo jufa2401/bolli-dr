@@ -1,10 +1,10 @@
-//! Artwork: downloaded and decoded (the TV's SDL2_image, IMG_Load_RW) on worker threads, made into textures on
+//! Artwork: downloaded and decoded (WebP through the TV's libwebp, JPEG/PNG through its SDL2_image) on worker threads, made into textures on
 //! the UI thread, kept in memory up to a byte cap (least recently drawn go first). Views ask for an image each
 //! frame they draw it: get() gives the texture once it is there (with an opacity for a short fade-in), and queues
 //! it otherwise; requests not asked for again within a moment (scrolled away) are dropped from the queue.
 
 use crate::net::Net;
-use crate::sdl::{self, Img, Sdl};
+use crate::sdl::{self, Img, Sdl, WebP};
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::io::Read;
@@ -58,11 +58,21 @@ pub struct Images {
 
 impl Images {
     pub fn new(sdl: Arc<Sdl>, img: Arc<Img>, ren: *mut c_void, net: Net, cap_bytes: usize) -> Images {
+        // WebP artwork if the TV's libwebp loads (it does on webOS 5: its browser uses it); the catalogue then asks
+        // DR for WebP
+        let webp = match WebP::load("libwebp.so.7").or_else(|_| WebP::load("libwebp.so.6")).or_else(|_| WebP::load("libwebp.so")) {
+            Ok(w) => Some(Arc::new(w)),
+            Err(e) => {
+                crate::log(&format!("no libwebp, artwork as JPEG: {e}"));
+                None
+            }
+        };
+        crate::api::catalog::set_webp(webp.is_some());
         let queue = Arc::new(Queue::default());
         let (tx, done) = mpsc::channel();
         for i in 0..WORKERS {
-            let (queue, tx, net, sdl, img) = (queue.clone(), tx.clone(), net.clone(), sdl.clone(), img.clone());
-            std::thread::Builder::new().name(format!("img{i}")).spawn(move || worker(queue, tx, net, sdl, img)).expect("image thread");
+            let (queue, tx, net, sdl, img, webp) = (queue.clone(), tx.clone(), net.clone(), sdl.clone(), img.clone(), webp.clone());
+            std::thread::Builder::new().name(format!("img{i}")).spawn(move || worker(queue, tx, net, sdl, img, webp)).expect("image thread");
         }
         Images { sdl, ren, entries: HashMap::new(), queue, done, bytes: 0, cap: cap_bytes, frame: 0, drew_at: Instant::now(), loaded: 0 }
     }
@@ -187,7 +197,7 @@ impl Images {
 }
 
 /// Download and decode one image at a time; most wanted first
-fn worker(queue: Arc<Queue>, tx: Sender<(String, Result<Surface, String>)>, net: Net, sdl: Arc<Sdl>, img: Arc<Img>) {
+fn worker(queue: Arc<Queue>, tx: Sender<(String, Result<Surface, String>)>, net: Net, sdl: Arc<Sdl>, img: Arc<Img>, webp: Option<Arc<WebP>>) {
     loop {
         let url = {
             let mut q = queue.urls.lock().unwrap();
@@ -198,7 +208,10 @@ fn worker(queue: Arc<Queue>, tx: Sender<(String, Result<Surface, String>)>, net:
                 q = queue.ready.wait(q).unwrap();
             }
         };
-        let res = fetch(&net, &url).and_then(|data| decode(&sdl, &img, &data));
+        let res = fetch(&net, &url).and_then(|data| match &webp {
+            Some(w) if sdl::is_webp(&data) => decode_webp(&sdl, w, &data),
+            _ => decode(&sdl, &img, &data),
+        });
         if tx.send((url, res)).is_err() {
             return;
         }
@@ -213,6 +226,27 @@ fn fetch(net: &Net, url: &str) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
     net.reader(url)?.take(MAX_DOWNLOAD).read_to_end(&mut data).map_err(|e| format!("{url}: {e}"))?;
     Ok(data)
+}
+
+/// WebP into a new RGBA surface, decoded straight into its pixels (no copy)
+fn decode_webp(sdl: &Sdl, webp: &WebP, data: &[u8]) -> Result<Surface, String> {
+    unsafe {
+        let (mut w, mut h) = (0, 0);
+        if (webp.get_info)(data.as_ptr(), data.len(), &mut w, &mut h) == 0 || w <= 0 || h <= 0 || w > 8192 || h > 8192 {
+            return Err("WebPGetInfo: not a WebP image".into());
+        }
+        let surf = (sdl.create_rgb_surface_with_format)(0, w, h, 32, sdl::PIXELFORMAT_RGBA32);
+        if surf.is_null() {
+            return Err(format!("SDL_CreateRGBSurfaceWithFormat {w}x{h}: {}", sdl.error()));
+        }
+        let head = &*(surf as *const sdl::SurfaceHead);
+        let size = head.pitch as usize * h as usize;
+        if (webp.decode_rgba_into)(data.as_ptr(), data.len(), head.pixels as *mut u8, size, head.pitch).is_null() {
+            (sdl.free_surface)(surf);
+            return Err("WebPDecodeRGBAInto failed".into());
+        }
+        Ok(Surface(surf as usize))
+    }
 }
 
 fn decode(sdl: &Sdl, img: &Img, data: &[u8]) -> Result<Surface, String> {

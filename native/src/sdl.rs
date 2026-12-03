@@ -101,6 +101,7 @@ api!(Sdl {
     set_texture_alpha_mod: b"SDL_SetTextureAlphaMod\0" => fn(*mut c_void, u8) -> c_int;
     set_texture_color_mod: b"SDL_SetTextureColorMod\0" => fn(*mut c_void, u8, u8, u8) -> c_int;
     rw_from_const_mem: b"SDL_RWFromConstMem\0" => fn(*const c_void, c_int) -> *mut c_void;
+    create_rgb_surface_with_format: b"SDL_CreateRGBSurfaceWithFormat\0" => fn(u32, c_int, c_int, c_int, u32) -> *mut c_void;
     get_ticks: b"SDL_GetTicks\0" => fn() -> u32;
     // LG's SDL: a video window the media server draws into, under this app's (transparent) surface
     create_exported_window: b"SDL_webOSCreateExportedWindow\0" => fn(c_int) -> *const c_char;
@@ -115,12 +116,34 @@ api!(Ttf {
     size_utf8: b"TTF_SizeUTF8\0" => fn(*mut c_void, *const c_char, *mut c_int, *mut c_int) -> c_int;
 });
 
-// The TV's SDL2_image (2.0.x): JPEG and PNG decoding into an SDL_Surface off the UI thread (ui/images.rs); WebP
-// is not built into the TV's copy
+// The TV's SDL2_image (2.0.1): JPEG and PNG decoding into an SDL_Surface off the UI thread (ui/images.rs). It is
+// built without WebP (links libjpeg, libpng, libtiff only); WebP goes through the TV's libwebp below instead
 api!(Img {
     init: b"IMG_Init\0" => fn(c_int) -> c_int;
     load_rw: b"IMG_Load_RW\0" => fn(*mut c_void, c_int) -> *mut c_void;
 });
+
+// The TV's libwebp (libwebp.so.7, the one its browser uses): WebP artwork decoded straight into a surface's pixels
+api!(WebP {
+    get_info: b"WebPGetInfo\0" => fn(*const u8, usize, *mut c_int, *mut c_int) -> c_int;
+    decode_rgba_into: b"WebPDecodeRGBAInto\0" => fn(*const u8, usize, *mut u8, usize, c_int) -> *mut u8;
+});
+
+/// The start of SDL_Surface (stable across SDL 2.0.x): enough to reach the pixels
+#[repr(C)]
+pub struct SurfaceHead {
+    pub flags: u32,
+    pub format: *mut c_void,
+    pub w: c_int,
+    pub h: c_int,
+    pub pitch: c_int,
+    pub pixels: *mut c_void,
+}
+
+/// A WebP file: "RIFF" <size> "WEBP"
+pub fn is_webp(data: &[u8]) -> bool {
+    data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP"
+}
 
 pub const IMG_INIT_JPG: c_int = 1;
 pub const IMG_INIT_PNG: c_int = 2;
@@ -167,5 +190,24 @@ impl Text {
             (sdl.query_texture)(tex, std::ptr::null_mut(), std::ptr::null_mut(), &mut w, &mut h);
             Some(Text { tex, w, h })
         }
+    }
+}
+
+#[cfg(test)]
+mod webp_tests {
+    use super::*;
+
+    #[test]
+    fn webp_magic() {
+        assert!(is_webp(b"RIFF\x10\0\0\0WEBPVP8 "));
+        assert!(!is_webp(b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01"));
+        assert!(!is_webp(b"RIFF"));
+    }
+
+    #[test]
+    fn surface_head_layout() {
+        // pixels sits after flags, format pointer and three ints
+        let p = std::mem::size_of::<*mut c_void>();
+        assert_eq!(std::mem::offset_of!(SurfaceHead, pixels), if p == 4 { 20 } else { 32 });
     }
 }
