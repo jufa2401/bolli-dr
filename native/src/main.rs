@@ -30,6 +30,7 @@ mod osk;
 #[allow(dead_code)]
 mod player;
 mod playstate;
+mod shell;
 #[allow(dead_code)]
 mod qr;
 mod sdl;

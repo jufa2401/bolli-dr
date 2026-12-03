@@ -5,4 +5,5 @@ pub mod grid;
 pub mod live;
 pub mod page;
 pub mod player;
+pub mod search;
 pub mod soon;

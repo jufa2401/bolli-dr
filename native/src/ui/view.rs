@@ -27,6 +27,14 @@ pub enum Key {
     Green,
     Yellow,
     Blue,
+    /// LIST, GUIDE and OK held: no scancode measured yet for the first two (`from_sdl` maps them once `tv keys` shows
+    /// them); a held OK needs key-up events (Google TV's remote) and is not sent yet
+    #[allow(dead_code)]
+    List,
+    #[allow(dead_code)]
+    Guide,
+    #[allow(dead_code)]
+    Hold,
     Other(i32),
 }
 
@@ -75,6 +83,30 @@ impl Key {
             c => Key::Other(c),
         }
     }
+
+    /// The same key in `misc::keymap` (key routing, key help, the Søg model); None for a key it has no name for
+    pub fn misc(self) -> Option<crate::misc::keymap::Key> {
+        use crate::misc::keymap::Key as M;
+        Some(match self {
+            Key::Up => M::Up,
+            Key::Down => M::Down,
+            Key::Left => M::Left,
+            Key::Right => M::Right,
+            Key::Ok => M::Ok,
+            Key::Back => M::Back,
+            Key::ChUp => M::ChUp,
+            Key::ChDown => M::ChDown,
+            Key::Digit(n) => M::Digit(n),
+            Key::Red => M::Red,
+            Key::Green => M::Green,
+            Key::Yellow => M::Yellow,
+            Key::Blue => M::Blue,
+            Key::List => M::List,
+            Key::Guide => M::Guide,
+            Key::Hold => M::Hold,
+            Key::Other(_) => return None,
+        })
+    }
 }
 
 /// What a view asks the app shell to do (handled after the key or frame)
@@ -89,6 +121,8 @@ pub enum Action {
     /// Live channel by its index in the channel list (zap)
     Zap(usize),
     Toast(String),
+    /// The key help (GUIDE's panel; Indstillinger › Fjernbetjening opens it too)
+    KeyHelp,
 }
 
 /// The live channels and the media server's state, owned by the app (the Live section shows them)
