@@ -1,0 +1,87 @@
+# Account, login, persistence, settings (native)
+
+Non-UI layer for the UI phase. Everything is plain Rust, unit-tested on the host (`cargo test --release`, no
+network: `api::http::mock::MockHttp` scripts DR's replies). Cross-build verified.
+
+**Threading rule:** every call in `api::*` blocks (HTTP, file I/O). Never call them on the UI thread. Pattern: a
+worker thread does the call and sends the result over a channel (or use the ready-made ones below); the UI loop
+does `try_recv` once per frame.
+
+## Wiring (once, at start)
+
+```rust
+let store = api::store::global();                       // <data_dir>/store.json, opened on first use
+let http: Arc<dyn api::http::Http> = Arc::new(api::http::UreqHttp::new());
+let auth = api::auth::Auth::new(store.clone(), http); // loads the saved session
+let account = api::account::Account::new(auth.clone());
+let settings = settings::Settings::new(store);
+let events = account.subscribe();                       // Receiver<PersonalEvent>, poll per frame
+let _keep_alive = auth.keep_alive();                    // renew now + hourly; drop to stop
+auth.on_login_ended(move || { /* runs on a worker thread: send a message to the UI loop, then
+                                 account.login_changed() and toast(auth::text::ENDED) */ });
+```
+`Auth`, `Account`, `Settings` are cheap to clone and `Send + Sync`.
+
+## store.rs
+`Store::load::<T>(key) -> Option<T>`, `save(key, &T)`, `remove(key)`; never panics/fails (corrupt file ->
+empty store, old file kept as `store.json.corrupt`; write errors only in `last_write_error()`). Keys are the web
+app's, stored as `bolli.v1.<key>` in one JSON file, written atomically (temp + fsync + rename). Key names in
+`store::keys` (`session`, `livePage`, `remote`, `colourKeys`, `subtitles`, `access`, `choiceLatest`, `quality`,
+`theme`, `live`, `forside`). Every `save` rewrites the whole file: keep large caches (`live`, page keeps) to
+save-on-change.
+
+Data dir (`store::data_dir()`): `$BOLLI_DATA_DIR`, else `$HOME/.local/share/bolli-dr-native`, else the temp dir.
+**TODO(TV), unverified:** that `$HOME` (root's `/home/root`) is writable and persists across app restart and TV
+reboot; if not, `/media/developer/org.bolli.dr.native-data` is the alternative. Do not use the app's install dir.
+
+## auth.rs (login, DR device flow)
+Login page flow (see views/account.ts; texts in `auth::text`):
+1. `let h = auth.begin_login();` (worker thread). Poll `h.events`:
+   - `LoginEvent::Code(DeviceCode)`: show `code.instruction()` ("Gå til dr.dk/aktiver ..."), `code.user_code`,
+     `code.countdown(now)` each second, QR of `code.uri_complete` (see qr.rs), the button `text::NEW_CODE`.
+   - `LoginEvent::CodeFailed(msg)`: show `msg` and `text::TRY_AGAIN`.
+   - `LoginEvent::Finished(Ok(()))`: logged in. Then `account.login_changed()`, `auth.load_profile_name()` (worker).
+   - `Finished(Err(why))`: `why.message()`; `Expired` = ran out/used up: show `text::OLD_CODE` and `begin_login()` again.
+2. "Ny kode" / leaving the page: drop the `LoginHandle` (cancels the wait within 200 ms) and begin again.
+3. A code is reusable on return while `code.usable(auth.now())` (>60 s left).
+
+State: `is_logged_in()`, `profile_name()`, `logout()` (then `account.login_changed()`; confirm with
+`account::Confirm`, 4 s window, toast `text::LOGGED_OUT`). Authenticated GETs for other modules:
+`get_with_login(url)` (profile token), `get_with_account(url)` (account token, for `/account/items/<id>/videos`),
+`send_with_login(Method::Put|Delete, url)`; all renew once after a 401 and retry. Return `Result<Value, HttpError>`
+(`Value::Null` for an empty body; `HttpError.status == 0` = no network).
+
+## account.rs
+All `&self`, blocking, in-memory TTL cache (5 min lists, 60 s watched) like api/cache.ts:
+- `watched()`, `watched_position(id) -> f64` (0 = from start), `report_position(id, secs)` /
+  `report_position_async(id, secs) -> Reported`, and `refresh_personal_after(Some(reported))`: after the VOD player
+  closes, waits for DR's answer then sends `PersonalEvent::RefreshPersonal` (views refetch "Se videre"/"Se igen", not
+  "Min liste"). `None` = nothing reported.
+- `user_list(UserList::Continue|Bookmarks, paging_path)` -> `{size, items}` (path = the page entry's `paging.next`,
+  `UserList::from_list_id("ContinueWatching"|"Bookmarks")` tells a row which one it is); "Se videre" items get `progress`.
+- `bookmark_items(page)`, `find_in_list(id)`, `add_to_list(item)`, `remove_from_user_list(list, item)`.
+- Key actions with their toasts: `list_key(item, is_more) -> ListKey` (`.toast()`), `remove_key(list, item) -> Result<toast, toast>`,
+  `Confirm::press(key, now)` + `remove_question(title, list)` for the "tryk 0 igen" flow.
+- `recommendations(row_id, content_id, row_title)`, `next(id)`, `related(id)`.
+- `PersonalEvent::{ListChanged(ListChange), RefreshPersonal, LoginChanged}` on `subscribe()`: dispatch to every
+  live view (`listChanged`, `refreshPersonal`, rebuild catalogue sections).
+- `Item` here is catalog.ts's Item; switch to `api::catalog::Item`/`to_item` when that lands (same fields).
+
+## qr.rs
+`qr::Qr::encode(&code.uri_complete)?.draw(size_px) -> QrDraw { pixels, cell, dark: Vec<Rect> }`: fill a white
+`pixels`x`pixels` square (the quiet zone is inside), then each `dark` rect in black. Modules are whole pixels
+(`size_px` = 232 layout units * 1.5 = 348 on the 1920x1080 canvas). Row runs are merged (a few hundred rects).
+
+## settings.rs
+`Settings::rows()` (the rows now shown; Farveknapper only on the LG remote), each `Setting { id, label, key, default,
+choices: &[Choice{value,label,text,action}], effect }`; `value_label(id)`, `current_choice(id)`, `set(id, value) ->
+Effect` (`RebuildLive`, `ApplyRemote`, `Reload` for theme, `None`). "Vis fjernbetjeningen" is a `ChoiceAction::ShowRemote`
+choice. `about()` gives the Om pane. Typed getters for the app/players: `live_page()`, `remote_kind()`, `colour_keys()`,
+`wished_subtitles()/access()/quality()`, `chosen_last()`, `wish_*` setters, `Quality::height()`, `Subtitles::among(options)`,
+`Access::among(options)`.
+
+## Not ported / left for later
+- UI views themselves (account page, settings page, panel, toasts) and `loginChanged` rebuilding of sections.
+- `core/network.ts`-style online check (the `isOnline()` branch of the old-engine error message is webOS 1-2 only; not needed).
+- Request coalescing of identical in-flight cached calls (api/cache.ts shares one download); the cache here only stores results.
+- Theme choice list is the web app's single "Bolli"; extend `THEME_CHOICES` with the native themes.
