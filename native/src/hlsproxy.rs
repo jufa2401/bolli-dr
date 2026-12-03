@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use aes::Aes128;
+use m3u8_rs::{AlternativeMediaType, KeyMethod, Playlist};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 
@@ -133,51 +134,29 @@ fn segment_url(port: u16, upstream: &str, key: Option<(&str, Iv)>, range: Option
 
 // ---- Playlists
 
-fn attr<'a>(a: &'a [(String, String)], name: &str) -> &'a str {
-    a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()).unwrap_or("")
-}
-
-/// The line with its `URI="..."` attribute replaced by `f(old)`
-fn map_uri_attr(line: &str, f: impl Fn(&str) -> String) -> String {
-    for pat in [",URI=\"", ":URI=\""] {
-        if let Some(i) = line.find(pat) {
-            let start = i + pat.len();
-            if let Some(len) = line[start..].find('"') {
-                return format!("{}{}{}", &line[..start], f(&line[start..start + len]), &line[start + len..]);
-            }
-        }
-    }
-    line.to_string()
-}
-
-pub fn is_master(text: &str) -> bool {
-    text.lines().any(|l| l.starts_with("#EXT-X-STREAM-INF:") || l.starts_with("#EXT-X-MEDIA:"))
-}
-
 /// A master playlist for the proxy: variants and audio/video renditions through `/p`, subtitle renditions as the
-/// absolute upstream address, I-frame playlists and session keys dropped
-pub fn rewrite_master(text: &str, base: &str, port: u16) -> String {
-    let mut out = String::with_capacity(text.len() * 2);
-    for raw in text.lines() {
-        let line = raw.trim();
-        if line.starts_with("#EXT-X-I-FRAME-STREAM-INF:") || line.starts_with("#EXT-X-SESSION-KEY:") {
-            continue;
-        }
-        if line.starts_with("#EXT-X-MEDIA:") {
-            let kind = attr(&hls::attrs(line), "TYPE").to_string();
-            let own = kind == "AUDIO" || kind == "VIDEO";
-            out.push_str(&map_uri_attr(line, |uri| {
-                let absolute = resolve(uri, base);
-                if own { playlist_url(port, &absolute) } else { absolute }
-            }));
-        } else if !line.is_empty() && !line.starts_with('#') {
-            out.push_str(&playlist_url(port, &resolve(line, base)));
-        } else {
-            out.push_str(line);
-        }
-        out.push('\n');
+/// absolute upstream address, I-frame playlists and session keys dropped; everything else stays as parsed
+pub fn rewrite_master(text: &str, base: &str, port: u16) -> Result<String, String> {
+    let Ok(Playlist::MasterPlaylist(mut master)) = hls::parse(text) else { return Err("not a master playlist".into()) };
+    master.variants.retain(|v| !v.is_i_frame);
+    for v in &mut master.variants {
+        v.uri = playlist_url(port, &resolve(&v.uri, base));
     }
-    out
+    for alt in &mut master.alternatives {
+        let own = matches!(alt.media_type, AlternativeMediaType::Audio | AlternativeMediaType::Video);
+        if let Some(uri) = alt.uri.as_mut() {
+            let absolute = resolve(uri, base);
+            *uri = if own { playlist_url(port, &absolute) } else { absolute };
+        }
+    }
+    master.session_key.clear();
+    write(|out| master.write_to(out))
+}
+
+fn write(f: impl FnOnce(&mut Vec<u8>) -> io::Result<()>) -> Result<String, String> {
+    let mut out = Vec::new();
+    f(&mut out).map_err(|e| e.to_string())?;
+    String::from_utf8(out).map_err(|e| e.to_string())
 }
 
 struct Key {
@@ -185,70 +164,75 @@ struct Key {
     iv: Option<[u8; 16]>,
 }
 
-/// `length[@offset]`
-fn parse_byte_range(v: &str) -> Option<(u64, Option<u64>)> {
-    let (len, off) = match v.trim().split_once('@') {
-        Some((l, o)) => (l, Some(o.trim().parse().ok()?)),
-        None => (v.trim(), None),
-    };
-    Some((len.trim().parse().ok()?, off))
+/// The key a `#EXT-X-KEY` sets: None for METHOD=NONE. Err: a method that is not AES-128/NONE
+fn key_of(k: &m3u8_rs::Key, base: &str) -> Result<Option<Key>, String> {
+    match &k.method {
+        KeyMethod::None => Ok(None),
+        KeyMethod::AES128 => {
+            let uri = k.uri.as_deref().filter(|u| !u.is_empty()).ok_or("EXT-X-KEY without URI")?;
+            Ok(Some(Key { url: resolve(uri, base), iv: k.iv.as_deref().and_then(parse_iv) }))
+        }
+        other => Err(format!("unsupported encryption {other}")),
+    }
+}
+
+/// `m3u8-rs` hangs `EXT-X-KEY` and `EXT-X-MAP` on the segment after them and does not keep which came first, but the
+/// proxy needs it (an init section is encrypted only by a key before it): the order of the two tags in the text,
+/// `K` and `M`
+fn key_map_order(text: &str) -> VecDeque<char> {
+    text.lines()
+        .filter_map(|l| match l.trim_start() {
+            l if l.starts_with("#EXT-X-KEY:") => Some('K'),
+            l if l.starts_with("#EXT-X-MAP:") => Some('M'),
+            _ => None,
+        })
+        .collect()
 }
 
 /// A media playlist for the proxy: segments and the init section as `/s` addresses carrying their key and range,
-/// `EXT-X-KEY` and `EXT-X-BYTERANGE` lines gone. Err: a method that is not AES-128/NONE
+/// `EXT-X-KEY` and `EXT-X-BYTERANGE` lines gone; the other tags stay as parsed. Err: a method that is not
+/// AES-128/NONE
 pub fn rewrite_media(text: &str, base: &str, port: u16) -> Result<String, String> {
-    let mut out = String::with_capacity(text.len() * 2);
+    let Ok(Playlist::MediaPlaylist(mut media)) = hls::parse(text) else { return Err("not a media playlist".into()) };
+    let mut order = key_map_order(text);
     let mut key: Option<Key> = None;
-    let mut seq = 0u64;
-    let mut pending: Option<(u64, Option<u64>)> = None;
+    let mut seq = media.media_sequence;
     let mut end = 0u64;
-    for raw in text.lines() {
-        let line = raw.trim();
-        if let Some(v) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
-            seq = v.trim().parse().unwrap_or(0);
-            out.push_str(line);
-        } else if line.starts_with("#EXT-X-KEY:") {
-            let a = hls::attrs(line);
-            match attr(&a, "METHOD") {
-                "" | "NONE" => key = None,
-                "AES-128" => {
-                    if attr(&a, "URI").is_empty() {
-                        return Err("EXT-X-KEY without URI".into());
-                    }
-                    key = Some(Key { url: resolve(attr(&a, "URI"), base), iv: parse_iv(attr(&a, "IV")) });
-                }
-                other => return Err(format!("unsupported encryption {other}")),
-            }
-            continue;
-        } else if line.starts_with("#EXT-X-MAP:") {
-            let a = hls::attrs(line);
-            let uri = resolve(attr(&a, "URI"), base);
-            let range = parse_byte_range(attr(&a, "BYTERANGE")).map(|(len, off)| {
-                let first = off.unwrap_or(0);
-                (first, first + len.max(1) - 1)
+    for seg in &mut media.segments {
+        // `m3u8-rs` reads METHOD=NONE without an IV as an unknown tag
+        let none = seg.unknown_tags.iter().any(|t| t.tag == "X-KEY");
+        seg.unknown_tags.retain(|t| t.tag != "X-KEY");
+        let mut change = match seg.key.take() {
+            Some(k) => Some(key_of(&k, base)?),
+            None if none => Some(None),
+            None => None,
+        };
+        let tags: Vec<char> = (0..usize::from(change.is_some()) + usize::from(seg.map.is_some())).filter_map(|_| order.pop_front()).collect();
+        if tags != ['M', 'K'] {
+            key = change.take().unwrap_or(key);
+        }
+        if let Some(map) = seg.map.as_mut() {
+            let range = map.byte_range.take().map(|r| {
+                let first = r.offset.unwrap_or(0);
+                (first, first + r.length.max(1) - 1)
             });
             // An encrypted init section always has its IV on the key line
             let init_key = key.as_ref().and_then(|k| k.iv.map(|iv| (k.url.as_str(), Iv::Explicit(iv))));
-            out.push_str(&format!("#EXT-X-MAP:URI=\"{}\"", segment_url(port, &uri, init_key, range)));
-        } else if let Some(v) = line.strip_prefix("#EXT-X-BYTERANGE:") {
-            pending = parse_byte_range(v);
-            continue;
-        } else if line.is_empty() || line.starts_with('#') {
-            out.push_str(line);
-        } else {
-            let uri = resolve(line, base);
-            let range = pending.take().map(|(len, off)| {
-                let first = off.unwrap_or(end);
-                end = first + len;
-                (first, end.saturating_sub(1).max(first))
-            });
-            let seg_key = key.as_ref().map(|k| (k.url.as_str(), k.iv.map(Iv::Explicit).unwrap_or(Iv::Sequence(seq))));
-            out.push_str(&segment_url(port, &uri, seg_key, range));
-            seq += 1;
+            map.uri = segment_url(port, &resolve(&map.uri, base), init_key, range);
         }
-        out.push('\n');
+        key = change.take().unwrap_or(key);
+        let range = seg.byte_range.take().map(|r| {
+            let first = r.offset.unwrap_or(end);
+            end = first + r.length;
+            (first, end.saturating_sub(1).max(first))
+        });
+        let seg_key = key.as_ref().map(|k| (k.url.as_str(), k.iv.map(Iv::Explicit).unwrap_or(Iv::Sequence(seq))));
+        seg.uri = segment_url(port, &resolve(&seg.uri, base), seg_key, range);
+        seq += 1;
     }
-    Ok(out)
+    // EXTINF as DR writes it (6 decimals)
+    m3u8_rs::WRITE_OPT_FLOAT_PRECISION.store(6, std::sync::atomic::Ordering::Relaxed);
+    write(|out| media.write_to(out))
 }
 
 // ---- Decrypting
@@ -420,11 +404,12 @@ impl Shared {
     fn playlist(&self, q: &[(String, String)]) -> Result<(String, Arc<Vec<u8>>, String), Fail> {
         let url = q.iter().find(|(k, _)| k == "u").map(|(_, v)| v.as_str()).ok_or_else(|| Fail::new(400, "no u"))?;
         let text = self.text(url)?;
-        let (body, kind) = if is_master(&text) {
+        let (body, kind) = if hls::is_master(&text) {
             (rewrite_master(&text, url, self.port), "master")
         } else {
-            (rewrite_media(&text, url, self.port).map_err(|e| Fail::new(502, e))?, "media")
+            (rewrite_media(&text, url, self.port), "media")
         };
+        let body = body.map_err(|e| Fail::new(502, e))?;
         Ok(("application/vnd.apple.mpegurl".into(), Arc::new(body.into_bytes()), format!("{kind} {}", file_name(url))))
     }
 
@@ -661,18 +646,6 @@ mod tests {
     }
 
     #[test]
-    fn resolving_removes_dot_segments() {
-        let base = "https://h.net/a/b/m.m3u8?x=1";
-        assert_eq!(resolve("../sub/p.m3u8?q=../x", base), "https://h.net/a/sub/p.m3u8?q=../x");
-        assert_eq!(resolve("./c/../d.mp4", base), "https://h.net/a/b/d.mp4");
-        assert_eq!(resolve("/r/s.mp4", base), "https://h.net/r/s.mp4");
-        assert_eq!(resolve("../../../../x.mp4", base), "https://h.net/x.mp4");
-        assert_eq!(resolve("https://o.net/p/../q.mp4", base), "https://o.net/q.mp4");
-        assert_eq!(resolve("s.mp4", base), "https://h.net/a/b/s.mp4");
-        assert_eq!(resolve("..", base), "https://h.net/a/");
-    }
-
-    #[test]
     fn extensions() {
         assert_eq!(extension("https://h/a/seg.MP4?x=1.2"), "mp4");
         assert_eq!(extension("https://h/a/master_manifest.m3u8"), "m3u8");
@@ -703,16 +676,19 @@ mod tests {
 
     #[test]
     fn master_rewritten() {
-        let out = rewrite_master(MASTER, MASTER_BASE, P);
+        let out = rewrite_master(MASTER, MASTER_BASE, P).unwrap();
         let lines: Vec<&str> = out.lines().collect();
         // Audio rendition: through the proxy, absolute upstream inside, attributes kept
         let audio = lines.iter().find(|l| l.contains("TYPE=AUDIO")).unwrap();
-        assert!(audio.starts_with("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio_low\",NAME=\"English\",LANGUAGE=\"en\",DEFAULT=YES,CHANNELS=\"2\",URI=\"http://127.0.0.1:4242/p.m3u8?u="));
-        let up = query_of(audio.split("URI=\"").nth(1).unwrap().trim_end_matches('"'));
+        assert!(audio.starts_with("#EXT-X-MEDIA:"));
+        for attr in ["TYPE=AUDIO", "GROUP-ID=\"audio_low\"", "NAME=\"English\"", "LANGUAGE=\"en\"", "DEFAULT=YES", "CHANNELS=\"2\"", "URI=\"http://127.0.0.1:4242/p.m3u8?u="] {
+            assert!(audio.contains(attr), "{attr} in {audio}");
+        }
+        let up = query_of(audio.split("URI=\"").nth(1).unwrap().split('"').next().unwrap());
         assert_eq!(up[0].1, "https://d.akamaized.net/dk/encrypted/none/13/x/y/stream_fmp4/T_audio_128kbps.m3u8?aka_me_session_id=AA%2fB+C&aka_media_format_type=hls");
         // Subtitles: absolute upstream, resolved from the relative ../
         let subs = lines.iter().find(|l| l.contains("TYPE=SUBTITLES")).unwrap();
-        assert!(subs.ends_with("URI=\"https://d.akamaized.net/dk/encrypted/none/13/x/y/subtitles/Foreign-T/playlist.m3u8?aka_me_session_id=AA%2fB+C\""));
+        assert!(subs.contains("URI=\"https://d.akamaized.net/dk/encrypted/none/13/x/y/subtitles/Foreign-T/playlist.m3u8?aka_me_session_id=AA%2fB+C\""));
         // I-frame playlists are gone
         assert!(!out.contains("I-FRAME"));
         // Variants through the proxy; the stream-inf attributes stay
@@ -722,7 +698,7 @@ mod tests {
         assert!(lines[infs[0] + 1].starts_with("http://127.0.0.1:4242/p.m3u8?u=https%3A%2F%2Fd.akamaized.net%2Fdk%2Fencrypted%2Fnone%2F13%2Fx%2Fy%2Fstream_fmp4%2FT_video_500.m3u8%3Faka_me_session_id%3DAA%252fB%2BC"));
         assert_eq!(query_of(lines[infs[1] + 1])[0].1, "https://d.akamaized.net/abs/T_video_5500.m3u8");
         assert!(out.contains("#EXT-X-VERSION:6") && out.contains("#EXT-X-INDEPENDENT-SEGMENTS"));
-        assert!(is_master(MASTER));
+        assert!(hls::is_master(MASTER));
     }
 
     const MEDIA_BASE: &str = "https://d.akamaized.net/s/stream_fmp4/v_5500.m3u8?aka_me_session_id=1";
@@ -741,7 +717,7 @@ mod tests {
     fn media_with_map_before_key_and_sequence_iv() {
         let out = rewrite_media(DR_MEDIA, MEDIA_BASE, P).unwrap();
         assert!(!out.contains("EXT-X-KEY") && !out.contains("BYTERANGE"));
-        for tag in ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-TARGETDURATION:10", "#EXT-X-MEDIA-SEQUENCE:0", "#EXTINF:10.000000,", "#EXT-X-ENDLIST"] {
+        for tag in ["#EXTM3U", "#EXT-X-VERSION:6", "#EXT-X-PLAYLIST-TYPE:VOD", "#EXT-X-TARGETDURATION:10", "#EXTINF:10.000000,", "#EXT-X-ENDLIST"] {
             assert!(out.lines().any(|l| l == tag), "{tag}");
         }
         // The init section: clear (the KEY comes after it), its range goes to the upstream
@@ -802,6 +778,57 @@ mod tests {
         let ranges: Vec<String> = segment_lines(&out).iter().map(|s| query_of(s).iter().find(|(k, _)| k == "r").unwrap().1.clone()).collect();
         // 720..1719, then the next from the end of that (1720..3719), then an explicit offset
         assert_eq!(ranges, ["720-1719", "1720-3719", "9000-9015"]);
+    }
+
+    #[test]
+    fn media_key_and_map_order_decides_the_init_encryption() {
+        let seg = "#EXTINF:4,\na.mp4\n";
+        let key = "#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\",IV=0x0b\n";
+        let map = "#EXT-X-MAP:URI=\"init.mp4\"\n";
+        let init_query = |text: &str| {
+            let out = rewrite_media(text, "https://h.net/m.m3u8", P).unwrap();
+            let map = out.lines().find(|l| l.starts_with("#EXT-X-MAP:")).unwrap();
+            query_of(map.strip_prefix("#EXT-X-MAP:URI=\"").unwrap().trim_end_matches('"'))
+        };
+        // The key is first: it covers the init section
+        let q = init_query(&format!("#EXTM3U\n{key}{map}{seg}"));
+        assert_eq!(q.iter().find(|(k, _)| k == "iv").unwrap().1, "0000000000000000000000000000000b");
+        // The map is first: the init section is clear, the segment still has the key
+        let text = format!("#EXTM3U\n{map}{key}{seg}");
+        assert!(init_query(&text).iter().all(|(k, _)| k != "k" && k != "iv"));
+        let out = rewrite_media(&text, "https://h.net/m.m3u8", P).unwrap();
+        assert!(query_of(segment_lines(&out)[0]).iter().any(|(k, v)| k == "iv" && v.ends_with('b')));
+    }
+
+    #[test]
+    fn media_keeps_the_tags_it_does_not_rewrite() {
+        let text = "#EXTM3U\r\n#EXT-X-VERSION:6\r\n#EXT-X-TARGETDURATION:4\r\n#EXT-X-MEDIA-SEQUENCE:9\r\n#EXT-X-INDEPENDENT-SEGMENTS\r\n\
+#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\"\r\n#EXT-X-CUSTOM:one\r\n#EXTINF:4.004,\r\n#EXT-X-PROGRAM-DATE-TIME:2026-12-03T21:11:09.040Z\r\na.ts?t=1+2%2f3\r\n\
+#EXT-X-KEY:METHOD=NONE\r\n#EXT-X-DISCONTINUITY\r\n#EXTINF:4,\r\nb.ts\r\n#EXT-X-ENDLIST\r\n";
+        let out = rewrite_media(text, "https://h.net/d/m.m3u8", P).unwrap();
+        for tag in ["#EXT-X-VERSION:6", "#EXT-X-TARGETDURATION:4", "#EXT-X-MEDIA-SEQUENCE:9", "#EXT-X-INDEPENDENT-SEGMENTS", "#EXT-X-CUSTOM:one", "#EXTINF:4.004000,", "#EXT-X-DISCONTINUITY", "#EXT-X-ENDLIST"] {
+            assert!(out.lines().any(|l| l == tag), "{tag} in {out}");
+        }
+        assert!(out.contains("#EXT-X-PROGRAM-DATE-TIME:2026-12-03T21:11:09.040"));
+        // No key lines of the upstream (NONE included) are left, and the NONE segment carries no key
+        assert!(!out.contains("EXT-X-KEY"));
+        let segs = segment_lines(&out);
+        let a = query_of(segs[0]);
+        assert_eq!(a[0].1, "https://h.net/d/a.ts?t=1+2%2f3");
+        assert_eq!(a.iter().find(|(k, _)| k == "s").unwrap().1, "9");
+        assert!(query_of(segs[1]).iter().all(|(k, _)| k != "k" && k != "s"));
+    }
+
+    #[test]
+    fn master_keeps_unknown_tags_and_session_data() {
+        let text = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-CUSTOM-MASTER:x\n#EXT-X-SESSION-KEY:METHOD=AES-128,URI=\"k\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,VIDEO-RANGE=SDR\nv.m3u8?a=b+c\n";
+        let out = rewrite_master(text, "https://h.net/m.m3u8", P).unwrap();
+        assert!(out.lines().any(|l| l == "#EXT-X-CUSTOM-MASTER:x"));
+        assert!(!out.contains("SESSION-KEY"));
+        let inf = out.lines().find(|l| l.starts_with("#EXT-X-STREAM-INF:")).unwrap();
+        assert!(inf.contains("VIDEO-RANGE=SDR") && inf.contains("BANDWIDTH=1000"));
+        assert_eq!(query_of(segment_lines(&out)[0])[0].1, "https://h.net/v.m3u8?a=b+c");
     }
 
     #[test]
@@ -973,7 +1000,7 @@ mod tests {
         let seg1 = [b"\x00\x00\x0c\x1cmoof".to_vec(), plain(4_096, 2)].concat(); // a whole number of blocks: a full padding block
         let seg2 = [b"\x00\x00\x0c\x1cmoof".to_vec(), plain(9, 3)].concat();
         let mut routes = Routes::new();
-        routes.insert("/s/master.m3u8".into(), ("application/vnd.apple.mpegurl".into(), b"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",DEFAULT=YES,URI=\"audio.m3u8?s=1\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"t\",URI=\"../sub/p.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,AUDIO=\"a\",SUBTITLES=\"t\"\nvideo.m3u8?s=1\n".to_vec()));
+        routes.insert("/s/master.m3u8".into(), ("application/vnd.apple.mpegurl".into(), b"#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"a\",DEFAULT=YES,URI=\"audio.m3u8?s=1\"\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"t\",NAME=\"t\",URI=\"../sub/p.m3u8\"\n#EXT-X-STREAM-INF:BANDWIDTH=1000,RESOLUTION=640x360,AUDIO=\"a\",SUBTITLES=\"t\"\nvideo.m3u8?s=1\n".to_vec()));
         routes.insert("/s/audio.m3u8".into(), ("application/vnd.apple.mpegurl".into(), b"#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"whole.mp4\",BYTERANGE=\"34@10\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"serve.key\"\n#EXTINF:4,\nseg2.mp4\n#EXT-X-ENDLIST\n".to_vec()));
         let video = format!("#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI=\"whole.mp4?x=1+2\",BYTERANGE=\"{}@10\"\n#EXT-X-KEY:METHOD=AES-128,URI=\"serve.key\"\n#EXTINF:4,\nseg0.mp4?aka_br=bytes=1-2+3\n#EXTINF:4,\nseg1.mp4\n#EXT-X-KEY:METHOD=AES-128,URI=\"serve.key\",IV=0x0000000000000000000000000000000b\n#EXTINF:4,\nseg2e.mp4\n#EXT-X-ENDLIST\n", init.len());
         routes.insert("/s/video.m3u8".into(), ("application/vnd.apple.mpegurl".into(), video.into_bytes()));
@@ -994,7 +1021,7 @@ mod tests {
         let master = String::from_utf8(body).unwrap();
         let lines: Vec<&str> = master.lines().collect();
         let video_pl = lines.iter().position(|l| l.starts_with("#EXT-X-STREAM-INF")).map(|i| lines[i + 1]).unwrap();
-        let audio_pl = master.lines().find(|l| l.contains("TYPE=AUDIO")).unwrap().split("URI=\"").nth(1).unwrap().trim_end_matches('"');
+        let audio_pl = master.lines().find(|l| l.contains("TYPE=AUDIO")).unwrap().split("URI=\"").nth(1).unwrap().split('"').next().unwrap();
         assert!(master.contains(&format!("URI=\"http://127.0.0.1:{up}/sub/p.m3u8\"")));
 
         // Video playlist, segments, init

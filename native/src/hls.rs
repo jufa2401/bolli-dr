@@ -1,5 +1,7 @@
-//! HLS playlists: the master's variants and a media playlist's segments (DR's live channels are HLS v3, MPEG-TS)
+//! HLS playlists, on `m3u8-rs`: parsing (a master's variants, a media playlist's keys and segments) and the
+//! relative-URL resolution (`url`). DR's live channels are HLS v3 MPEG-TS; its on-demand streams are fMP4.
 
+use m3u8_rs::Playlist;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -11,62 +13,23 @@ pub struct Variant {
     pub frame_rate: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct Segment {
-    pub seq: u64,
-    pub url: String,
-    pub duration: f64,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct Media {
-    pub segments: Vec<Segment>,
-    pub target_duration: f64,
-    pub ended: bool,
-}
-
-/// Attributes of an #EXT-X-...: line
-pub fn attrs(line: &str) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    let body = match line.find(':') {
-        Some(i) => &line[i + 1..],
-        None => return out,
+/// A playlist, master or media. `m3u8-rs` insists on `#EXTM3U` as the first line; the players of DR's streams do
+/// not, so it is put in front when it is missing. Err: not a playlist `m3u8-rs` can read
+pub fn parse(text: &str) -> Result<Playlist, String> {
+    let text = text.trim_start_matches('\u{feff}').trim_start();
+    let owned;
+    let text = if text.starts_with("#EXTM3U") {
+        text
+    } else {
+        owned = format!("#EXTM3U\n{text}");
+        &owned
     };
-    let b = body.as_bytes();
-    let mut i = 0;
-    while i < b.len() {
-        let key_start = i;
-        while i < b.len() && b[i] != b'=' {
-            i += 1;
-        }
-        if i >= b.len() {
-            break;
-        }
-        let key = body[key_start..i].trim().to_string();
-        i += 1;
-        let value;
-        if i < b.len() && b[i] == b'"' {
-            let start = i + 1;
-            let end = body[start..].find('"').map(|e| start + e).unwrap_or(b.len());
-            value = body[start..end].to_string();
-            i = end + 1;
-        } else {
-            let start = i;
-            while i < b.len() && b[i] != b',' {
-                i += 1;
-            }
-            value = body[start..i].to_string();
-        }
-        out.push((key, value));
-        while i < b.len() && b[i] == b',' {
-            i += 1;
-        }
-    }
-    out
+    m3u8_rs::parse_playlist_res(text.as_bytes()).map_err(|_| "not a playlist".to_string())
 }
 
-fn attr<'a>(a: &'a [(String, String)], name: &str) -> Option<&'a str> {
-    a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+/// Whether the text is a master playlist (variants and renditions) rather than a media playlist
+pub fn is_master(text: &str) -> bool {
+    matches!(parse(text), Ok(Playlist::MasterPlaylist(_)))
 }
 
 /// url against the playlist it is in (RFC 3986: `../` and `./` segments removed, a query kept as it is); a url
@@ -75,30 +38,21 @@ pub fn resolve(url: &str, base: &str) -> String {
     Url::parse(base).and_then(|b| b.join(url)).map_or_else(|_| url.to_string(), String::from)
 }
 
+/// The variants of a master playlist (I-frame playlists left out), their urls against `base`
 pub fn parse_master(text: &str, base: &str) -> Vec<Variant> {
-    let lines: Vec<&str> = text.lines().map(|l| l.trim()).collect();
-    let mut out = Vec::new();
-    for (i, line) in lines.iter().enumerate() {
-        if !line.starts_with("#EXT-X-STREAM-INF:") {
-            continue;
-        }
-        let Some(uri) = lines[i + 1..].iter().find(|l| !l.is_empty() && !l.starts_with('#')) else {
-            continue;
-        };
-        let a = attrs(line);
-        let (width, height) = attr(&a, "RESOLUTION")
-            .and_then(|r| r.split_once('x'))
-            .map(|(w, h)| (w.parse().unwrap_or(0), h.parse().unwrap_or(0)))
-            .unwrap_or((0, 0));
-        out.push(Variant {
-            url: resolve(uri, base),
-            bandwidth: attr(&a, "BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0),
-            width,
-            height,
-            frame_rate: attr(&a, "FRAME-RATE").and_then(|f| f.parse().ok()).unwrap_or(0.0),
-        });
-    }
-    out
+    let Ok(Playlist::MasterPlaylist(master)) = parse(text) else { return Vec::new() };
+    master
+        .variants
+        .iter()
+        .filter(|v| !v.is_i_frame)
+        .map(|v| Variant {
+            url: resolve(&v.uri, base),
+            bandwidth: v.bandwidth,
+            width: v.resolution.map_or(0, |r| r.width as u32),
+            height: v.resolution.map_or(0, |r| r.height as u32),
+            frame_rate: v.frame_rate.unwrap_or(0.0) as f32,
+        })
+        .collect()
 }
 
 /// The best variant up to max_height (most bandwidth among the highest), else the lowest
@@ -108,27 +62,6 @@ pub fn pick(variants: &[Variant], max_height: u32) -> Option<&Variant> {
         .filter(|v| v.height <= max_height)
         .max_by(|a, b| (a.height, a.bandwidth).cmp(&(b.height, b.bandwidth)))
         .or_else(|| variants.iter().min_by_key(|v| v.bandwidth))
-}
-
-pub fn parse_media(text: &str, base: &str) -> Media {
-    let mut media = Media::default();
-    let mut seq = 0u64;
-    let mut duration = 0.0;
-    for line in text.lines().map(|l| l.trim()) {
-        if let Some(v) = line.strip_prefix("#EXT-X-MEDIA-SEQUENCE:") {
-            seq = v.trim().parse().unwrap_or(0);
-        } else if let Some(v) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
-            media.target_duration = v.trim().parse().unwrap_or(6.0);
-        } else if let Some(v) = line.strip_prefix("#EXTINF:") {
-            duration = v.split(',').next().and_then(|d| d.trim().parse().ok()).unwrap_or(0.0);
-        } else if line == "#EXT-X-ENDLIST" {
-            media.ended = true;
-        } else if !line.is_empty() && !line.starts_with('#') {
-            media.segments.push(Segment { seq, url: resolve(line, base), duration });
-            seq += 1;
-        }
-    }
-    media
 }
 
 #[cfg(test)]
@@ -152,21 +85,42 @@ mod tests {
     }
 
     #[test]
-    fn media_segments() {
-        let m = parse_media(
-            "#EXTM3U\n#EXT-X-TARGETDURATION:7\n#EXT-X-MEDIA-SEQUENCE:299388712\n#EXTINF:6.000,\n\
-#EXT-X-PROGRAM-DATE-TIME:2026-12-03T21:11:09.040Z\n6-299388712.ts\n#EXTINF:6.000,\n6-299388713.ts\n",
-            "https://x.net/a/6.m3u8",
-        );
-        assert_eq!(m.segments.len(), 2);
-        assert_eq!(m.segments[1].seq, 299388713);
-        assert_eq!(m.segments[1].url, "https://x.net/a/6-299388713.ts");
-        assert_eq!(m.target_duration, 7.0);
-        assert!(!m.ended);
+    fn playlists_without_extm3u_and_the_master_check() {
+        assert!(is_master(MASTER));
+        assert!(!is_master("#EXT-X-TARGETDURATION:7\n#EXTINF:6,\na.ts\n"));
+        assert!(parse("#EXT-X-TARGETDURATION:7\n#EXTINF:6,\na.ts\n").is_ok());
+        assert!(parse("\u{feff}#EXTM3U\r\n#EXTINF:6,\r\na.ts\r\n").is_ok());
+        assert!(parse_master("<html>no</html>", "https://x.net/m.m3u8").is_empty());
+    }
+
+    #[test]
+    fn i_frame_playlists_are_not_variants() {
+        let text = "#EXTM3U\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=31646,RESOLUTION=640x360,URI=\"i.m3u8\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=717986,RESOLUTION=640x360\nv.m3u8\n";
+        let v = parse_master(text, "https://x.net/a/m.m3u8");
+        assert_eq!(v.len(), 1);
+        assert_eq!((v[0].url.as_str(), v[0].height, v[0].frame_rate), ("https://x.net/a/v.m3u8", 360, 0.0));
     }
 
     #[test]
     fn resolve_absolute_path() {
         assert_eq!(resolve("/b/c.ts", "https://h.net/a/x.m3u8"), "https://h.net/b/c.ts");
+    }
+
+    #[test]
+    fn resolving_removes_dot_segments_and_keeps_queries_exact() {
+        let base = "https://h.net/a/b/m.m3u8?x=1";
+        assert_eq!(resolve("../sub/p.m3u8?q=../x", base), "https://h.net/a/sub/p.m3u8?q=../x");
+        assert_eq!(resolve("./c/../d.mp4", base), "https://h.net/a/b/d.mp4");
+        assert_eq!(resolve("../../../../x.mp4", base), "https://h.net/x.mp4");
+        assert_eq!(resolve("https://o.net/p/../q.mp4", base), "https://o.net/q.mp4");
+        assert_eq!(resolve("s.mp4", base), "https://h.net/a/b/s.mp4");
+        assert_eq!(resolve("..", base), "https://h.net/a/");
+        // DR's session tokens: a literal plus, %2f and = survive byte for byte
+        assert_eq!(
+            resolve("v.m3u8?aka_me_session_id=AA%2fB+C&aka_br=bytes=1-2", base),
+            "https://h.net/a/b/v.m3u8?aka_me_session_id=AA%2fB+C&aka_br=bytes=1-2"
+        );
+        assert_eq!(resolve("a.ts", "not a url"), "a.ts");
     }
 }

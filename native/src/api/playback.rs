@@ -16,6 +16,7 @@
 //! UI thread. The pure functions (parsing, choosing) are cheap.
 
 use crate::hls;
+use m3u8_rs::{AlternativeMediaType, KeyMethod, Playlist};
 use crate::net::Net;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -629,34 +630,26 @@ pub struct VodMaster {
     pub audio: HashMap<String, String>,
 }
 
-fn attr<'a>(a: &'a [(String, String)], name: &str) -> &'a str {
-    a.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str()).unwrap_or("")
-}
-
 pub fn parse_master(text: &str, base: &str) -> VodMaster {
-    let lines: Vec<&str> = text.lines().collect();
     let mut out = VodMaster::default();
-    for (i, line) in lines.iter().enumerate() {
-        if line.starts_with("#EXT-X-MEDIA:") {
-            let a = hls::attrs(line);
-            let group = attr(&a, "GROUP-ID").to_string();
-            if attr(&a, "TYPE") == "AUDIO" && !attr(&a, "URI").is_empty() && (attr(&a, "DEFAULT") == "YES" || !out.audio.contains_key(&group)) {
-                out.audio.insert(group, hls::resolve(attr(&a, "URI"), base));
-            }
-        } else if line.starts_with("#EXT-X-STREAM-INF:") {
-            // The variant's address: the next line that is not a tag
-            let uri = lines[i + 1..].iter().map(|l| l.trim()).find(|l| !l.is_empty() && !l.starts_with('#'));
-            let Some(uri) = uri else { continue };
-            let a = hls::attrs(line);
-            out.variants.push(VodVariant {
-                url: hls::resolve(uri, base),
-                bandwidth: attr(&a, "BANDWIDTH").parse().unwrap_or(0),
-                height: attr(&a, "RESOLUTION").split('x').nth(1).and_then(|h| h.parse().ok()).unwrap_or(0),
-                frame_rate: attr(&a, "FRAME-RATE").parse::<f64>().map(|f| f.round() as u32).unwrap_or(0),
-                codecs: attr(&a, "CODECS").to_string(),
-                audio: attr(&a, "AUDIO").to_string(),
-            });
+    let Ok(Playlist::MasterPlaylist(master)) = hls::parse(text) else { return out };
+    for alt in &master.alternatives {
+        if let Some(uri) = alt.uri.as_deref().filter(|u| !u.is_empty())
+            && alt.media_type == AlternativeMediaType::Audio
+            && (alt.default || !out.audio.contains_key(&alt.group_id))
+        {
+            out.audio.insert(alt.group_id.clone(), hls::resolve(uri, base));
         }
+    }
+    for v in master.variants.iter().filter(|v| !v.is_i_frame) {
+        out.variants.push(VodVariant {
+            url: hls::resolve(&v.uri, base),
+            bandwidth: v.bandwidth,
+            height: v.resolution.map_or(0, |r| r.height as u32),
+            frame_rate: v.frame_rate.map_or(0, |f| f.round() as u32),
+            codecs: v.codecs.clone().unwrap_or_default(),
+            audio: v.audio.clone().unwrap_or_default(),
+        });
     }
     out
 }
@@ -692,15 +685,13 @@ pub enum Encryption {
 }
 
 pub fn playlist_encryption(text: &str) -> Encryption {
+    let Ok(Playlist::MediaPlaylist(media)) = hls::parse(text) else { return Encryption::None };
     let mut found = Encryption::None;
-    for line in text.lines().map(|l| l.trim()) {
-        if line.starts_with("#EXT-X-KEY:") {
-            let a = hls::attrs(line);
-            match attr(&a, "METHOD") {
-                "" | "NONE" => {}
-                "AES-128" => found = Encryption::Aes128,
-                other => return Encryption::Unsupported(other.to_string()),
-            }
+    for key in media.segments.iter().filter_map(|s| s.key.as_ref()) {
+        match &key.method {
+            KeyMethod::None => {}
+            KeyMethod::AES128 => found = Encryption::Aes128,
+            other => return Encryption::Unsupported(other.to_string()),
         }
     }
     found
@@ -910,14 +901,18 @@ mod tests {
 
     #[test]
     fn encryption_methods() {
+        // (m3u8-rs hangs a key on the segment after it: every key line here is followed by one)
+        let pl = |keys: &str| format!("#EXTM3U\n#EXT-X-TARGETDURATION:6\n{keys}#EXTINF:6,\na.ts\n");
         assert_eq!(playlist_encryption("#EXTM3U\n#EXTINF:6,\na.ts\n"), Encryption::None);
-        assert_eq!(playlist_encryption("#EXT-X-KEY:METHOD=NONE\n"), Encryption::None);
-        assert_eq!(playlist_encryption("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\",IV=0x01\n"), Encryption::Aes128);
-        assert_eq!(playlist_encryption("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n"), Encryption::Unsupported("SAMPLE-AES".into()));
+        assert_eq!(playlist_encryption(&pl("#EXT-X-KEY:METHOD=NONE\n")), Encryption::None);
+        assert_eq!(playlist_encryption(&pl("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\",IV=0x01\n")), Encryption::Aes128);
+        assert_eq!(playlist_encryption(&pl("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"\n")), Encryption::Unsupported("SAMPLE-AES".into()));
         assert_eq!(
-            playlist_encryption("#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXT-X-KEY:METHOD=ISO-23001-7,URI=\"k\"\n"),
+            playlist_encryption(&format!("{}#EXT-X-KEY:METHOD=ISO-23001-7,URI=\"k\"\n#EXTINF:6,\nb.ts\n", pl("#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n"))),
             Encryption::Unsupported("ISO-23001-7".into())
         );
+        // A playlist without the #EXTM3U line is still read
+        assert_eq!(playlist_encryption("#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:6,\na.ts\n"), Encryption::Aes128);
     }
 
     /// Answers by URL, remembers what was asked
@@ -1094,7 +1089,7 @@ mod tests {
         let http = Fake::new(&[(base, MASTER), ("https://h.net/a/v5500.m3u8", ok_media), ("https://h.net/a/a192.m3u8", "#EXTM3U\n")]);
         assert_eq!(check_hls(&http, base, 1080), Ok(Encryption::Aes128));
         // The audio playlist is checked too
-        let drm_audio = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\"\n";
+        let drm_audio = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://k\"\n#EXTINF:6,\ns.m4s\n";
         let http = Fake::new(&[(base, MASTER), ("https://h.net/a/v5500.m3u8", "#EXTM3U\n"), ("https://h.net/a/a192.m3u8", drm_audio)]);
         assert_eq!(check_hls(&http, base, 1080), Err(Failure::only_dr()));
         assert_eq!(Failure::only_dr().message, "Denne titel kan kun ses i DR's egen app.");
