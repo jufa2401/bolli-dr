@@ -26,7 +26,11 @@ mod net;
 #[allow(dead_code)]
 mod player;
 mod playstate;
+#[allow(dead_code)]
+mod qr;
 mod sdl;
+#[allow(dead_code)]
+mod settings;
 #[allow(dead_code)]
 mod subtitles;
 mod ts;
