@@ -7,8 +7,14 @@
 //! bar, Back leaves.
 
 mod aac;
+#[allow(dead_code)]
+mod api;
+#[allow(dead_code)]
+mod danish_time;
 mod dr;
 mod hls;
+#[allow(dead_code)]
+mod live;
 mod luna;
 mod media;
 #[allow(dead_code)]
