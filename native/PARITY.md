@@ -27,7 +27,7 @@ land on the TV, with the commit that did it.
 - [x] Theme (`dr/ui/theme.ts`): colours, sizes, tile/row layout (`dr/ui/tile.ts`, `dr/ui/row.ts`) (b5ac009; pending TV test)
 - [x] Image loading + cache (tile artwork), async with placeholders (80e87ee, b5ac009; pending TV test)
 - [x] Section menu (Forside, Live, Guide, Søg, Konto, Indstillinger) — `main.ts` `section/switchSection` (e368c6f;
-  Guide/Søg/Konto/Indstillinger say "Kommer snart."; pending TV test)
+  Søg/Konto/Indstillinger say "Kommer snart."; Live and Guide are built (2e23ba9); pending TV test)
 - [ ] Key help overlay (`dr/ui/keyhelp.ts`), colour keys (`colourKeys`, `applyRemote`)
 - [ ] Toasts / status (`ui/status.ts`), network-down handling (`core/network.ts`)
 - [ ] Screensaver (`core/screensaver.ts`)
@@ -68,11 +68,22 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   until the account phase
 
 ### Live (`views/live.ts`, `player/live-player.ts`, `views/guide.ts`)
-- [ ] Live view: channel strip with now/next from `/schedules?`, preview channel. (Phase A: the Live section plays
-  full screen with the channel bar; playback starts when Live shows and is unloaded when it is left; pending TV test)
-- [ ] Start over / restart programme on live channels where DR allows
-- [ ] Programme ended → refresh, clock
-- [ ] Guide (EPG grid), open programme / event from guide
+Built on the host only (no TV access): every item is "built, pending TV test", see `docs/live-guide.md` "The UI layer".
+- [x] Live view: channel list with logos, now/next + progress from `/schedules?`, preview of the focused channel in the box
+  (150 ms debounce, `Cmd::Play` into the exported video window moved to the box), thumbnail until the picture runs, "MERE"
+  panel (+ blue key), the shelf of earlier/coming programmes, DRTV Ekstra off-air text (`views/live.rs`, `views/livehub.rs`,
+  `views/live_panel.rs`, 2e23ba9; pending TV test: placing the exported window with `SDL_webOSSetExportedWindow(id, full,
+  box)`, that the video scales into the box)
+- [x] Full-screen live player: info bar on zap/OK/Up, CH+/CH− (skips off-air), number keys 1-4, menu (subtitles, DR1syn,
+  Se fra start, Gå til programsiden), fallback ladder, "Kanalen kan ikke afspilles lige nu" (`views/live_player.rs`, 2e23ba9;
+  pending TV test). Not ported: the stall watch
+- [x] Start over / restart programme on live channels: `StartOver` → the VOD player at 0 (`VodPlayerView::starting_at`, 2e23ba9;
+  pending TV test; no login gate yet, account phase)
+- [x] Programme ended → refresh, clock: `LiveHub` tick (30 s +1 s), 5-minute and programme-ended refresh, `live` key saved/restored
+  (2e23ba9; pending TV test)
+- [x] Guide (EPG grid), open programme / event from guide: time grid, now line, window slide, pinned titles, preview,
+  OK = pick (toast when it airs / live / on demand), blue = panel (`views/guide.rs`, 2e23ba9; pending TV test)
+- [x] Schedules' image format follows `catalog::set_webp` (`schedules::tile_format`, 2e23ba9)
 
 ### Search (`views/search.ts`)
 - [ ] On-screen keyboard, `/v2/search?`, results rows
@@ -128,9 +139,9 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation.
 - **Play state**: `playstate.rs`: the user's wishes (subtitles, access, quality; in memory, TODO settings/`store.rs`), the resume
   store, the playback cache, `report_to_dr`.
-- **Live**: `ctx.live` (`LiveState`: channels, index, the media server's `Status`). The shell plays while the Live
-  section is in front (`App::sync_video`) and sends `Cmd::Stop` when it is left; a full-screen player for other
-  sections would extend `sync_video`.
+- **Live**: `ctx.live` (`LiveState`: channels, the media server's `Status`, `video` = where the video window shows). The
+  live data and stream are the shared `LiveHub` (`views/livehub.rs`); the Live and Guide views play their preview through
+  it, `LivePlayerView` full screen, and `App::sync_video` sends `Cmd::Stop` when none of them is in front.
 
 ## Working on it
 
