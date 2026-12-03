@@ -1,14 +1,12 @@
 //! Bolli DR native: the web app (src/, TypeScript) in Rust on the TV's own SDL2, for LG webOS. The UI is drawn
 //! with the TV's SDL2 renderer, LG's fonts (SDL2_ttf) and DR's artwork (SDL2_image), all dlopened (src/sdl.rs);
 //! live channels play through the TV's media server into an exported video window under the app's surface
-//! (media.rs). player.rs (frames fed to NDL DirectMedia by the app) is kept as the fallback: its low-delay decoder
-//! shows DR's B-frame video choppily.
+//! (media.rs). (Feeding frames to NDL DirectMedia from the app was tried first: its low-delay decoder showed DR's
+//! B-frame video choppily, so that player, its TS demuxer and AAC decoder are gone.)
 //!
 //! Layout: app.rs the shell (menu, sections, view stack, focus, live playback), ui/ the framework (View trait,
 //! drawing, images, theme, tiles, rows, menu), views/ the screens, api/ DR's API (ports of src/dr/api/*.ts).
 
-#[allow(dead_code)]
-mod aac;
 mod api;
 mod app;
 #[allow(dead_code)]
@@ -23,13 +21,9 @@ mod luna;
 mod media;
 #[allow(dead_code)]
 mod misc;
-#[allow(dead_code)]
-mod ndl;
 mod net;
 #[allow(dead_code)]
 mod osk;
-#[allow(dead_code)]
-mod player;
 mod playstate;
 mod shell;
 #[allow(dead_code)]
@@ -40,7 +34,6 @@ mod session;
 mod settings;
 #[allow(dead_code)]
 mod subtitles;
-mod ts;
 mod ui;
 #[allow(dead_code)]
 mod vod;
@@ -68,10 +61,9 @@ fn main() {
     if std::env::args().any(|a| a == "--probe") {
         let r = sdl::Sdl::load("libSDL2-2.0.so.0")
             .and_then(|_| sdl::Ttf::load("libSDL2_ttf-2.0.so.0"))
-            .and_then(|_| sdl::Img::load("libSDL2_image-2.0.so.0"))
-            .and_then(|_| ndl::Ndl::load());
+            .and_then(|_| sdl::Img::load("libSDL2_image-2.0.so.0"));
         println!("{}", match r {
-            Ok(_) => "probe ok: SDL2, SDL2_ttf, SDL2_image, NDL DirectMedia".to_string(),
+            Ok(_) => "probe ok: SDL2, SDL2_ttf, SDL2_image".to_string(),
             Err(e) => format!("probe failed: {e}"),
         });
         // --probe-net: DR's channels and front page over HTTPS from the TV

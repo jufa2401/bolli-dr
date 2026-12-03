@@ -8,8 +8,8 @@ land on the TV, with the commit that did it.
 
 - **Video:** the TV's media server (`com.webos.media` load → wait `loadCompleted` → play) into an SDL exported
   video window (`src/media.rs`, `src/luna.rs`). The Luna client must register as `com.webos.media.client.*`
-  (the role file refuses anonymous callers). Do NOT `play` before `loadCompleted`. NDL frame feeding
-  (`player.rs`, `ndl.rs`, `ts.rs`, `aac.rs`) is the dead fallback (choppy B-frame video in low-delay mode).
+  (the role file refuses anonymous callers). Do NOT `play` before `loadCompleted`. The NDL frame-feeding fallback
+  (`player.rs`, `ndl.rs`, `ts.rs`, `aac.rs`, `symphonia`) is removed (it showed B-frame video choppily in low-delay mode).
 - **UI:** SDL2 renderer, transparent where video shows; text via SDL2_ttf with LG's fonts
   (`/usr/share/fonts/LG_Smart_UI-{Regular,SemiBold}.ttf`); images via the TV's SDL2_image (dlopen, like SDL2).
   All libraries are dlopened at run time (`src/sdl.rs`); nothing is linked.
@@ -149,8 +149,7 @@ since 0.5.1 (no TV access while building). Not ported:
 - **Unverified on the TV**: the exported video window into the Live box, DR's fMP4 / AES-128 via the proxy on the media server, the
   connection-manager and screensaver Luna calls under this app's bus name, persistence of the store across restart / reboot, the
   login on a real DR account, WebP artwork.
-- **Warnings left** (not from the merges): `player.rs` (the dead NDL fallback) and `sdl.rs` (`KEYUP`, `get_ticks`,
-  `get_renderer_output_size`).
+- **Warnings left** (not from the merges): `sdl.rs` (`KEYUP`, `get_ticks`, `get_renderer_output_size`).
 
 ## UI API (how a phase plugs in a screen)
 
