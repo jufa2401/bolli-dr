@@ -2,8 +2,8 @@
 //!
 //! Danish wall-clock times are worked out here, never taken from the TV's time zone (which may not be
 //! Denmark's). All instants are milliseconds since the Unix epoch (`i64`), like the TS `Date.now()`. The zone
-//! rules come from `jiff` with its tz database compiled in (`tzdb-bundle-always`): the TV has no reliable
-//! /usr/share/zoneinfo. Summer time (CEST, UTC+2) runs from 01:00 UTC on the last Sunday of March to 01:00 UTC on
+//! rules come from `jiff`, compiled in from jiff's bundled tz database (`jiff::tz::get!`, feature `static`): the
+//! TV has no reliable /usr/share/zoneinfo and only this one zone is needed. Summer time (CEST, UTC+2) runs from 01:00 UTC on the last Sunday of March to 01:00 UTC on
 //! the last Sunday of October; otherwise CET (UTC+1).
 
 use std::sync::OnceLock;
@@ -29,7 +29,7 @@ pub fn now_ms() -> i64 {
 
 fn denmark() -> &'static TimeZone {
     static ZONE: OnceLock<TimeZone> = OnceLock::new();
-    ZONE.get_or_init(|| TimeZone::get("Europe/Copenhagen").expect("jiff's bundled tz database has Europe/Copenhagen"))
+    ZONE.get_or_init(|| jiff::tz::get!("Europe/Copenhagen"))
 }
 
 /// An instant as a jiff timestamp (instants beyond year 9999 saturate)
