@@ -248,64 +248,8 @@ pub fn needs_renew(token: Option<&Token>, now: i64) -> bool {
     t.expires - now < margin
 }
 
-/// `Date.parse` of an ISO 8601 time ("2026-12-03T10:00:00Z", "...+01:00", fractions, or a date alone) in ms; a
-/// time without offset is taken as UTC
-pub fn parse_iso_ms(s: &str) -> Option<i64> {
-    let b = s.trim().as_bytes();
-    let num = |from: usize, len: usize| -> Option<i64> {
-        let part = b.get(from..from + len)?;
-        if !part.iter().all(u8::is_ascii_digit) {
-            return None;
-        }
-        std::str::from_utf8(part).ok()?.parse().ok()
-    };
-    let (y, mo, d) = (num(0, 4)?, num(5, 2)?, num(8, 2)?);
-    if b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') || !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let (mut h, mut mi, mut sec, mut ms, mut offset) = (0, 0, 0, 0, 0);
-    let mut i = 10;
-    if i < b.len() {
-        if b[i] != b'T' && b[i] != b' ' {
-            return None;
-        }
-        h = num(11, 2)?;
-        mi = num(14, 2)?;
-        i = 16;
-        if b.get(i) == Some(&b':') {
-            sec = num(i + 1, 2)?;
-            i += 3;
-            if b.get(i) == Some(&b'.') {
-                let digits: Vec<u8> = b[i + 1..].iter().copied().take_while(u8::is_ascii_digit).collect();
-                if digits.is_empty() {
-                    return None;
-                }
-                let first3 = format!("{:0<3}", String::from_utf8_lossy(&digits[..digits.len().min(3)]));
-                ms = first3.parse().ok()?;
-                i += 1 + digits.len();
-            }
-        }
-        match b.get(i) {
-            None | Some(b'Z') | Some(b'z') => {}
-            Some(&sign) if sign == b'+' || sign == b'-' => {
-                let (oh, om) = (num(i + 1, 2)?, if b.get(i + 3) == Some(&b':') { num(i + 4, 2)? } else { num(i + 3, 2).unwrap_or(0) });
-                offset = (oh * 60 + om) * if sign == b'+' { 1 } else { -1 };
-            }
-            _ => return None,
-        }
-    }
-    if h > 24 || mi > 59 || sec > 59 {
-        return None;
-    }
-    // Days since 1970-01-01 (Howard Hinnant's days_from_civil)
-    let y2 = if mo <= 2 { y - 1 } else { y };
-    let era = y2.div_euclid(400);
-    let yoe = y2 - era * 400;
-    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    Some((((days * 24 + h) * 60 + mi - offset) * 60 + sec) * 1000 + ms)
-}
+/// `Date.parse` of DR's ISO times (one parser for the app: `danish_time::parse_iso`)
+pub use crate::danish_time::parse_iso as parse_iso_ms;
 
 /// What the login worker tells the UI
 #[derive(Debug, Clone, PartialEq)]

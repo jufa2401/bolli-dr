@@ -1,11 +1,17 @@
 //! Time helpers, port of `src/core/time.ts` and `src/core/danish-time.ts`.
 //!
 //! Danish wall-clock times are worked out here, never taken from the TV's time zone (which may not be
-//! Denmark's). All instants are milliseconds since the Unix epoch (`i64`), like the TS `Date.now()`.
-//! Summer time (CEST, UTC+2) runs from 01:00 UTC on the last Sunday of March to 01:00 UTC on the last Sunday of
-//! October; otherwise CET (UTC+1). No tz database and no chrono: the rule is the same as the web app's.
+//! Denmark's). All instants are milliseconds since the Unix epoch (`i64`), like the TS `Date.now()`. The zone
+//! rules come from `jiff` with its tz database compiled in (`tzdb-bundle-always`): the TV has no reliable
+//! /usr/share/zoneinfo. Summer time (CEST, UTC+2) runs from 01:00 UTC on the last Sunday of March to 01:00 UTC on
+//! the last Sunday of October; otherwise CET (UTC+1).
 
+use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use jiff::{Span, Timestamp, Unit};
+use jiff::civil::{Date, DateTime};
+use jiff::tz::TimeZone;
 
 pub const MIN_MS: i64 = 60 * 1000;
 pub const HOUR_MS: i64 = 60 * MIN_MS;
@@ -21,47 +27,33 @@ pub fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
 }
 
-/// Days since 1970-01-01 of a proleptic Gregorian date (month 1-12)
+fn denmark() -> &'static TimeZone {
+    static ZONE: OnceLock<TimeZone> = OnceLock::new();
+    ZONE.get_or_init(|| TimeZone::get("Europe/Copenhagen").expect("jiff's bundled tz database has Europe/Copenhagen"))
+}
+
+/// An instant as a jiff timestamp (instants beyond year 9999 saturate)
+fn stamp(ms: i64) -> Timestamp {
+    Timestamp::from_millisecond(ms).unwrap_or(if ms < 0 { Timestamp::MIN } else { Timestamp::MAX })
+}
+
+const EPOCH: Date = Date::constant(1970, 1, 1);
+
+/// Days since 1970-01-01 of a proleptic Gregorian date (month 1-12); 0 for a date that does not exist
 pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y.rem_euclid(400);
-    let mp = (m as i64 + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d as i64 - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
+    let date = i16::try_from(y).ok().and_then(|y| Date::new(y, m as i8, d as i8).ok());
+    date.and_then(|date| date.since((Unit::Day, EPOCH)).ok()).map_or(0, |span| span.get_days() as i64)
 }
 
-/// (year, month 1-12, day) of days since 1970-01-01
+/// (year, month 1-12, day) of days since 1970-01-01 (1970-01-01 when out of jiff's range)
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let z = z + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
-}
-
-/// 0 = Sunday, like JS `getUTCDay()`
-fn weekday(days: i64) -> i64 {
-    (days + 4).rem_euclid(7)
-}
-
-/// 01:00 UTC on the last Sunday of `month` (0 = January, like JS)
-fn last_sunday(year: i64, month: u32) -> i64 {
-    // Day 0 of the next month = the month's last day
-    let last = days_from_civil(year + (month as i64 + 1) / 12, (month + 1) % 12 + 1, 1) - 1;
-    (last - weekday(last)) * DAY_MS + HOUR_MS
+    let date = i32::try_from(z).ok().and_then(|z| EPOCH.checked_add(Span::new().days(z)).ok()).unwrap_or(EPOCH);
+    (date.year() as i64, date.month() as u32, date.day() as u32)
 }
 
 /// Minutes Danish time is ahead of UTC at `ms` (120 in summer time, else 60)
 pub fn danish_offset(ms: i64) -> i64 {
-    let (year, _, _) = civil_from_days(ms.div_euclid(DAY_MS));
-    if ms >= last_sunday(year, 2) && ms < last_sunday(year, 9) { 120 } else { 60 }
+    denmark().to_offset(stamp(ms)).seconds() as i64 / 60
 }
 
 /// A Danish wall-clock reading of an instant
@@ -79,18 +71,15 @@ pub struct DanishTime {
 }
 
 pub fn danish_time(ms: i64) -> DanishTime {
-    let local = ms + danish_offset(ms) * MIN_MS;
-    let days = local.div_euclid(DAY_MS);
-    let in_day = local.rem_euclid(DAY_MS);
-    let (year, month, day) = civil_from_days(days);
+    let t = denmark().to_datetime(stamp(ms));
     DanishTime {
-        year,
-        month,
-        day,
-        hour: (in_day / HOUR_MS) as u32,
-        minute: (in_day / MIN_MS % 60) as u32,
-        second: (in_day / 1000 % 60) as u32,
-        weekday: weekday(days) as u32,
+        year: t.year() as i64,
+        month: t.month() as u32,
+        day: t.day() as u32,
+        hour: t.hour() as u32,
+        minute: t.minute() as u32,
+        second: t.second() as u32,
+        weekday: t.weekday().to_sunday_zero_offset() as u32,
     }
 }
 
@@ -101,16 +90,14 @@ pub fn danish_clock(ms: i64) -> String {
 }
 
 /// The instant of a Danish wall-clock time. An hour that happens twice (autumn) gives its first (summer-time)
-/// instant; one that does not exist (spring: 02:00-02:59) is read with the winter offset, i.e. 03:xx summer time.
+/// instant; one that does not exist (spring: 02:00-02:59) is read with the winter offset, i.e. 03:xx summer time
+/// (jiff's `compatible` rule). A date that does not exist gives 0.
 pub fn from_danish_local(year: i64, month: u32, day: u32, hour: u32, minute: u32) -> i64 {
-    let naive = days_from_civil(year, month, day) * DAY_MS + hour as i64 * HOUR_MS + minute as i64 * MIN_MS;
-    for off in [120, 60] {
-        let candidate = naive - off * MIN_MS;
-        if danish_offset(candidate) == off {
-            return candidate;
-        }
-    }
-    naive - 60 * MIN_MS
+    i16::try_from(year)
+        .ok()
+        .and_then(|y| DateTime::new(y, month as i8, day as i8, hour as i8, minute as i8, 0, 0).ok())
+        .and_then(|dt| denmark().to_ambiguous_timestamp(dt).compatible().ok())
+        .map_or(0, |t| t.as_millisecond())
 }
 
 /// The instant the Danish calendar day containing `ms` begins (00:00 local; 23 or 25 hours before the next)
@@ -132,66 +119,19 @@ pub fn danish_when(ms: i64, now_ms: i64) -> String {
     format!("{day} kl. {}", danish_clock(ms))
 }
 
-/// `Date.parse` for the ISO forms DR sends: "2026-12-03T09:10:00Z", "…+01:00", optional fraction; a date alone is
-/// UTC midnight. A time without a zone is read as UTC (the TS reads it in the device's zone; DR never sends one).
+/// `Date.parse` for the ISO forms DR sends: "2026-12-03T09:10:00Z", "…+01:00", optional fraction (cut to ms); a
+/// date alone is UTC midnight. A time without a zone is read as UTC (the TS reads it in the device's zone; DR never
+/// sends one).
 pub fn parse_iso(s: &str) -> Option<i64> {
-    let b = s.trim().as_bytes();
-    let num = |from: usize, to: usize| -> Option<i64> {
-        let part = b.get(from..to)?;
-        if part.iter().all(u8::is_ascii_digit) { std::str::from_utf8(part).ok()?.parse().ok() } else { None }
+    let s = s.trim();
+    if let Ok(t) = s.parse::<Timestamp>() {
+        return Some(t.as_millisecond());
+    }
+    let local = match s.parse::<DateTime>() {
+        Ok(dt) => dt,
+        Err(_) => s.parse::<Date>().ok()?.to_datetime(jiff::civil::Time::midnight()),
     };
-    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
-        return None;
-    }
-    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let mut ms = days_from_civil(y, mo as u32, d as u32) * DAY_MS;
-    if b.len() == 10 {
-        return Some(ms);
-    }
-    if (b[10] != b'T' && b[10] != b' ') || b.len() < 16 || b[13] != b':' {
-        return None;
-    }
-    let (h, mi) = (num(11, 13)?, num(14, 16)?);
-    if h > 24 || mi > 59 {
-        return None;
-    }
-    ms += h * HOUR_MS + mi * MIN_MS;
-    let mut i = 16;
-    if b.get(i) == Some(&b':') {
-        ms += num(i + 1, i + 3)? * 1000;
-        i += 3;
-        if b.get(i) == Some(&b'.') {
-            let start = i + 1;
-            let mut end = start;
-            while b.get(end).is_some_and(u8::is_ascii_digit) {
-                end += 1;
-            }
-            if end == start {
-                return None;
-            }
-            // Milliseconds: first three digits
-            let digits = std::str::from_utf8(&b[start..end.min(start + 3)]).ok()?;
-            ms += format!("{digits:0<3}").parse::<i64>().ok()?;
-            i = end;
-        }
-    }
-    match b.get(i) {
-        None | Some(b'Z') | Some(b'z') if i + 1 >= b.len() => Some(ms),
-        Some(b'+') | Some(b'-') => {
-            let sign = if b[i] == b'+' { 1 } else { -1 };
-            let (oh, om) = match b.len() - i {
-                6 if b[i + 3] == b':' => (num(i + 1, i + 3)?, num(i + 4, i + 6)?),
-                5 => (num(i + 1, i + 3)?, num(i + 3, i + 5)?),
-                3 => (num(i + 1, i + 3)?, 0),
-                _ => return None,
-            };
-            Some(ms - sign * (oh * 60 + om) * MIN_MS)
-        }
-        _ => None,
-    }
+    Some(TimeZone::UTC.to_timestamp(local).ok()?.as_millisecond())
 }
 
 /// "21:55" from "2026-10-21T21:55:00+02:00" (the time as written, no conversion)
@@ -286,16 +226,26 @@ mod tests {
 
     #[test]
     fn dst_transition_instants() {
-        // 2026: last Sunday of March is the 29th, of October the 25th (01:00 UTC both)
-        assert_eq!(last_sunday(2026, 2), iso("2026-03-29T01:00:00Z"));
-        assert_eq!(last_sunday(2026, 9), iso("2026-10-25T01:00:00Z"));
-        // 2027: 28 March, 31 October; 2024: 31 March, 27 October; 2025: 30 March, 26 October
-        assert_eq!(last_sunday(2027, 2), iso("2027-03-28T01:00:00Z"));
-        assert_eq!(last_sunday(2027, 9), iso("2027-10-31T01:00:00Z"));
-        assert_eq!(last_sunday(2024, 2), iso("2024-03-31T01:00:00Z"));
-        assert_eq!(last_sunday(2024, 9), iso("2024-10-27T01:00:00Z"));
-        assert_eq!(last_sunday(2025, 2), iso("2025-03-30T01:00:00Z"));
-        assert_eq!(last_sunday(2025, 9), iso("2025-10-26T01:00:00Z"));
+        // The last Sunday of March / October, 01:00 UTC both: 2026 29 Mar and 25 Oct, 2027 28 Mar and 31 Oct,
+        // 2024 31 Mar and 27 Oct, 2025 30 Mar and 26 Oct
+        for (spring, autumn) in [
+            ("2024-03-31", "2024-10-27"),
+            ("2025-03-30", "2025-10-26"),
+            ("2026-03-29", "2026-10-25"),
+            ("2027-03-28", "2027-10-31"),
+        ] {
+            let (spring, autumn) = (iso(&format!("{spring}T01:00:00Z")), iso(&format!("{autumn}T01:00:00Z")));
+            assert_eq!((danish_offset(spring - 1), danish_offset(spring)), (60, 120));
+            assert_eq!((danish_offset(autumn - 1), danish_offset(autumn)), (120, 60));
+        }
+    }
+
+    #[test]
+    fn the_zone_comes_from_the_bundled_database() {
+        assert_eq!(denmark().iana_name(), Some("Europe/Copenhagen"));
+        assert_eq!(danish_time(i64::MAX).year, 9999);
+        assert_eq!(danish_time(i64::MIN).year, -9999);
+        assert_eq!(from_danish_local(2026, 2, 30, 1, 0), 0);
     }
 
     #[test]

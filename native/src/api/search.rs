@@ -209,70 +209,8 @@ pub fn parse_search(body: &str) -> Result<SearchResult, String> {
     })
 }
 
-/// JS `Date.parse` for DR's ISO timestamps (`2026-12-03T20:00:00Z`, `...+01:00`, with or without fractions);
-/// without an offset the time is taken as UTC. `None` where JS gives NaN.
-pub fn parse_iso_ms(s: &str) -> Option<i64> {
-    fn digits(s: &str, at: usize, len: usize) -> Option<i64> {
-        let part = s.get(at..at + len)?;
-        if part.bytes().all(|b| b.is_ascii_digit()) { part.parse().ok() } else { None }
-    }
-    let b = s.as_bytes();
-    if b.len() < 10 || b[4] != b'-' || b[7] != b'-' {
-        return None;
-    }
-    let (y, mo, d) = (digits(s, 0, 4)?, digits(s, 5, 2)?, digits(s, 8, 2)?);
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
-        return None;
-    }
-    let (mut h, mut mi, mut sec, mut ms) = (0, 0, 0, 0);
-    let mut rest = &s[10..];
-    let mut offset_min = 0i64;
-    if !rest.is_empty() {
-        let first = rest.as_bytes()[0];
-        if first != b'T' && first != b' ' {
-            return None;
-        }
-        rest = &rest[1..];
-        h = digits(rest, 0, 2)?;
-        if rest.as_bytes().get(2) != Some(&b':') {
-            return None;
-        }
-        mi = digits(rest, 3, 2)?;
-        rest = &rest[5..];
-        if rest.starts_with(':') {
-            sec = digits(rest, 1, 2)?;
-            rest = &rest[3..];
-            if let Some(frac) = rest.strip_prefix('.') {
-                let n = frac.bytes().take_while(u8::is_ascii_digit).count();
-                if n == 0 {
-                    return None;
-                }
-                let three = format!("{:0<3}", &frac[..n.min(3)]);
-                ms = three.parse().ok()?;
-                rest = &frac[n..];
-            }
-        }
-        if h > 24 || mi > 59 || sec > 59 {
-            return None;
-        }
-        if rest == "Z" || rest.is_empty() {
-            // UTC
-        } else if rest.len() == 6 && (rest.starts_with('+') || rest.starts_with('-')) && rest.as_bytes()[3] == b':' {
-            let (oh, om) = (digits(rest, 1, 2)?, digits(rest, 4, 2)?);
-            offset_min = (oh * 60 + om) * if rest.starts_with('-') { -1 } else { 1 };
-        } else {
-            return None;
-        }
-    }
-    // Days since 1970-01-01 (proleptic Gregorian)
-    let yy = if mo <= 2 { y - 1 } else { y };
-    let era = yy.div_euclid(400);
-    let yoe = yy - era * 400;
-    let doy = (153 * (if mo > 2 { mo - 3 } else { mo + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    let days = era * 146097 + doe - 719468;
-    Some(((days * 24 + h) * 60 + mi - offset_min) * 60_000 + sec * 1000 + ms)
-}
+/// `Date.parse` of DR's ISO times (one parser for the app: `danish_time::parse_iso`)
+pub use crate::danish_time::parse_iso as parse_iso_ms;
 
 // ---- URL
 

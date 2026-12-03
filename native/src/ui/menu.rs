@@ -103,28 +103,7 @@ impl Menu {
     }
 }
 
-/// Danish wall-clock "hh:mm" for an instant (the TV's own zone may differ): CET, CEST from 01:00 UTC on the last
-/// Sunday of March to 01:00 UTC on the last Sunday of October
-pub fn danish_clock(unix_ms: i64) -> String {
-    let t = unix_ms + danish_offset_min(unix_ms) * 60_000;
-    let mins = t.div_euclid(60_000).rem_euclid(24 * 60);
-    format!("{:02}:{:02}", mins / 60, mins % 60)
-}
-
-pub fn danish_offset_min(unix_ms: i64) -> i64 {
-    let year = 1970 + (unix_ms.div_euclid(86_400_000) as f64 / 365.2425) as i64;
-    // (the estimate may be off by one at a year's edge; DST never starts or ends there)
-    if unix_ms >= last_sunday_1utc(year, 3) && unix_ms < last_sunday_1utc(year, 10) { 120 } else { 60 }
-}
-
-/// 01:00 UTC on the last Sunday of month (1-12) as ms since the epoch
-fn last_sunday_1utc(year: i64, month: i64) -> i64 {
-    let first_next = crate::api::catalog::days_from_civil(year, month + 1, 1);
-    let last = first_next - 1;
-    // 1970-01-01 was a Thursday: weekday 0 = Sunday
-    let weekday = (last + 4).rem_euclid(7);
-    ((last - weekday) * 86_400 + 3600) * 1000
-}
+pub use crate::danish_time::danish_clock;
 
 pub fn unix_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)

@@ -181,47 +181,8 @@ fn written(text: &Value) -> String {
     if placeholder { String::new() } else { t.to_string() }
 }
 
-/// An ISO 8601 time ("2026-12-03T19:30:00Z", "...+01:00", fractions allowed) as ms since the epoch
-pub fn parse_iso_ms(t: &str) -> Option<i64> {
-    let b = t.as_bytes();
-    let n = |a: usize, l: usize| -> Option<i64> { t.get(a..a + l)?.parse().ok() };
-    if b.len() < 19 || b[4] != b'-' || b[10] != b'T' {
-        return None;
-    }
-    let (y, mo, d, h, mi, sec) = (n(0, 4)?, n(5, 2)?, n(8, 2)?, n(11, 2)?, n(14, 2)?, n(17, 2)?);
-    let mut i = 19;
-    let mut ms = 0i64;
-    if b.get(i) == Some(&b'.') {
-        i += 1;
-        let start = i;
-        while i < b.len() && b[i].is_ascii_digit() {
-            i += 1;
-        }
-        let frac = &t[start..i];
-        ms = format!("{:0<3}", &frac[..frac.len().min(3)]).parse().unwrap_or(0);
-    }
-    let offset_min = match b.get(i) {
-        None | Some(b'Z') => 0,
-        Some(&c) if c == b'+' || c == b'-' => {
-            let oh = n(i + 1, 2)?;
-            let om = if b.get(i + 3) == Some(&b':') { n(i + 4, 2)? } else { n(i + 3, 2).unwrap_or(0) };
-            let m = oh * 60 + om;
-            if c == b'+' { m } else { -m }
-        }
-        _ => return None,
-    };
-    Some((days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - offset_min * 60) * 1000 + ms)
-}
-
-/// Days since 1970-01-01 (Howard Hinnant's algorithm)
-pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = if y >= 0 { y } else { y - 399 } / 400;
-    let yoe = y - era * 400;
-    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146097 + doe - 719468
-}
+/// `Date.parse` of DR's ISO times (one parser for the app: `danish_time::parse_iso`)
+pub use crate::danish_time::parse_iso as parse_iso_ms;
 
 pub fn to_item(raw: &Value) -> Item {
     let cf = &raw["customFields"];
