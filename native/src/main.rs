@@ -21,8 +21,12 @@ mod live;
 mod luna;
 mod media;
 #[allow(dead_code)]
+mod misc;
+#[allow(dead_code)]
 mod ndl;
 mod net;
+#[allow(dead_code)]
+mod osk;
 #[allow(dead_code)]
 mod player;
 mod playstate;

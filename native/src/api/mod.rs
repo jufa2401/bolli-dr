@@ -14,4 +14,6 @@ pub mod playback;
 #[allow(dead_code)]
 pub mod schedules;
 #[allow(dead_code)]
+pub mod search;
+#[allow(dead_code)]
 pub mod store;
