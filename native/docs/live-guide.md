@@ -21,8 +21,10 @@ Units: times are `i64` ms since the epoch. Sizes in `guide.rs` / `nav.rs` are th
 ### `danish_time`
 `danish_clock(ms)`, `danish_when(ms, now)` ("i dag kl. 19:25", "torsdag 29. okt. kl. 20:45"), `danish_time(ms)`,
 `danish_offset(ms)`, `from_danish_local(y,m,d,h,mi)`, `danish_day_start(ms)`, `parse_iso`, `progress`,
-`format_duration`, `clock`, `utc_date`, `utc_hour`, `now_ms`. DST rule is the web app's (last Sunday of March/October,
-01:00 UTC); tested at both transitions (clock marks, day lengths 23/25 h, ambiguous and missing local times).
+`format_duration`, `clock`, `utc_date`, `utc_hour`, `now_ms`. The zone rules are jiff's (`jiff::tz::get!("Europe/Copenhagen")`,
+compiled in: no zoneinfo on the TV); same result as the web app's rule (last Sunday of March/October, 01:00 UTC), tested at
+both transitions (clock marks, day lengths 23/25 h, ambiguous and missing local times). `parse_iso` is the app's one ISO
+parser (`api::{auth,catalog,search}::parse_iso_ms` are re-exports); `ui::menu::danish_clock` re-exports the clock.
 
 ### `api::schedules`
 - Types `Channel`, `Programme`, `Schedules = HashMap<channel id, Vec<Programme>>` (sorted by start).

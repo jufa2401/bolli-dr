@@ -217,6 +217,16 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   Screenshots don't show the video plane.
 - Don't leave the TV in a different state: note the foreground app first, restore it after.
 - Unit-test pure logic (`cargo test --release`), commit per feature on `jf/native`, push.
+- Crates instead of hand-rolled code (`jf/native-crates`): `jiff` (Danish time/DST and ISO parsing; only Europe/Copenhagen
+  is compiled in, `jiff::tz::get!` with feature `static`, no tzdb on the TV needed; the whole bundle, feature
+  `tzdb-bundle-always`, cost ~40 KB more), `m3u8-rs` (HLS parse + the proxy's playlist rewrite; it forgets whether EXT-X-KEY or
+  EXT-X-MAP came first before a segment, and reads `METHOD=NONE` without IV as an unknown tag (its IV check is inverted),
+  so `hlsproxy::rewrite_media` reads the key/map order from the text and treats an unknown `X-KEY` as NONE), `tiny_http`
+  (proxy server; no Connection header sent, Content-Length forced with `with_chunked_threshold(usize::MAX)`), `percent-encoding`
+  (`encodeURIComponent` once in `api::http::url_encode`, the proxy's `u=`/`k=` values), `url` (relative-URL resolution
+  with dot segments). The NDL fallback player (`player.rs`, `ndl.rs`, `ts.rs`, `aac.rs`) and `symphonia` are gone.
+- Cross-building needs rustup's toolchain first on PATH (`~/.rustup/toolchains/stable-aarch64-apple-darwin/bin`):
+  Homebrew's rustc has no armv7 std (`can't find crate for core`).
 - Phase B (0.5.0, detail + VOD player) was built and unit-tested on the host only as well; the checks that matter on the TV:
   a title plays (log lines `vod <id>: ...`, `load`, `loadCompleted, play`), seek/pause/resume, subtitles in time, Back returns
   to the detail page, Live still plays after leaving the player. `cargo test --release -- --ignored` resolves a real episode
