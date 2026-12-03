@@ -94,6 +94,13 @@ api!(Sdl {
     destroy_texture: b"SDL_DestroyTexture\0" => fn(*mut c_void);
     free_surface: b"SDL_FreeSurface\0" => fn(*mut c_void);
     poll_event: b"SDL_PollEvent\0" => fn(*mut Event) -> c_int;
+    wait_event_timeout: b"SDL_WaitEventTimeout\0" => fn(*mut Event, c_int) -> c_int;
+    create_texture: b"SDL_CreateTexture\0" => fn(*mut c_void, u32, c_int, c_int, c_int) -> *mut c_void;
+    update_texture: b"SDL_UpdateTexture\0" => fn(*mut c_void, *const Rect, *const c_void, c_int) -> c_int;
+    set_texture_blend_mode: b"SDL_SetTextureBlendMode\0" => fn(*mut c_void, c_int) -> c_int;
+    set_texture_alpha_mod: b"SDL_SetTextureAlphaMod\0" => fn(*mut c_void, u8) -> c_int;
+    set_texture_color_mod: b"SDL_SetTextureColorMod\0" => fn(*mut c_void, u8, u8, u8) -> c_int;
+    rw_from_const_mem: b"SDL_RWFromConstMem\0" => fn(*const c_void, c_int) -> *mut c_void;
     get_ticks: b"SDL_GetTicks\0" => fn() -> u32;
     // LG's SDL: a video window the media server draws into, under this app's (transparent) surface
     create_exported_window: b"SDL_webOSCreateExportedWindow\0" => fn(c_int) -> *const c_char;
@@ -104,7 +111,24 @@ api!(Ttf {
     init: b"TTF_Init\0" => fn() -> c_int;
     open_font: b"TTF_OpenFont\0" => fn(*const c_char, c_int) -> *mut c_void;
     render_utf8_blended: b"TTF_RenderUTF8_Blended\0" => fn(*mut c_void, *const c_char, Color) -> *mut c_void;
+    font_height: b"TTF_FontHeight\0" => fn(*mut c_void) -> c_int;
+    size_utf8: b"TTF_SizeUTF8\0" => fn(*mut c_void, *const c_char, *mut c_int, *mut c_int) -> c_int;
 });
+
+// The TV's SDL2_image (2.0.x): JPEG and PNG decoding into an SDL_Surface off the UI thread (ui/images.rs); WebP
+// is not built into the TV's copy
+api!(Img {
+    init: b"IMG_Init\0" => fn(c_int) -> c_int;
+    load_rw: b"IMG_Load_RW\0" => fn(*mut c_void, c_int) -> *mut c_void;
+});
+
+pub const IMG_INIT_JPG: c_int = 1;
+pub const IMG_INIT_PNG: c_int = 2;
+/// SDL_PIXELFORMAT_ABGR8888: bytes R, G, B, A in memory on little-endian ARM
+pub const PIXELFORMAT_RGBA32: u32 = 0x1676_2004;
+pub const TEXTUREACCESS_STATIC: c_int = 0;
+pub const BLENDMODE_NONE: c_int = 0;
+pub const BLENDMODE_BLEND: c_int = 1;
 
 impl Sdl {
     pub fn error(&self) -> String {
@@ -143,16 +167,5 @@ impl Text {
             (sdl.query_texture)(tex, std::ptr::null_mut(), std::ptr::null_mut(), &mut w, &mut h);
             Some(Text { tex, w, h })
         }
-    }
-
-    pub fn draw(&self, sdl: &Sdl, ren: *mut c_void, x: c_int, y: c_int) {
-        let r = Rect { x, y, w: self.w, h: self.h };
-        unsafe {
-            (sdl.copy)(ren, self.tex, std::ptr::null(), &r);
-        }
-    }
-
-    pub fn free(self, sdl: &Sdl) {
-        unsafe { (sdl.destroy_texture)(self.tex) }
     }
 }
