@@ -15,7 +15,17 @@ const SHORT: &str = "device=web_browser&lang=da&sub=Anonymous&segments=drtv%2Cop
 pub const PAGE_TTL: Duration = Duration::from_secs(5 * 60);
 pub const LIST_SIZE: usize = 24;
 /// Tile images: JPEG (the TV's SDL2_image decodes JPEG and PNG; its WebP support is not built in)
-const TILE_FORMAT: &str = "jpg";
+/// Artwork format asked of DR's image server: WebP (smaller, as the web app asks) once ui/images.rs has loaded the
+/// TV's libwebp, JPEG otherwise (the TV's SDL2_image has no WebP)
+static WEBP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_webp(on: bool) {
+    WEBP.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn tile_format() -> &'static str {
+    if WEBP.load(std::sync::atomic::Ordering::Relaxed) { "webp" } else { "jpg" }
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Images {
@@ -567,12 +577,16 @@ fn set_param(url: &str, name: &str, value: &str) -> String {
     }
 }
 
-/// DR's image server resizes: a URL for the size the app draws (screen pixels), JPEG unless format is given
+/// DR's image server resizes: a URL for the size the app draws (screen pixels), in the tile format (WebP or JPEG)
+/// unless format is given
 pub fn image_url(url: &str, width: i32, height: i32, format: Option<&str>) -> String {
+    image_url_as(url, width, height, format.unwrap_or(tile_format()))
+}
+
+fn image_url_as(url: &str, width: i32, height: i32, f: &str) -> String {
     if !url.contains("/ResizeImage/") {
         return url.to_string();
     }
-    let f = format.unwrap_or(TILE_FORMAT);
     let mut out = set_param(url, "Format", &format!("'{f}'"));
     out = set_param(&out, "Quality", if f == "png" { "85" } else { "75" });
     out = set_param(&out, "Width", &width.to_string());
@@ -772,6 +786,8 @@ mod tests {
         assert_eq!(image_url("https://x/plain.jpg", 1, 1, None), "https://x/plain.jpg");
         let u = image_url("https://x/ResizeImage/l?ResizeAction='fit'", 66, 66, Some("png"));
         assert!(u.contains("Format='png'") && u.contains("Quality=85") && !u.contains("HorizontalAlignment"));
+        let w = image_url_as("https://asset-images.dr.dk/ResizeImage/abc?Width=100", 384, 216, "webp");
+        assert!(w.contains("Format='webp'") && w.contains("Quality=75"));
     }
 
     /// DR's real front page and a "Se alle" list from the host (network): cargo test --release -- --ignored
