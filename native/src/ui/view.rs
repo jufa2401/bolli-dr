@@ -1,0 +1,162 @@
+//! The UI framework the screens plug into: keys, the View trait, and the context a view gets each frame (drawing,
+//! images, background jobs, live data, and actions for the app shell: open an item, push a view, go back, toast).
+//! See native/PARITY.md "UI API" for how to add a screen.
+
+use super::gfx::Gfx;
+use super::images::Images;
+use crate::api::catalog::Item;
+use crate::dr::Channel;
+use crate::jobs::Jobs;
+use crate::media::Status;
+use std::time::{Duration, Instant};
+
+/// The remote's keys (SDL scancodes measured on the CX; LG's SDL event layout: src/sdl.rs)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Ok,
+    Back,
+    /// CH+ / CH− (PAGE_UP / PAGE_DOWN)
+    ChUp,
+    ChDown,
+    Digit(u8),
+    Red,
+    Green,
+    Yellow,
+    Blue,
+    Other(i32),
+}
+
+pub mod scancode {
+    pub const OK: i32 = 40;
+    pub const ESCAPE: i32 = 41;
+    pub const NUM_1: i32 = 30;
+    pub const NUM_0: i32 = 39;
+    pub const PAGE_UP: i32 = 75;
+    pub const PAGE_DOWN: i32 = 78;
+    pub const RIGHT: i32 = 79;
+    pub const LEFT: i32 = 80;
+    pub const DOWN: i32 = 81;
+    pub const UP: i32 = 82;
+    pub const BACK: i32 = 482;
+    pub const RED: i32 = 486;
+    pub const GREEN: i32 = 487;
+    pub const YELLOW: i32 = 488;
+    pub const BLUE: i32 = 489;
+}
+
+/// Back is keycode 0x4000010E (AC_BACK) as well as scancode 482
+pub const KEYCODE_BACK: i32 = 0x4000_010E;
+
+impl Key {
+    pub fn from_sdl(scan: i32, keycode: i32) -> Key {
+        use scancode::*;
+        if keycode == KEYCODE_BACK {
+            return Key::Back;
+        }
+        match scan {
+            UP => Key::Up,
+            DOWN => Key::Down,
+            LEFT => Key::Left,
+            RIGHT => Key::Right,
+            OK => Key::Ok,
+            BACK | ESCAPE => Key::Back,
+            PAGE_UP => Key::ChUp,
+            PAGE_DOWN => Key::ChDown,
+            NUM_0 => Key::Digit(0),
+            c if (NUM_1..NUM_0).contains(&c) => Key::Digit((c - NUM_1 + 1) as u8),
+            RED => Key::Red,
+            GREEN => Key::Green,
+            YELLOW => Key::Yellow,
+            BLUE => Key::Blue,
+            c => Key::Other(c),
+        }
+    }
+}
+
+/// What a view asks the app shell to do (handled after the key or frame)
+#[allow(dead_code)] // Push, Back, Toast: for the screens of later phases (detail, account, settings)
+pub enum Action {
+    /// OK on a tile: a "Se alle" grid, a channel, a link's page, a programme (main.ts openItem)
+    Open(Item),
+    /// A screen on top of the current one
+    Push(Box<dyn View>),
+    /// As the Back key: pop the top screen, else to Forside, else exit
+    Back,
+    /// Live channel by its index in the channel list (zap)
+    Zap(usize),
+    Toast(String),
+}
+
+/// The live channels and the media server's state, owned by the app (the Live section shows them)
+#[derive(Default)]
+pub struct LiveState {
+    pub channels: Vec<Channel>,
+    /// The channel playing (or to play when Live opens)
+    pub index: usize,
+    pub status: Status,
+    /// Fetching the channels failed (shown in Live)
+    pub error: String,
+}
+
+pub struct Ctx<'a> {
+    pub gfx: &'a mut Gfx,
+    pub images: &'a mut Images,
+    pub jobs: &'a Jobs,
+    pub live: &'a LiveState,
+    pub now: Instant,
+    pub actions: &'a mut Vec<Action>,
+    /// Draw frames until then (animations); the loop sleeps when nothing moves
+    pub redraw_until: &'a mut Instant,
+}
+
+impl Ctx<'_> {
+    pub fn act(&mut self, a: Action) {
+        self.actions.push(a);
+    }
+
+    #[allow(dead_code)]
+    pub fn toast(&mut self, text: &str) {
+        self.actions.push(Action::Toast(text.to_string()));
+    }
+
+    /// Keep drawing for d (an animation started)
+    pub fn animate(&mut self, d: Duration) {
+        let until = self.now + d;
+        if until > *self.redraw_until {
+            *self.redraw_until = until;
+        }
+    }
+}
+
+/// A screen (src/core/view.ts). Sections stay alive while hidden; pushed screens are dropped when Back leaves them.
+pub trait View {
+    /// Every frame while shown, before draw: poll jobs, timers
+    fn update(&mut self, _ctx: &mut Ctx) {}
+    fn draw(&mut self, ctx: &mut Ctx);
+    /// A key; true when used (else the shell routes it: Up to the menu at the top, Back, number keys)
+    fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool;
+    fn show(&mut self, _ctx: &mut Ctx) {}
+    fn hide(&mut self, _ctx: &mut Ctx) {}
+    /// Focus is on the top element, so Up moves to the menu
+    fn at_top(&self) -> bool {
+        true
+    }
+    /// The user is down in the content: the menu slides away
+    fn menu_hidden(&self) -> bool {
+        false
+    }
+    /// False while the menu has focus: the view shows no focus of its own
+    fn set_focused(&mut self, _focused: bool) {}
+    /// The video plane shows through (the surface is cleared transparent under this view)
+    fn transparent(&self) -> bool {
+        false
+    }
+    /// OK on a screen whose content failed: try again (false if it had not failed)
+    fn retry(&mut self, _ctx: &mut Ctx) -> bool {
+        false
+    }
+}

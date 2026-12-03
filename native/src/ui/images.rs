@@ -1,0 +1,230 @@
+//! Artwork: downloaded and decoded (the TV's SDL2_image, IMG_Load_RW) on worker threads, made into textures on
+//! the UI thread, kept in memory up to a byte cap (least recently drawn go first). Views ask for an image each
+//! frame they draw it: get() gives the texture once it is there (with an opacity for a short fade-in), and queues
+//! it otherwise; requests not asked for again within a moment (scrolled away) are dropped from the queue.
+
+use crate::net::Net;
+use crate::sdl::{self, Img, Sdl};
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
+use std::io::Read;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+const WORKERS: usize = 3;
+const FADE: Duration = Duration::from_millis(250);
+/// A queued image no drawn frame asked for within this long is dropped from the queue
+const STALE: Duration = Duration::from_millis(1500);
+/// A failed image is asked for again after this long
+const RETRY: Duration = Duration::from_secs(30);
+const MAX_DOWNLOAD: u64 = 8 * 1024 * 1024;
+
+enum State {
+    Queued,
+    Ready { tex: *mut c_void, bytes: usize, at: Instant },
+    Failed(Instant),
+}
+
+struct Entry {
+    state: State,
+    /// The drawn frame it was last drawn in (eviction) and when it was last asked for (queue pruning)
+    used: u64,
+    wanted: Instant,
+}
+
+#[derive(Default)]
+struct Queue {
+    urls: Mutex<VecDeque<String>>,
+    ready: Condvar,
+}
+
+struct Surface(usize);
+
+pub struct Images {
+    sdl: Arc<Sdl>,
+    ren: *mut c_void,
+    entries: HashMap<String, Entry>,
+    queue: Arc<Queue>,
+    done: Receiver<(String, Result<Surface, String>)>,
+    bytes: usize,
+    cap: usize,
+    /// Frames drawn, and when the last one was: the loop sleeps between frames, so age is counted in frames
+    frame: u64,
+    drew_at: Instant,
+    /// Images decoded so far (for the log)
+    pub loaded: usize,
+}
+
+impl Images {
+    pub fn new(sdl: Arc<Sdl>, img: Arc<Img>, ren: *mut c_void, net: Net, cap_bytes: usize) -> Images {
+        let queue = Arc::new(Queue::default());
+        let (tx, done) = mpsc::channel();
+        for i in 0..WORKERS {
+            let (queue, tx, net, sdl, img) = (queue.clone(), tx.clone(), net.clone(), sdl.clone(), img.clone());
+            std::thread::Builder::new().name(format!("img{i}")).spawn(move || worker(queue, tx, net, sdl, img)).expect("image thread");
+        }
+        Images { sdl, ren, entries: HashMap::new(), queue, done, bytes: 0, cap: cap_bytes, frame: 0, drew_at: Instant::now(), loaded: 0 }
+    }
+
+    fn ask(&mut self, url: &str, first: bool) -> Option<&Entry> {
+        if url.is_empty() {
+            return None;
+        }
+        let now = Instant::now();
+        let frame = self.frame;
+        let requeue = match self.entries.get_mut(url) {
+            Some(e) => {
+                e.wanted = now;
+                if first {
+                    e.used = frame;
+                }
+                matches!(e.state, State::Failed(at) if at.elapsed() > RETRY)
+            }
+            None => true,
+        };
+        if requeue {
+            self.entries.insert(url.to_string(), Entry { state: State::Queued, used: frame, wanted: now });
+            let mut q = self.queue.urls.lock().unwrap();
+            if first { q.push_front(url.to_string()) } else { q.push_back(url.to_string()) }
+            self.queue.ready.notify_one();
+        }
+        self.entries.get(url)
+    }
+
+    /// The image at url for drawing now, with its opacity (fading in); None while it loads (it is queued first)
+    pub fn get(&mut self, url: &str) -> Option<(*mut c_void, f32)> {
+        match self.ask(url, true)?.state {
+            State::Ready { tex, at, .. } => Some((tex, (at.elapsed().as_secs_f32() / FADE.as_secs_f32()).min(1.0))),
+            _ => None,
+        }
+    }
+
+    /// Fetch ahead (after the images asked for with get)
+    pub fn prefetch(&mut self, url: &str) {
+        self.ask(url, false);
+    }
+
+    /// At the start of drawing a frame (before the views ask for their images)
+    pub fn begin_frame(&mut self) {
+        self.frame += 1;
+        self.drew_at = Instant::now();
+    }
+
+    /// Each turn of the loop: arrived images become textures, requests not asked for in the last frames go,
+    /// memory is kept under the cap. True while something arrived or fades in (draw again)
+    pub fn pump(&mut self) -> bool {
+        let mut busy = false;
+        while let Ok((url, res)) = self.done.try_recv() {
+            busy = true;
+            let Some(e) = self.entries.get_mut(&url) else {
+                if let Ok(s) = res {
+                    unsafe { (self.sdl.free_surface)(s.0 as *mut c_void) };
+                }
+                continue;
+            };
+            e.state = match res {
+                Ok(s) => unsafe {
+                    let surf = s.0 as *mut c_void;
+                    let tex = (self.sdl.create_texture_from_surface)(self.ren, surf);
+                    (self.sdl.free_surface)(surf);
+                    if tex.is_null() {
+                        State::Failed(Instant::now())
+                    } else {
+                        let (mut w, mut h) = (0, 0);
+                        (self.sdl.query_texture)(tex, std::ptr::null_mut(), std::ptr::null_mut(), &mut w, &mut h);
+                        (self.sdl.set_texture_blend_mode)(tex, sdl::BLENDMODE_BLEND);
+                        let bytes = (w * h * 4) as usize;
+                        self.bytes += bytes;
+                        self.loaded += 1;
+                        State::Ready { tex, bytes, at: Instant::now() }
+                    }
+                },
+                Err(err) => {
+                    crate::log(&format!("image: {err}"));
+                    State::Failed(Instant::now())
+                }
+            };
+        }
+        // Requests scrolled away before they started (not asked for by the frames drawn lately)
+        {
+            let (entries, drew_at) = (&mut self.entries, self.drew_at);
+            let mut q = self.queue.urls.lock().unwrap();
+            q.retain(|u| {
+                let keep = entries.get(u).is_some_and(|e| e.wanted + STALE >= drew_at);
+                if !keep {
+                    entries.remove(u);
+                }
+                keep
+            });
+        }
+        if self.bytes > self.cap {
+            let mut ready: Vec<(u64, String)> = self
+                .entries
+                .iter()
+                .filter(|(_, e)| matches!(e.state, State::Ready { .. }) && e.used < self.frame)
+                .map(|(u, e)| (e.used, u.clone()))
+                .collect();
+            ready.sort();
+            for (_, url) in ready {
+                if self.bytes <= self.cap * 9 / 10 {
+                    break;
+                }
+                if let Some(Entry { state: State::Ready { tex, bytes, .. }, .. }) = self.entries.remove(&url) {
+                    unsafe { (self.sdl.destroy_texture)(tex) };
+                    self.bytes -= bytes;
+                }
+            }
+        }
+        let frame = self.frame;
+        busy || self.entries.values().any(|e| e.used == frame && matches!(e.state, State::Ready { at, .. } if at.elapsed() < FADE))
+    }
+
+    /// Texture memory in use (for the log)
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+/// Download and decode one image at a time; most wanted first
+fn worker(queue: Arc<Queue>, tx: Sender<(String, Result<Surface, String>)>, net: Net, sdl: Arc<Sdl>, img: Arc<Img>) {
+    loop {
+        let url = {
+            let mut q = queue.urls.lock().unwrap();
+            loop {
+                if let Some(u) = q.pop_front() {
+                    break u;
+                }
+                q = queue.ready.wait(q).unwrap();
+            }
+        };
+        let res = fetch(&net, &url).and_then(|data| decode(&sdl, &img, &data));
+        if tx.send((url, res)).is_err() {
+            return;
+        }
+        crate::jobs::wake();
+    }
+}
+
+fn fetch(net: &Net, url: &str) -> Result<Vec<u8>, String> {
+    if let Some(path) = url.strip_prefix("file://") {
+        return std::fs::read(path).map_err(|e| format!("{path}: {e}"));
+    }
+    let mut data = Vec::new();
+    net.reader(url)?.take(MAX_DOWNLOAD).read_to_end(&mut data).map_err(|e| format!("{url}: {e}"))?;
+    Ok(data)
+}
+
+fn decode(sdl: &Sdl, img: &Img, data: &[u8]) -> Result<Surface, String> {
+    unsafe {
+        let rw = (sdl.rw_from_const_mem)(data.as_ptr() as *const c_void, data.len() as i32);
+        if rw.is_null() {
+            return Err(format!("SDL_RWFromConstMem: {}", sdl.error()));
+        }
+        let surf = (img.load_rw)(rw, 1);
+        if surf.is_null() {
+            return Err(format!("IMG_Load_RW: {}", sdl.error()));
+        }
+        Ok(Surface(surf as usize))
+    }
+}

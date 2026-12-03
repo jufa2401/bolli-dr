@@ -1,0 +1,11 @@
+//! The UI framework: drawing (gfx), artwork (images), the theme's metrics, animation, tiles, rows, the menu and
+//! the View trait the screens implement (view). See native/PARITY.md "UI API".
+
+pub mod anim;
+pub mod gfx;
+pub mod images;
+pub mod menu;
+pub mod row;
+pub mod theme;
+pub mod tile;
+pub mod view;
