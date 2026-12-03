@@ -7,6 +7,8 @@
 //! bar, Back leaves.
 
 mod aac;
+#[allow(dead_code)]
+mod api;
 mod dr;
 mod hls;
 mod luna;
@@ -17,7 +19,11 @@ mod net;
 #[allow(dead_code)]
 mod player;
 mod sdl;
+#[allow(dead_code)]
+mod subtitles;
 mod ts;
+#[allow(dead_code)]
+mod vod;
 
 use media::{Cmd, Media};
 use sdl::{Color, Event, Rect, Sdl, Text, Ttf};

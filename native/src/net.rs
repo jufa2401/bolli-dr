@@ -5,7 +5,7 @@ use std::time::Duration;
 
 #[derive(Clone)]
 pub struct Net {
-    agent: ureq::Agent,
+    pub(crate) agent: ureq::Agent,
 }
 
 impl Net {
