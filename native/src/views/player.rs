@@ -1,0 +1,1247 @@
+//! The on-demand player (src/dr/player/vod-player.ts + src/player/osd.ts, menu.ts): the title plays through the TV's
+//! media server into the video window under the app's surface, which is transparent here but for the info bar,
+//! the menu, DR's subtitles and the end card. Keys: OK pause/play, Left/Right seek (steps add up, quick presses
+//! take bigger steps), Up the info bar (again: the menu), Down the menu, Blue the bar, Back leaves. It resumes
+//! where the user stopped, remembers the position (`playstate`; DR gets it once there is a login), draws DR's WebVTT
+//! subtitles itself, and at the end counts down to the next episode or shows one of DR's suggestions.
+//!
+//! The flow: `begin` fetches the title's streams (a worker), `choose` picks the version for the user's wishes, a
+//! worker prepares the stream (the DRM check of an HLS master, the variant of a live archive), then `Cmd::PlayVod`
+//! goes to the media server and `update` follows its `Status` (position, duration, pause, end, error). A stream that
+//! fails makes way for the next one (HLS, MP4, archive); none left: "Programmet kan ikke afspilles lige nu".
+//!
+//! Not ported: the title held paused for a minute after Back (the media server reloads), the quality choice in the
+//! menu (the web app has it in Indstillinger only; the media server picks the HLS variant itself).
+
+use crate::api::catalog::{self, Item, image_url};
+use crate::api::playback::{
+    self, Access, Failure, Http, NoLogin, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
+};
+use crate::jobs::Pending;
+use crate::media::{Cmd, Status};
+use crate::playstate;
+use crate::subtitles::{SubtitleTrack, style};
+use crate::ui::gfx::{rect, rgba, white};
+use crate::ui::osd::{self, OsdContent, OsdTimer};
+use crate::ui::pmenu::{Entry, PlayerMenu, PmKey};
+use crate::ui::subs;
+use crate::ui::theme::*;
+use crate::ui::view::{Action, Ctx, Key, View};
+use crate::vod::{self, Reporter, SeekKeys, Watched};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Status read this long after a load was sent is the load's own (the media thread picks commands up within 20 ms,
+/// but may be busy unloading the last title): until then a stale "slut" or position is not believed
+const GATE_MS: u64 = 1500;
+/// A frozen picture this long reloads at its position; a second freeze within a minute fails
+const STALL_MS: u64 = vod::STALL_S * 1000;
+const STALL_AGAIN_MS: u64 = 60_000;
+
+// ---- pure bookkeeping
+
+/// Whether the media server's `Status` is about the title this player loaded last. `sent` starts the wait after
+/// PlayVod; the status counts once it shows the load running ("indlæser") or GATE_MS have passed.
+#[derive(Debug, Default)]
+struct Gate {
+    sent: Option<u64>,
+    armed: bool,
+}
+
+impl Gate {
+    fn sent(&mut self, now: u64) {
+        self.sent = Some(now);
+        self.armed = false;
+    }
+
+    fn armed(&mut self, now: u64, state: &str, vod: bool) -> bool {
+        if let Some(sent) = self.sent {
+            if !self.armed && vod && (state == "indlæser" || now.saturating_sub(sent) >= GATE_MS) {
+                self.armed = true;
+            }
+        }
+        self.armed
+    }
+}
+
+/// The media server reports `currentTime` about once a second; subtitles and the bar need the position between
+/// reports, so it is carried on by the clock while the title plays (never further than EXTRAPOLATE_MS past a report)
+#[derive(Debug, Default)]
+struct PositionClock {
+    pos: u64,
+    seen: u64,
+    was_playing: bool,
+}
+
+const EXTRAPOLATE_MS: u64 = 2000;
+
+impl PositionClock {
+    /// Every update: the media server's position, and whether the title is playing
+    fn update(&mut self, now: u64, reported: u64, playing: bool) {
+        if reported != self.pos || (playing && !self.was_playing) {
+            self.pos = reported;
+            self.seen = now;
+        }
+        self.was_playing = playing;
+    }
+
+    /// Where the picture is now (ms); duration 0: unknown
+    fn at(&self, now: u64, playing: bool, duration: u64) -> u64 {
+        if !playing {
+            return self.pos;
+        }
+        let p = self.pos + now.saturating_sub(self.seen).min(EXTRAPOLATE_MS);
+        if duration > 0 { p.min(duration) } else { p }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Stall {
+    None,
+    Reload,
+    Fail,
+}
+
+/// A picture that stands still (position not moving while playing): a slow seek may wait a few seconds, so only
+/// STALL_S seconds count; the first time the title is reloaded where it stood, a second time within a minute fails
+#[derive(Debug, Default)]
+struct StallWatch {
+    last_pos: u64,
+    moved_at: u64,
+    reloaded_at: Option<u64>,
+}
+
+impl StallWatch {
+    /// `watching`: the title should be moving (playing, not paused, not at the end)
+    fn check(&mut self, now: u64, position_ms: u64, watching: bool) -> Stall {
+        if !watching || position_ms != self.last_pos {
+            self.last_pos = position_ms;
+            self.moved_at = now;
+            return Stall::None;
+        }
+        if now.saturating_sub(self.moved_at) < STALL_MS {
+            return Stall::None;
+        }
+        self.moved_at = now;
+        match self.reloaded_at {
+            Some(t) if now.saturating_sub(t) < STALL_AGAIN_MS => Stall::Fail,
+            _ => {
+                self.reloaded_at = Some(now);
+                Stall::Reload
+            }
+        }
+    }
+
+    /// A new load or seek: the clock starts over
+    fn restart(&mut self, now: u64) {
+        self.moved_at = now;
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Count {
+    None,
+    /// Seconds left to show
+    Show(u32),
+    Play,
+}
+
+/// The end card's countdown to the next episode: 10, 9 ... 1, then it plays
+#[derive(Debug, Default)]
+struct Countdown {
+    left: Option<u32>,
+    next_at: u64,
+}
+
+impl Countdown {
+    fn start(&mut self, now: u64) {
+        self.left = Some(vod::NEXT_COUNTDOWN_S);
+        self.next_at = now + 1000;
+    }
+
+    fn active(&self) -> bool {
+        self.left.is_some()
+    }
+
+    fn stop(&mut self) {
+        self.left = None;
+    }
+
+    fn tick(&mut self, now: u64) -> Count {
+        let Some(left) = self.left else { return Count::None };
+        if now < self.next_at {
+            return Count::None;
+        }
+        self.next_at += 1000;
+        if left <= 1 {
+            self.left = None;
+            Count::Play
+        } else {
+            self.left = Some(left - 1);
+            Count::Show(left - 1)
+        }
+    }
+}
+
+/// Where to start and what to tell the user (vod-player.ts play()). `explicit`: a position asked for (the menu's
+/// "Start forfra", a retry); `again`: a retry after a failure, which starts exactly there without the toast.
+#[derive(Debug, PartialEq)]
+struct StartPlan {
+    from_s: f64,
+    toast: Option<String>,
+}
+
+fn plan_start(saved: Option<&Watched>, duration_s: f64, explicit: Option<f64>, again: bool) -> StartPlan {
+    let position = explicit.unwrap_or_else(|| vod::watched_position(saved));
+    let from_s = if again { position } else { vod::start_from(position, duration_s) };
+    StartPlan { from_s, toast: (from_s > 0.0 && !again).then(|| vod::resume_toast(from_s)) }
+}
+
+/// The item after `id` in the list (an episode's season)
+fn playlist_next(list: &[Item], id: &str) -> Option<Item> {
+    let i = list.iter().position(|it| it.id == id)?;
+    list.get(i + 1).cloned()
+}
+
+/// Paused by the user (the media server says `paused` once playing; a pause asked while loading is the state alone)
+fn is_paused(st: &Status) -> bool {
+    st.paused || st.state == "pause"
+}
+
+/// What the keys line under the bar says (vod-player.ts keysLine)
+struct KeysState {
+    /// A problem is shown; whether OK retries
+    problem: Option<bool>,
+    counting: bool,
+    suggesting: bool,
+    ended: bool,
+    paused: bool,
+}
+
+fn keys_line(s: &KeysState) -> &'static str {
+    if let Some(retryable) = s.problem {
+        if retryable { "OK: prøv igen  ·  Back: tilbage" } else { "Back: tilbage" }
+    } else if s.counting {
+        "OK: afspil nu  ·  Back: stop"
+    } else if s.suggesting {
+        "OK: se mere  ·  Back: tilbage"
+    } else if s.ended {
+        "Slut  ·  OK: se igen  ·  Back: tilbage"
+    } else if s.paused {
+        "Pause  ·  OK: afspil  ·  ned: menu"
+    } else {
+        "OK: pause  ·  venstre/højre: spol  ·  ned: menu"
+    }
+}
+
+/// The bar stays while paused, while a seek is pending, at the end, on a problem and while the menu is open
+fn bar_stays(paused: bool, ended: bool, seeking: bool, counting: bool, suggesting: bool, problem: bool, menu: bool) -> bool {
+    paused || ended || seeking || counting || suggesting || problem || menu
+}
+
+/// What a stream needs done before it goes to the media server
+#[derive(Debug, Clone, PartialEq)]
+enum Prepared {
+    /// The address to load
+    Play(String),
+    Failed(Failure),
+}
+
+/// The checks before a stream is handed to the media server (blocks: a worker runs it). An HLS master: DR's
+/// encryption that is not AES-128 is DRM (`Failure::only_dr`); a failed lookup is left to the media server. The live
+/// archive: the variant for the quality, as live plays it. An MP4 as it is.
+fn prepare_stream(http: &dyn Http, stream: &Stream, max_height: u32) -> Prepared {
+    match stream.kind {
+        StreamKind::Hls => match check_hls(http, &stream.url, max_height) {
+            Err(f) if !f.retryable => Prepared::Failed(f),
+            _ => Prepared::Play(stream.url.clone()),
+        },
+        StreamKind::Mp4 => Prepared::Play(stream.url.clone()),
+        StreamKind::Ts => {
+            let variant = http.get(&stream.url, None).ok().and_then(|text| ts_variant(&text, &stream.url, max_height));
+            Prepared::Play(variant.map(|v| v.url).unwrap_or_else(|| stream.url.clone()))
+        }
+    }
+}
+
+/// What the menu's lines do
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MenuId {
+    Subtitles(Subtitles),
+    Access(Access),
+    Restart,
+    Next,
+    Page,
+}
+
+pub struct VodPlayerView {
+    item: Item,
+    /// The title's season: what comes after an episode when DR does not say
+    playlist: Vec<Item>,
+    base: Instant,
+    now_ms: u64,
+    started: bool,
+    // What plays
+    fetch: Pending<Playback>,
+    playback: Option<Playback>,
+    access: Access,
+    subtitles: Subtitles,
+    streams: Vec<Stream>,
+    stream_ix: usize,
+    prepare: Pending<Prepared>,
+    /// Where to start (seconds) and whether this is a retry (set by `begin`)
+    from: Option<f64>,
+    again: bool,
+    start_at_s: f64,
+    /// PlayVod was sent for this title
+    sent: bool,
+    gate: Gate,
+    /// The last position the picture reached (ms), for a retry
+    stood_at_ms: u64,
+    stall: StallWatch,
+    clock_pos: PositionClock,
+    // Subtitles
+    track: Option<Rc<SubtitleTrack>>,
+    tracks: HashMap<String, Rc<SubtitleTrack>>,
+    track_pending: Pending<(String, SubtitleTrack)>,
+    sub_text: String,
+    raise_from: i32,
+    raise_to: i32,
+    raise_since: u64,
+    // The bar, menu, seeking
+    osd: OsdTimer,
+    menu: PlayerMenu<MenuId>,
+    seek: SeekKeys,
+    running: bool,
+    was_paused: bool,
+    // The end
+    next: Option<Item>,
+    next_pending: Pending<Option<Item>>,
+    suggestion: Option<Item>,
+    suggest_pending: Pending<Vec<Item>>,
+    suggesting: bool,
+    countdown: Countdown,
+    ended_handled: bool,
+    // Problems and reports
+    problem: String,
+    retryable: bool,
+    reporter: Reporter,
+    report_jobs: Vec<Pending<()>>,
+    /// What was drawn last (the media thread changes the status without waking the loop)
+    seen: String,
+}
+
+impl VodPlayerView {
+    /// item: the programme or episode; playlist: its season's episodes (empty for a film)
+    pub fn new(item: Item, playlist: Vec<Item>) -> VodPlayerView {
+        VodPlayerView {
+            item,
+            playlist,
+            base: Instant::now(),
+            now_ms: 0,
+            started: false,
+            fetch: Pending::none(),
+            playback: None,
+            access: Access::Off,
+            subtitles: Subtitles::Off,
+            streams: Vec::new(),
+            stream_ix: 0,
+            prepare: Pending::none(),
+            from: None,
+            again: false,
+            start_at_s: 0.0,
+            sent: false,
+            gate: Gate::default(),
+            stood_at_ms: 0,
+            stall: StallWatch::default(),
+            clock_pos: PositionClock::default(),
+            track: None,
+            tracks: HashMap::new(),
+            track_pending: Pending::none(),
+            sub_text: String::new(),
+            raise_from: 0,
+            raise_to: 0,
+            raise_since: 0,
+            osd: OsdTimer::default(),
+            menu: PlayerMenu::default(),
+            seek: SeekKeys::new(),
+            running: false,
+            was_paused: false,
+            next: None,
+            next_pending: Pending::none(),
+            suggestion: None,
+            suggest_pending: Pending::none(),
+            suggesting: false,
+            countdown: Countdown::default(),
+            ended_handled: false,
+            problem: String::new(),
+            retryable: false,
+            reporter: Reporter::new(),
+            report_jobs: Vec::new(),
+            seen: String::new(),
+        }
+    }
+
+    fn tick_clock(&mut self, ctx: &Ctx) {
+        self.now_ms = ctx.now.saturating_duration_since(self.base).as_millis() as u64;
+    }
+
+    // ---- starting
+
+    /// Starts a title (the first, a next episode, a retry): its streams are fetched, then it plays
+    fn begin(&mut self, ctx: &mut Ctx, item: Item, from: Option<f64>, again: bool) {
+        if self.sent {
+            ctx.media(Cmd::Stop);
+        }
+        let id = item.id.clone();
+        self.next = playlist_next(&self.playlist, &id);
+        self.item = item;
+        self.from = from;
+        self.again = again;
+        self.sent = false;
+        self.gate = Gate::default();
+        self.stood_at_ms = 0;
+        self.running = false;
+        self.was_paused = false;
+        self.playback = None;
+        self.streams.clear();
+        self.stream_ix = 0;
+        self.prepare = Pending::none();
+        self.track = None;
+        self.tracks.clear();
+        self.track_pending = Pending::none();
+        self.sub_text.clear();
+        self.problem.clear();
+        self.retryable = false;
+        self.suggestion = None;
+        self.suggest_pending = Pending::none();
+        self.suggesting = false;
+        self.countdown.stop();
+        self.ended_handled = false;
+        self.seek.cancel();
+        self.menu.close();
+        self.reporter.reset();
+        self.stall.restart(self.now_ms);
+        self.clock_pos = PositionClock::default();
+        self.osd.show(self.now_ms, false);
+        let fetch_id = id.clone();
+        self.fetch = ctx.jobs.run(move |net| playstate::playback_cache().get(net, &NoLogin, &fetch_id).map_err(|e| e.message));
+        self.next_pending = ctx.jobs.run(move |net| catalog::get_next(net, &id));
+        ctx.animate(Duration::from_millis(300));
+    }
+
+    fn on_playback(&mut self, ctx: &mut Ctx, pb: Playback) {
+        let choice = match choose(&pb, &playstate::wishes()) {
+            Ok(c) => c,
+            Err(f) => return self.fail(ctx, &f.message, f.retryable),
+        };
+        let saved = playstate::resume().get(&self.item.id);
+        let plan = plan_start(saved.as_ref(), self.item.duration as f64, self.from, self.again);
+        if let Some(t) = &plan.toast {
+            ctx.toast(t);
+        }
+        self.start_at_s = plan.from_s;
+        self.access = choice.access;
+        self.streams = choice.streams;
+        self.stream_ix = 0;
+        self.playback = Some(pb);
+        self.show_subtitles(ctx, choice.subtitles);
+        self.start_stream(ctx);
+    }
+
+    /// Prepares the stream at `stream_ix` (a worker), then it is sent to the media server
+    fn start_stream(&mut self, ctx: &mut Ctx) {
+        let Some(stream) = self.streams.get(self.stream_ix).cloned() else {
+            return self.fail(ctx, playback::FAIL_PLAY, true);
+        };
+        let max = playstate::wishes().quality.max_height();
+        crate::log(&format!("vod {}: {:?} {}", self.item.id, stream.kind, stream.url));
+        self.prepare = ctx.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
+    }
+
+    fn send_play(&mut self, ctx: &mut Ctx, url: String) {
+        ctx.media(Cmd::PlayVod { url, start_pos: (self.start_at_s * 1000.0) as u64 });
+        self.sent = true;
+        self.gate.sent(self.now_ms);
+        self.stall.restart(self.now_ms);
+        self.clock_pos = PositionClock::default();
+        self.running = false;
+        self.ended_handled = false;
+    }
+
+    /// The stream failed: the next one (HLS, MP4, archive), else the message
+    fn next_stream_or_fail(&mut self, ctx: &mut Ctx, why: Failure) {
+        if self.stream_ix + 1 < self.streams.len() {
+            self.stream_ix += 1;
+            self.start_stream(ctx);
+        } else {
+            self.fail(ctx, &why.message, why.retryable);
+        }
+    }
+
+    fn fail(&mut self, ctx: &mut Ctx, message: &str, retryable: bool) {
+        crate::log(&format!("vod {}: {message}", self.item.id));
+        self.problem = message.to_string();
+        self.retryable = retryable;
+        self.countdown.stop();
+        self.menu.close();
+        // Paused, so the screensaver may come
+        ctx.media(Cmd::Pause);
+        self.show_osd(ctx, false);
+    }
+
+    /// Where the picture is, for a retry there (before it began: the intended start)
+    fn here(&self) -> Option<f64> {
+        if self.stood_at_ms > 0 { Some(self.stood_at_ms as f64 / 1000.0) } else { self.from }
+    }
+
+    fn retry_now(&mut self, ctx: &mut Ctx) -> bool {
+        if self.problem.is_empty() || !self.retryable {
+            return false;
+        }
+        let (item, here) = (self.item.clone(), self.here());
+        self.begin(ctx, item, here, true);
+        true
+    }
+
+    /// Reloads the title where it stands (another access service, a stalled picture)
+    fn reload_at(&mut self, ctx: &mut Ctx, seconds: f64) {
+        self.start_at_s = seconds;
+        self.stream_ix = 0;
+        self.problem.clear();
+        self.retryable = false;
+        self.start_stream(ctx);
+    }
+
+    // ---- subtitles
+
+    fn show_subtitles(&mut self, ctx: &mut Ctx, choice: Subtitles) {
+        self.subtitles = choice;
+        self.track = None;
+        self.sub_text.clear();
+        self.track_pending = Pending::none();
+        let Some(file) = self.playback.as_ref().and_then(|p| subtitle_file(p, choice)) else { return };
+        let url = file.url.clone();
+        if let Some(t) = self.tracks.get(&url) {
+            self.track = Some(t.clone());
+            return;
+        }
+        self.track_pending = ctx.jobs.run(move |net| playback::load_track(net, &url).map(|t| (url.clone(), t)).map_err(|e| e.message));
+    }
+
+    // ---- the bar, keys
+
+    /// The title is moving: playing, not paused, not at the end
+    fn playing(&self, st: &Status) -> bool {
+        self.running && st.state == "spiller" && !is_paused(st) && !st.ended
+    }
+
+    /// Where the picture is now (ms), carried on between the media server's reports
+    fn pos_ms(&self, st: &Status) -> u64 {
+        self.clock_pos.at(self.now_ms, self.playing(st), self.duration_ms(st))
+    }
+
+    fn duration_ms(&self, st: &Status) -> u64 {
+        if st.duration_ms > 0 { st.duration_ms } else { self.item.duration as u64 * 1000 }
+    }
+
+    fn show_osd(&mut self, ctx: &mut Ctx, with_text: bool) {
+        self.osd.show(self.now_ms, with_text);
+        ctx.animate(Duration::from_millis(osd::SHOW_MS + 100));
+    }
+
+    fn keys_state(&self, st: &Status) -> KeysState {
+        KeysState {
+            problem: (!self.problem.is_empty()).then_some(self.retryable),
+            counting: self.countdown.active(),
+            suggesting: self.suggesting,
+            ended: st.ended,
+            paused: is_paused(st),
+        }
+    }
+
+    fn content(&self, st: &Status) -> OsdContent {
+        let pos = self.seek.pending().map(|s| (s * 1000.0) as u64).unwrap_or_else(|| self.pos_ms(st));
+        let dur = self.duration_ms(st);
+        let (time, share) = vod::time_line(pos, dur);
+        let line = if !self.problem.is_empty() || self.running {
+            keys_line(&self.keys_state(st)).to_string()
+        } else {
+            "Henter …".to_string()
+        };
+        OsdContent {
+            label: self.item.subtitle.clone(),
+            title: self.item.title.clone(),
+            time,
+            share: share as f32,
+            marker: self.seek.pending().map(|s| if dur > 0 { (s * 1000.0 / dur as f64).min(1.0) as f32 } else { 0.0 }),
+            description: self.item.description.clone(),
+            show_description: self.osd.asked(),
+            line,
+            quality: osd::quality_tag(st.height, st.frame_rate),
+            message: self.problem.clone(),
+        }
+    }
+
+    fn stays(&self, st: &Status) -> bool {
+        bar_stays(is_paused(st), st.ended, self.seek.pending().is_some(), self.countdown.active(), self.suggesting, !self.problem.is_empty(), self.menu.is_open())
+    }
+
+    /// Left/Right: steps add up while presses repeat; quick presses take bigger steps. Each goes to the media
+    /// server at once (before the title plays, it becomes the start).
+    fn seek_key(&mut self, ctx: &mut Ctx, direction: i32) {
+        let st = ctx.live.status.clone();
+        // From the end card: back into the title
+        self.hide_end_card();
+        let current = if self.sent { self.pos_ms(&st) as f64 / 1000.0 } else { self.start_at_s };
+        let duration = self.duration_ms(&st) as f64 / 1000.0;
+        let target = self.seek.press(self.now_ms, direction, current, duration);
+        self.show_osd(ctx, false);
+        if self.sent {
+            ctx.media(Cmd::Seek((target * 1000.0) as u64));
+            // After the end the pipeline stands still: a seek there plays on from the target
+            if st.ended {
+                ctx.media(Cmd::Resume);
+            }
+            self.stall.restart(self.now_ms);
+        } else {
+            self.start_at_s = target;
+        }
+    }
+
+    fn open_menu(&mut self, ctx: &mut Ctx) {
+        self.hide_end_card();
+        let mut entries: Vec<Entry<MenuId>> = vec![Entry::heading("Undertekster")];
+        let sub_options = self.playback.as_ref().map(playback::subtitle_options).unwrap_or_else(|| vec![Subtitles::Off]);
+        for c in sub_options {
+            entries.push(Entry::item(c.label(), c == self.subtitles, MenuId::Subtitles(c)));
+        }
+        let access_options = self.playback.as_ref().map(playback::access_options).unwrap_or_default();
+        // One of DR's versions plays at a time; switching continues from the current position
+        if access_options.len() > 1 {
+            entries.push(Entry::heading("Tilgængelighed"));
+            for c in access_options {
+                entries.push(Entry::item(c.label(), c == self.access, MenuId::Access(c)));
+            }
+        }
+        entries.push(Entry::heading("Afspilning"));
+        entries.push(Entry::item("Start forfra", false, MenuId::Restart));
+        if let Some(next) = &self.next {
+            entries.push(Entry::item(&format!("{}: {}", vod::next_label(&next.kind), next.title), false, MenuId::Next));
+        }
+        if !self.item.path.is_empty() {
+            entries.push(Entry::item("Gå til programsiden", false, MenuId::Page));
+        }
+        self.menu.show(entries);
+        self.show_osd(ctx, false);
+    }
+
+    /// A menu line picked; true closes the menu (the options of a group leave it open, the check mark moves)
+    fn pick(&mut self, ctx: &mut Ctx, id: MenuId) -> bool {
+        match id {
+            MenuId::Subtitles(c) => {
+                playstate::change_wishes(|w| w.wish_subtitles(c));
+                if c != self.subtitles {
+                    self.show_subtitles(ctx, c);
+                }
+                let now = self.subtitles;
+                self.menu.set_chosen(|m| if let MenuId::Subtitles(x) = m { Some(x == now) } else { None });
+                false
+            }
+            MenuId::Access(c) => {
+                playstate::change_wishes(|w| w.wish_access(c));
+                if c != self.access {
+                    self.access = c;
+                    if let Some(pb) = &self.playback {
+                        self.streams = streams(version_for(pb, c), false);
+                    }
+                    let at = if self.sent { ctx.live.status.position_ms as f64 / 1000.0 } else { self.start_at_s };
+                    self.reload_at(ctx, at);
+                }
+                let now = self.access;
+                self.menu.set_chosen(|m| if let MenuId::Access(x) = m { Some(x == now) } else { None });
+                false
+            }
+            MenuId::Restart => {
+                // After a failure or while loading: load from the beginning; else a seek
+                if !self.problem.is_empty() || !self.running {
+                    let item = self.item.clone();
+                    self.begin(ctx, item, Some(0.0), true);
+                } else {
+                    ctx.media(Cmd::Seek(0));
+                    self.ended_handled = false;
+                }
+                true
+            }
+            MenuId::Next => {
+                self.play_next(ctx);
+                true
+            }
+            MenuId::Page => {
+                self.leave_for(ctx, self.item.clone());
+                true
+            }
+        }
+    }
+
+    /// The title's own page, or a suggestion's: this screen goes (Back) and the shell opens it (it shows the page it
+    /// was started from again instead of opening it twice)
+    fn leave_for(&mut self, ctx: &mut Ctx, item: Item) {
+        ctx.act(Action::Back);
+        ctx.act(Action::Open(item));
+    }
+
+    // ---- the end
+
+    fn on_ended(&mut self, ctx: &mut Ctx, st: &Status) {
+        // Watched to the end: DR takes it out of "Se videre"
+        let end = st.position_ms.max(self.duration_ms(st));
+        self.report(ctx, end, true);
+        self.menu.close();
+        if self.next.is_some() {
+            self.countdown.start(self.now_ms);
+        } else {
+            self.suggesting = self.suggestion.is_some();
+        }
+        self.show_osd(ctx, false);
+    }
+
+    fn hide_end_card(&mut self) {
+        self.countdown.stop();
+        self.suggesting = false;
+    }
+
+    fn play_next(&mut self, ctx: &mut Ctx) {
+        self.hide_end_card();
+        if let Some(next) = self.next.clone() {
+            self.begin(ctx, next, None, false);
+        }
+    }
+
+    // ---- remembering where the title stood
+
+    /// The position to the resume store and, with a login, to DR (only when it changed since the last report)
+    fn report(&mut self, ctx: &mut Ctx, position_ms: u64, ended: bool) {
+        let duration = self.duration_ms(&ctx.live.status) as f64 / 1000.0;
+        if ended {
+            // The end counts as watched, whatever the last report was
+            playstate::resume().put(&self.item.id, playstate::watched_after(position_ms as f64 / 1000.0, duration, true));
+        }
+        if let Some(secs) = self.reporter.report(position_ms) {
+            self.save(ctx, secs, duration, ended);
+        }
+    }
+
+    fn save(&mut self, ctx: &mut Ctx, secs: u64, duration: f64, ended: bool) {
+        playstate::resume().put(&self.item.id, playstate::watched_after(secs as f64, duration, ended));
+        let id = self.item.id.clone();
+        self.report_jobs.push(ctx.jobs.run(move |net| playstate::report_to_dr(net, &id, secs)));
+    }
+
+    // ---- drawing
+
+    fn draw_end_card(&self, ctx: &mut Ctx) {
+        let after = if self.next.is_some() { self.next.as_ref() } else { self.suggestion.as_ref() };
+        let Some(after) = after else { return };
+        if !(self.countdown.active() || self.suggesting) {
+            return;
+        }
+        let (w, img_h) = (570, 300);
+        let h = 18 + img_h + 21 + 29 + 6 + 40 + 9 + 18;
+        let card = rect(W - 84 - w, H - 321 - h, w, h);
+        ctx.gfx.round_fill(card, 39, rgba(30, 30, 32, 240));
+        let img = rect(card.x + 18, card.y + 18, w - 36, img_h);
+        ctx.gfx.round_fill(img, 24, TILE_BG);
+        let src = if after.images.tile.is_empty() { &after.images.wallpaper } else { &after.images.tile };
+        if let Some((tex, fade)) = ctx.images.get(&image_url(src, w - 36, img_h, None)) {
+            ctx.gfx.image(tex, img, fade);
+        }
+        ctx.gfx.round_corners(img, 24, rgba(30, 30, 32, 255));
+        let label = match (self.countdown.left, &self.next) {
+            (Some(left), Some(n)) => vod::countdown_line(&n.kind, left),
+            _ => "Du vil måske også kunne lide".to_string(),
+        };
+        let label = ctx.gfx.fit(F_NEXT_LABEL, &label, w - 48);
+        ctx.gfx.text_in(F_NEXT_LABEL, &label, card.x + 30, img.y + img_h + 21, 29, white(0.55));
+        let title = ctx.gfx.fit(F_NEXT_TITLE, &after.title, w - 48);
+        ctx.gfx.text_in(F_NEXT_TITLE, &title, card.x + 30, img.y + img_h + 21 + 29 + 6, 40, white(1.0));
+    }
+}
+
+impl View for VodPlayerView {
+    fn show(&mut self, ctx: &mut Ctx) {
+        self.tick_clock(ctx);
+        if !self.started {
+            self.started = true;
+            let item = self.item.clone();
+            self.begin(ctx, item, None, false);
+        }
+    }
+
+    /// Leaving (Back, another section, a page opened from the menu): the position is kept and the media unloaded
+    fn hide(&mut self, ctx: &mut Ctx) {
+        self.tick_clock(ctx);
+        let st = ctx.live.status.clone();
+        if self.sent && self.running {
+            self.report(ctx, st.position_ms, st.ended);
+        }
+        if self.sent {
+            ctx.media(Cmd::Stop);
+        }
+        self.sent = false;
+        self.running = false;
+        self.osd.hide();
+        self.menu.close();
+        self.started = false;
+    }
+
+    fn update(&mut self, ctx: &mut Ctx) {
+        self.tick_clock(ctx);
+        let now = self.now_ms;
+        match self.fetch.poll() {
+            Some(Ok(pb)) => self.on_playback(ctx, pb),
+            Some(Err(e)) => {
+                crate::log(&format!("vod {}: videos: {e}", self.item.id));
+                self.fail(ctx, playback::FAIL_FETCH, true);
+            }
+            None => {}
+        }
+        match self.prepare.poll() {
+            Some(Ok(Prepared::Play(url))) => self.send_play(ctx, url),
+            Some(Ok(Prepared::Failed(f))) => self.next_stream_or_fail(ctx, f),
+            Some(Err(e)) => {
+                crate::log(&format!("vod {}: prepare: {e}", self.item.id));
+                self.next_stream_or_fail(ctx, Failure::play());
+            }
+            None => {}
+        }
+        if let Some(Ok((url, t))) = self.track_pending.poll() {
+            let t = Rc::new(t);
+            self.tracks.insert(url.clone(), t.clone());
+            // Only if it is still the file wanted
+            if self.playback.as_ref().and_then(|p| subtitle_file(p, self.subtitles)).is_some_and(|f| f.url == url) {
+                self.track = Some(t);
+            }
+        }
+        if let Some(r) = self.next_pending.poll() {
+            match r {
+                Ok(Some(n)) => self.next = Some(n),
+                // Nothing comes after (or DR could not say): DR's suggestion for the end card
+                _ => {
+                    if self.next.is_none() {
+                        let id = self.item.id.clone();
+                        self.suggest_pending = ctx.jobs.run(move |net| catalog::get_related(net, &id));
+                    }
+                }
+            }
+        }
+        if let Some(Ok(list)) = self.suggest_pending.poll() {
+            self.suggestion = list.into_iter().next();
+        }
+        self.report_jobs.retain_mut(|p| p.poll().is_none() && p.waiting());
+
+        let st = ctx.live.status.clone();
+        self.clock_pos.update(now, st.position_ms, self.playing(&st));
+        if self.sent && self.problem.is_empty() && self.gate.armed(now, &st.state, st.vod) {
+            if st.state == "fejl" {
+                crate::log(&format!("vod {}: media: {}", self.item.id, st.error));
+                self.next_stream_or_fail(ctx, Failure::play());
+            } else {
+                let moving = matches!(st.state.as_str(), "spiller" | "pause" | "slut") && (st.picture_ms.is_some() || st.position_ms > 0);
+                if moving && !self.running {
+                    // The picture runs: the bar shows the key hints instead of "Henter …"
+                    self.running = true;
+                    self.show_osd(ctx, false);
+                }
+                if st.position_ms > 0 {
+                    self.stood_at_ms = st.position_ms;
+                }
+                if st.ended && !self.ended_handled {
+                    self.ended_handled = true;
+                    self.on_ended(ctx, &st);
+                } else if !st.ended {
+                    self.ended_handled = false;
+                }
+                let paused = is_paused(&st);
+                if paused != self.was_paused {
+                    self.was_paused = paused;
+                    if paused && self.running {
+                        self.report(ctx, st.position_ms, false);
+                    }
+                    self.show_osd(ctx, false);
+                }
+                if self.running && !paused && !st.ended {
+                    if let Some(secs) = self.reporter.tick(now, st.position_ms) {
+                        let duration = self.duration_ms(&st) as f64 / 1000.0;
+                        self.save(ctx, secs, duration, false);
+                    }
+                }
+                let watching = self.playing(&st) && self.seek.pending().is_none();
+                match self.stall.check(now, st.position_ms, watching) {
+                    Stall::None => {}
+                    Stall::Reload => {
+                        crate::log(&format!("vod {}: stalled at {} ms, reload", self.item.id, st.position_ms));
+                        self.reload_at(ctx, st.position_ms as f64 / 1000.0);
+                    }
+                    Stall::Fail => {
+                        self.fail(ctx, playback::FAIL_STALLED, true);
+                    }
+                }
+            }
+        }
+        // Presses have rested: the pending jump is done
+        let _ = self.seek.settle(now);
+        let stay = self.stays(&st);
+        if self.osd.tick(now, stay) {
+            ctx.animate(Duration::from_millis(100));
+        }
+        match self.countdown.tick(now) {
+            Count::Play => self.play_next(ctx),
+            Count::Show(_) | Count::None => {}
+        }
+        // Subtitles: the text at the playing position
+        let text = if self.running { self.track.as_ref().and_then(|t| t.text_at_ms(self.pos_ms(&st))).unwrap_or("").to_string() } else { String::new() };
+        if text != self.sub_text {
+            self.sub_text = text;
+        }
+        // Raised above the bar while it shows
+        let want = if self.osd.shown() { style::RAISE_WITH_BAR } else { 0 };
+        if want != self.raise_to {
+            self.raise_from = subs::raise_at(self.raise_from, self.raise_to, now.saturating_sub(self.raise_since));
+            self.raise_to = want;
+            self.raise_since = now;
+        }
+        // Draw when something that shows changed
+        let c = self.content(&st);
+        let sig = format!(
+            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            self.osd.shown(),
+            c.time,
+            (c.share * 1500.0) as i32,
+            c.line,
+            c.marker.map(|m| (m * 1500.0) as i32),
+            self.sub_text,
+            self.menu.is_open(),
+            self.countdown.left.unwrap_or(99),
+            self.suggesting,
+            self.problem,
+            self.osd.asked()
+        );
+        if sig != self.seen {
+            self.seen = sig;
+            ctx.animate(Duration::from_millis(100));
+        }
+        if now.saturating_sub(self.raise_since) < subs::RAISE_MS {
+            ctx.animate(Duration::from_millis(30));
+        }
+    }
+
+    fn draw(&mut self, ctx: &mut Ctx) {
+        let st = ctx.live.status.clone();
+        let raise = subs::raise_at(self.raise_from, self.raise_to, self.now_ms.saturating_sub(self.raise_since));
+        if !self.sub_text.is_empty() {
+            subs::draw(ctx.gfx, &self.sub_text, raise);
+        }
+        self.draw_end_card(ctx);
+        if self.osd.shown() {
+            let c = self.content(&st);
+            osd::draw(ctx, &c);
+        }
+        self.menu.draw(ctx);
+    }
+
+    fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
+        self.tick_clock(ctx);
+        if self.menu.is_open() {
+            return match self.menu.key(key) {
+                PmKey::Pick(id) => {
+                    if self.pick(ctx, id) {
+                        self.menu.close();
+                    }
+                    self.show_osd(ctx, false);
+                    true
+                }
+                PmKey::Closed | PmKey::Used => true,
+                PmKey::Unused => false,
+            };
+        }
+        let st = ctx.live.status.clone();
+        match key {
+            Key::Ok => {
+                if !self.problem.is_empty() {
+                    self.retry_now(ctx);
+                } else if self.countdown.active() {
+                    self.play_next(ctx);
+                } else if self.suggesting {
+                    if let Some(s) = self.suggestion.clone() {
+                        self.leave_for(ctx, s);
+                    }
+                } else if is_paused(&st) || st.ended {
+                    ctx.media(Cmd::Resume);
+                    self.hide_end_card();
+                    self.show_osd(ctx, false);
+                } else {
+                    ctx.media(Cmd::Pause);
+                    let at = self.pos_ms(&st);
+                    self.report(ctx, at, false);
+                    self.show_osd(ctx, false);
+                }
+                true
+            }
+            Key::Left | Key::Right => {
+                self.seek_key(ctx, if key == Key::Left { -1 } else { 1 });
+                true
+            }
+            Key::Up => {
+                // Up again while the bar shows on request: the menu, like Down
+                if self.osd.asked() { self.open_menu(ctx) } else { self.show_osd(ctx, true) }
+                true
+            }
+            Key::Blue => {
+                self.show_osd(ctx, true);
+                true
+            }
+            Key::Down => {
+                self.open_menu(ctx);
+                true
+            }
+            // Back: the shell pops this screen (hide() stops the media)
+            _ => false,
+        }
+    }
+
+    fn transparent(&self) -> bool {
+        true
+    }
+
+    /// OK after a failure that a retry may cure
+    fn retry(&mut self, ctx: &mut Ctx) -> bool {
+        self.tick_clock(ctx);
+        self.retry_now(ctx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::playback::HttpError;
+
+    #[test]
+    fn status_counts_once_the_load_runs() {
+        let mut g = Gate::default();
+        // Nothing sent yet
+        assert!(!g.armed(0, "indlæser", true));
+        g.sent(1000);
+        // The previous title's ended status: not believed
+        assert!(!g.armed(1010, "slut", true));
+        assert!(!g.armed(1200, "spiller", true));
+        // The media thread picked the load up
+        assert!(g.armed(1250, "indlæser", true));
+        assert!(g.armed(1300, "slut", true));
+        // Missed it (a fast load): believed after the wait, if it is a VOD status
+        g.sent(5000);
+        assert!(!g.armed(6499, "spiller", true));
+        assert!(!g.armed(7000, "spiller", false));
+        assert!(g.armed(7000, "spiller", true));
+        // A new send disarms
+        g.sent(8000);
+        assert!(!g.armed(8001, "slut", true));
+    }
+
+    #[test]
+    fn position_is_carried_on_between_reports() {
+        let mut c = PositionClock::default();
+        c.update(0, 1000, true);
+        assert_eq!(c.at(0, true, 60_000), 1000);
+        assert_eq!(c.at(500, true, 60_000), 1500);
+        // Reports stopped: no further than two seconds on
+        assert_eq!(c.at(5000, true, 60_000), 3000);
+        // A new report takes over, whatever the clock had said
+        c.update(1000, 2100, true);
+        assert_eq!(c.at(1200, true, 60_000), 2300);
+        c.update(1300, 2100, true);
+        assert_eq!(c.at(1400, true, 60_000), 2500);
+        // Never past the end
+        assert_eq!(c.at(1400, true, 2400), 2400);
+        // Paused: where it is
+        assert_eq!(c.at(1400, false, 60_000), 2100);
+        // Playing again after a pause: counted from now, not from the last report
+        c.update(9000, 2100, false);
+        c.update(10_000, 2100, true);
+        assert_eq!(c.at(10_000, true, 60_000), 2100);
+        assert_eq!(c.at(10_250, true, 60_000), 2350);
+    }
+
+    #[test]
+    fn a_frozen_picture_reloads_once_then_fails() {
+        let mut s = StallWatch::default();
+        // Moving: nothing
+        assert_eq!(s.check(0, 1000, true), Stall::None);
+        assert_eq!(s.check(5000, 6000, true), Stall::None);
+        // Standing still since 5 s: 9.999 s is not yet
+        assert_eq!(s.check(14_999, 6000, true), Stall::None);
+        assert_eq!(s.check(15_000, 6000, true), Stall::Reload);
+        // The reload runs, then freezes again within a minute: fails
+        assert_eq!(s.check(20_000, 6000, true), Stall::None);
+        assert_eq!(s.check(25_000, 6000, true), Stall::Fail);
+        // Later than a minute after the reload: a reload again
+        let mut s = StallWatch::default();
+        assert_eq!(s.check(0, 500, true), Stall::None);
+        assert_eq!(s.check(10_000, 500, true), Stall::Reload);
+        assert_eq!(s.check(80_000, 700, true), Stall::None);
+        assert_eq!(s.check(90_000, 700, true), Stall::Reload);
+    }
+
+    #[test]
+    fn a_paused_or_loading_picture_is_not_a_stall() {
+        let mut s = StallWatch::default();
+        for t in (0..60_000).step_by(1000) {
+            assert_eq!(s.check(t, 1234, false), Stall::None);
+        }
+        // Back to playing: the clock runs from the last time it was not watching (59 s)
+        assert_eq!(s.check(60_000, 1234, true), Stall::None);
+        assert_eq!(s.check(68_999, 1234, true), Stall::None);
+        assert_eq!(s.check(69_000, 1234, true), Stall::Reload);
+        // A seek restarts the clock
+        s.restart(80_000);
+        assert_eq!(s.check(85_000, 1234, true), Stall::None);
+    }
+
+    #[test]
+    fn next_episode_countdown_runs_ten_seconds() {
+        let mut c = Countdown::default();
+        assert_eq!(c.tick(0), Count::None);
+        c.start(0);
+        assert!(c.active());
+        assert_eq!(c.left, Some(10));
+        assert_eq!(c.tick(999), Count::None);
+        assert_eq!(c.tick(1000), Count::Show(9));
+        assert_eq!(c.tick(1500), Count::None);
+        for (k, t) in (2..=9).zip((2000..).step_by(1000)) {
+            assert_eq!(c.tick(t), Count::Show(10 - k));
+        }
+        assert_eq!(c.left, Some(1));
+        // After ten seconds it plays, once
+        assert_eq!(c.tick(10_000), Count::Play);
+        assert!(!c.active());
+        assert_eq!(c.tick(11_000), Count::None);
+        // Stopped (a seek, Back into the title): nothing more
+        c.start(20_000);
+        c.stop();
+        assert_eq!(c.tick(30_000), Count::None);
+    }
+
+    #[test]
+    fn start_position_follows_the_resume_rules() {
+        let saved = Watched { position: 600.0, is_fully_watched: false };
+        let p = plan_start(Some(&saved), 3000.0, None, false);
+        assert_eq!(p.from_s, 600.0);
+        assert_eq!(p.toast.as_deref(), Some("Fortsætter fra 10:00. Start forfra findes i menuen (ned)."));
+        // Near the start or the end: from the start, no toast
+        let near = Watched { position: 20.0, is_fully_watched: false };
+        assert_eq!(plan_start(Some(&near), 3000.0, None, false), StartPlan { from_s: 0.0, toast: None });
+        let end = Watched { position: 2950.0, is_fully_watched: false };
+        assert_eq!(plan_start(Some(&end), 3000.0, None, false).from_s, 0.0);
+        // Watched, or nothing saved
+        assert_eq!(plan_start(Some(&Watched { position: 900.0, is_fully_watched: true }), 3000.0, None, false).from_s, 0.0);
+        assert_eq!(plan_start(None, 3000.0, None, false).from_s, 0.0);
+        // A position asked for (the next season's first episode from 0) is still held to the rules; a retry is exact
+        assert_eq!(plan_start(Some(&saved), 3000.0, Some(0.0), false).from_s, 0.0);
+        assert_eq!(plan_start(None, 3000.0, Some(12.0), true), StartPlan { from_s: 12.0, toast: None });
+        assert_eq!(plan_start(None, 3000.0, Some(1500.0), true).toast, None);
+        // Unknown length: only the start rule
+        assert_eq!(plan_start(Some(&saved), 0.0, None, false).from_s, 600.0);
+    }
+
+    #[test]
+    fn the_next_episode_is_the_one_after_in_the_list() {
+        let list: Vec<Item> = ["a", "b", "c"].iter().map(|id| Item { id: id.to_string(), kind: "episode".into(), ..Default::default() }).collect();
+        assert_eq!(playlist_next(&list, "a").unwrap().id, "b");
+        assert_eq!(playlist_next(&list, "b").unwrap().id, "c");
+        assert!(playlist_next(&list, "c").is_none());
+        assert!(playlist_next(&list, "x").is_none());
+        assert!(playlist_next(&[], "a").is_none());
+    }
+
+    #[test]
+    fn a_pause_asked_while_loading_counts_as_paused() {
+        let st = |state: &str, paused: bool| Status { state: state.into(), paused, ..Default::default() };
+        assert!(is_paused(&st("pause", false)) && is_paused(&st("spiller", true)));
+        assert!(!is_paused(&st("spiller", false)) && !is_paused(&st("indlæser", false)));
+    }
+
+    #[test]
+    fn keys_line_texts_are_the_web_apps() {
+        let base = KeysState { problem: None, counting: false, suggesting: false, ended: false, paused: false };
+        assert_eq!(keys_line(&base), "OK: pause  ·  venstre/højre: spol  ·  ned: menu");
+        assert_eq!(keys_line(&KeysState { paused: true, ..base }), "Pause  ·  OK: afspil  ·  ned: menu");
+        assert_eq!(keys_line(&KeysState { ended: true, ..base }), "Slut  ·  OK: se igen  ·  Back: tilbage");
+        assert_eq!(keys_line(&KeysState { counting: true, ..base }), "OK: afspil nu  ·  Back: stop");
+        assert_eq!(keys_line(&KeysState { suggesting: true, ..base }), "OK: se mere  ·  Back: tilbage");
+        assert_eq!(keys_line(&KeysState { problem: Some(true), ..base }), "OK: prøv igen  ·  Back: tilbage");
+        assert_eq!(keys_line(&KeysState { problem: Some(false), paused: true, ..base }), "Back: tilbage");
+    }
+
+    #[test]
+    fn the_bar_stays_for_what_needs_it() {
+        assert!(!bar_stays(false, false, false, false, false, false, false));
+        for k in 0..7 {
+            let f = |i: usize| i == k;
+            assert!(bar_stays(f(0), f(1), f(2), f(3), f(4), f(5), f(6)), "flag {k}");
+        }
+    }
+
+    /// Streams and playlists from a map of address to text
+    struct Fake(HashMap<String, String>);
+
+    impl Http for Fake {
+        fn get(&self, url: &str, _bearer: Option<&str>) -> Result<String, HttpError> {
+            self.0.get(url).cloned().ok_or(HttpError { status: 404, message: format!("{url}: 404") })
+        }
+
+        fn send(&self, _method: &str, _url: &str, _bearer: Option<&str>) -> Result<(), HttpError> {
+            Ok(())
+        }
+    }
+
+    const MASTER: &str = "#EXTM3U\n\
+#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"Dansk\",DEFAULT=YES,URI=\"audio.m3u8\"\n\
+#EXT-X-STREAM-INF:BANDWIDTH=700000,RESOLUTION=640x360,AUDIO=\"a\"\nlow.m3u8\n\
+#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,AUDIO=\"a\"\nhigh.m3u8\n";
+
+    fn hls(url: &str) -> Stream {
+        Stream { url: url.into(), kind: StreamKind::Hls, encrypted: false }
+    }
+
+    #[test]
+    fn drm_gives_the_only_dr_message_and_aes_plays() {
+        let media = |key: &str| format!("#EXTM3U\n#EXT-X-KEY:METHOD={key},URI=\"k\"\n#EXTINF:6,\ns.m4s\n");
+        let site = |video_key: &str| {
+            Fake(HashMap::from([
+                ("https://h/m.m3u8".to_string(), MASTER.to_string()),
+                ("https://h/high.m3u8".to_string(), media(video_key)),
+                ("https://h/audio.m3u8".to_string(), "#EXTM3U\n#EXTINF:6,\na.m4s\n".to_string()),
+            ]))
+        };
+        assert_eq!(prepare_stream(&site("AES-128"), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
+        assert_eq!(prepare_stream(&site("NONE"), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
+        assert_eq!(prepare_stream(&site("SAMPLE-AES"), &hls("https://h/m.m3u8"), 1080), Prepared::Failed(Failure::only_dr()));
+        // The message is DR's, exactly
+        assert_eq!(Failure::only_dr().message, "Denne titel kan kun ses i DR's egen app.");
+        // A lookup that fails is left to the media server (it reports its own error)
+        assert_eq!(prepare_stream(&Fake(HashMap::new()), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
+    }
+
+    #[test]
+    fn mp4_as_it_is_and_the_archive_by_quality() {
+        let mp4 = Stream { url: "https://h/x.mp4".into(), kind: StreamKind::Mp4, encrypted: false };
+        assert_eq!(prepare_stream(&Fake(HashMap::new()), &mp4, 1080), Prepared::Play("https://h/x.mp4".into()));
+        let ts = Stream { url: "https://h/live/m.m3u8".into(), kind: StreamKind::Ts, encrypted: false };
+        let site = Fake(HashMap::from([("https://h/live/m.m3u8".to_string(), MASTER.to_string())]));
+        assert_eq!(prepare_stream(&site, &ts, 1080), Prepared::Play("https://h/live/high.m3u8".into()));
+        assert_eq!(prepare_stream(&site, &ts, 540), Prepared::Play("https://h/live/low.m3u8".into()));
+        // No master to read: the address itself
+        assert_eq!(prepare_stream(&Fake(HashMap::new()), &ts, 1080), Prepared::Play("https://h/live/m.m3u8".into()));
+    }
+}

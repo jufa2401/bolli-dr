@@ -13,7 +13,7 @@ use crate::ui::images::Images;
 use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, LiveState, View};
-use crate::views::{grid::GridView, live::LiveView, page::PageView, soon::SoonView};
+use crate::views::{detail::DetailView, grid::GridView, live::LiveView, page::PageView, player::VodPlayerView, soon::SoonView};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::Arc;
@@ -106,6 +106,7 @@ impl App {
             toast: None,
             quit: false,
         };
+        app.live.media = Some(app.media.handle());
         app.switch_section(env, "forside");
         app.update_menu();
         app
@@ -180,18 +181,24 @@ impl App {
         }
     }
 
-    /// A screen on top; the menu cannot keep the focus under it
-    fn push(&mut self, env: &mut Env, mut view: Box<dyn View>) {
+    /// A screen on top; the menu cannot keep the focus under it. Live stops (sync_video) before the new screen
+    /// shows, so a player starting in show() is not stopped by it
+    fn push(&mut self, env: &mut Env, view: Box<dyn View>) {
         self.leave_menu(env);
-        let live = &self.live;
-        if let Some(top) = self.stack.last_mut() {
-            top.hide(ctx!(env, live));
-        } else if let Some(v) = self.sections.get_mut(self.current) {
-            v.hide(ctx!(env, live));
+        {
+            let live = &self.live;
+            if let Some(top) = self.stack.last_mut() {
+                top.hide(ctx!(env, live));
+            } else if let Some(v) = self.sections.get_mut(self.current) {
+                v.hide(ctx!(env, live));
+            }
         }
-        view.show(ctx!(env, &self.live));
         self.stack.push(view);
         self.sync_video();
+        let live = &self.live;
+        if let Some(top) = self.stack.last_mut() {
+            top.show(ctx!(env, live));
+        }
     }
 
     fn pop_view(&mut self, env: &mut Env) {
@@ -315,13 +322,29 @@ impl App {
                     Some(i) => self.open_live(env, Some(i)),
                     None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
                 }
+            } else if now >= e.end && !e.vod_id.is_empty() {
+                // Over: the recording
+                let vod = Item {
+                    id: e.vod_id.clone(),
+                    kind: "program".into(),
+                    title: item.title.clone(),
+                    description: item.description.clone(),
+                    images: item.images.clone(),
+                    ..Default::default()
+                };
+                self.push(env, Box::new(VodPlayerView::new(vod, Vec::new())));
+            } else if now >= e.end {
+                self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
             } else {
                 self.show_toast("Programsider kommer snart.");
             }
         } else if item.kind == "link" {
             self.push(env, Box::new(PageView::new(&item.path, &item.title)));
         } else if opens_detail(&item) {
-            self.show_toast("Programsider kommer snart.");
+            // A page already in front (the player's "Gå til programsiden" from the page it was started on) is not opened twice
+            if self.top().path() != Some(item.path.as_str()) {
+                self.push(env, Box::new(DetailView::new(&item.path)));
+            }
         }
     }
 
