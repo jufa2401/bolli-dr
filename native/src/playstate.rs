@@ -1,41 +1,118 @@
 //! What the on-demand player remembers between titles: the user's wishes (subtitles, access service, quality)
 //! and where each title was left (resume position, watched), plus the playback cache.
 //!
-//! Everything lives in memory for now (lost when the app closes). TODO(store.rs, account phase): back `wishes`
-//! with the saved settings (the web app's keys `subtitles`, `access`, `choiceLatest`, `quality`; `Wishes::from_saved`)
-//! and `ResumeStore` with `store.rs` and DR's `/account/profile/watched` (`vod::parse_watched`), and give
-//! `report_to_dr` the login's `Session`; until then DR gets no position (`NoLogin` has no profile token).
+//! The wishes are the saved settings (`settings.rs`, the web app's keys `subtitles`, `access`, `choiceLatest`,
+//! `quality`), so the player menus and Indstillinger change the same thing. The resume positions are kept in the
+//! store (key `resume`, the 300 latest titles) and, logged in, filled from DR's `/account/profile/watched`
+//! (`sync_watched`, on a worker); positions are reported to DR with the login (`report_to_dr`).
 
-use crate::api::playback::{self, NoLogin, PlaybackCache, Wishes};
+use crate::api::account::PersonalEvent;
+use crate::api::playback::{Access, Latest, PlaybackCache, Wishes};
+use crate::api::store::Store;
 use crate::net::Net;
+use crate::session;
+use crate::settings::{self, Settings};
 use crate::vod::{END_MARGIN_S, Watched};
-use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// The store key of the resume positions (not one of the web app's: it keeps them at DR only)
+pub const RESUME_KEY: &str = "resume";
+/// Titles kept
+const RESUME_MAX: usize = 300;
 
 /// Where each title was left, by DR's item id
 pub trait ResumeStore: Send + Sync {
     fn get(&self, id: &str) -> Option<Watched>;
     fn put(&self, id: &str, w: Watched);
+    /// Many at once (DR's map): one write
+    fn merge(&self, entries: Vec<(String, Watched)>) {
+        for (id, w) in entries {
+            self.put(&id, w);
+        }
+    }
 }
+
+/// How an entry is saved: `[id, position, fully watched]`, oldest first
+#[derive(Serialize, Deserialize)]
+struct Saved(String, f64, bool);
 
 #[derive(Default)]
-pub struct MemoryResume {
-    map: Mutex<HashMap<String, Watched>>,
+struct Kept {
+    map: HashMap<String, Watched>,
+    /// Oldest first
+    order: VecDeque<String>,
 }
 
-impl ResumeStore for MemoryResume {
+impl Kept {
+    fn put(&mut self, id: &str, w: Watched) {
+        self.order.retain(|k| k != id);
+        self.order.push_back(id.to_string());
+        self.map.insert(id.to_string(), w);
+        while self.order.len() > RESUME_MAX {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
+}
+
+/// The resume positions in memory, written through to the store
+pub struct StoreResume {
+    store: Arc<Store>,
+    kept: Mutex<Kept>,
+}
+
+impl StoreResume {
+    pub fn new(store: Arc<Store>) -> StoreResume {
+        let mut kept = Kept::default();
+        for Saved(id, position, fully) in store.load::<Vec<Saved>>(RESUME_KEY).unwrap_or_default() {
+            kept.put(&id, Watched { position, is_fully_watched: fully });
+        }
+        StoreResume { store, kept: Mutex::new(kept) }
+    }
+
+    fn save(&self, kept: &Kept) {
+        let all: Vec<Saved> = kept.order.iter().filter_map(|id| kept.map.get(id).map(|w| Saved(id.clone(), w.position, w.is_fully_watched))).collect();
+        self.store.save(RESUME_KEY, &all);
+    }
+}
+
+impl ResumeStore for StoreResume {
     fn get(&self, id: &str) -> Option<Watched> {
-        self.map.lock().unwrap().get(id).cloned()
+        self.kept.lock().unwrap().map.get(id).cloned()
     }
 
     fn put(&self, id: &str, w: Watched) {
-        self.map.lock().unwrap().insert(id.to_string(), w);
+        let mut kept = self.kept.lock().unwrap();
+        if kept.map.get(id) == Some(&w) {
+            return;
+        }
+        kept.put(id, w);
+        self.save(&kept);
+    }
+
+    fn merge(&self, entries: Vec<(String, Watched)>) {
+        let mut kept = self.kept.lock().unwrap();
+        let mut changed = false;
+        for (id, w) in entries {
+            if kept.map.get(&id) != Some(&w) {
+                kept.put(&id, w);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save(&kept);
+        }
     }
 }
 
 pub fn resume() -> &'static dyn ResumeStore {
-    static STORE: OnceLock<MemoryResume> = OnceLock::new();
-    STORE.get_or_init(MemoryResume::default)
+    static STORE: OnceLock<StoreResume> = OnceLock::new();
+    STORE.get_or_init(|| StoreResume::new(session::store()))
 }
 
 /// What the store says after the title stood at `position_s` of `duration_s` (0: unknown): watched once it has
@@ -46,17 +123,77 @@ pub fn watched_after(position_s: f64, duration_s: f64, ended: bool) -> Watched {
     Watched { position: position_s, is_fully_watched: ended || near_end }
 }
 
-fn wishes_cell() -> &'static Mutex<Wishes> {
-    static WISHES: OnceLock<Mutex<Wishes>> = OnceLock::new();
-    WISHES.get_or_init(|| Mutex::new(Wishes::default()))
+// ---- the wishes
+
+fn wishes_of(s: &Settings) -> Wishes {
+    Wishes::from_saved(Some(s.wished_subtitles().as_str()), Some(s.wished_access().as_str()), Some(s.chosen_last().as_str()), Some(s.wished_quality().as_str()))
 }
 
+/// Saves what `new` has changed from `old`; the latest choice of subtitles and access is saved last (it is what
+/// `choiceLatest` ends as)
+fn save_wishes(s: &Settings, old: &Wishes, new: &Wishes) {
+    if new.quality != old.quality {
+        s.wish_quality(settings::Quality::parse(new.quality.key()).unwrap_or(settings::Quality::Auto));
+    }
+    let moved = new.latest != old.latest;
+    let subtitles = new.subtitles != old.subtitles || (moved && new.latest == Latest::Subtitles);
+    let access = new.access != old.access || (moved && new.latest == Latest::Access);
+    let save_subtitles = |s: &Settings| s.wish_subtitles(settings::Subtitles::parse(new.subtitles.key()).unwrap_or(settings::Subtitles::Foreign));
+    let save_access = |s: &Settings| s.wish_access(settings::Access::parse(new.access.key()).unwrap_or(settings::Access::Off));
+    if new.latest == Latest::Subtitles {
+        if access {
+            save_access(s);
+        }
+        if subtitles {
+            save_subtitles(s);
+        }
+    } else {
+        if subtitles {
+            save_subtitles(s);
+        }
+        if access {
+            save_access(s);
+        }
+    }
+}
+
+/// The user's wishes, as saved
 pub fn wishes() -> Wishes {
-    *wishes_cell().lock().unwrap()
+    wishes_of(&session::settings())
 }
 
+/// The same wishes in the live player's own types (`live::player::Wishes`), for the Live screen
+pub fn live_wishes() -> crate::live::player::Wishes {
+    use crate::live::player as live;
+    let w = wishes();
+    live::Wishes {
+        subtitles: match w.subtitles {
+            crate::api::playback::Subtitles::Off => live::Subtitles::Off,
+            crate::api::playback::Subtitles::Foreign => live::Subtitles::Foreign,
+            crate::api::playback::Subtitles::All => live::Subtitles::All,
+        },
+        access: match w.access {
+            Access::Off => live::Access::Off,
+            Access::Spoken => live::Access::Spoken,
+            Access::Described => live::Access::Described,
+            Access::Signed => live::Access::Signed,
+            Access::Syn => live::Access::Syn,
+        },
+        latest: match w.latest {
+            Latest::Subtitles => live::Latest::Subtitles,
+            Latest::Access => live::Latest::Access,
+        },
+        quality_height: w.quality.max_height(),
+    }
+}
+
+/// Changes the wishes (a player menu's choice) and saves them
 pub fn change_wishes(f: impl FnOnce(&mut Wishes)) {
-    f(&mut wishes_cell().lock().unwrap());
+    let s = session::settings();
+    let old = wishes_of(&s);
+    let mut new = old;
+    f(&mut new);
+    save_wishes(&s, &old, &new);
 }
 
 /// DR's stream lookups, kept 2 minutes
@@ -65,20 +202,67 @@ pub fn playback_cache() -> &'static PlaybackCache {
     CACHE.get_or_init(PlaybackCache::default)
 }
 
-/// Sends the position to DR (blocks: run it on a worker). Without a login there is no profile to send it to.
-pub fn report_to_dr(net: &Net, id: &str, seconds: u64) -> Result<(), String> {
-    playback::report_position(net, &NoLogin, id, seconds as f64).map_err(|e| e.message)
+// ---- DR's side
+
+static INFLIGHT: AtomicUsize = AtomicUsize::new(0);
+static REPORTED: AtomicBool = AtomicBool::new(false);
+
+/// Sends the position to DR with the login (blocks: run it on a worker). Logged out there is no profile to send
+/// it to.
+pub fn report_to_dr(_net: &Net, id: &str, seconds: u64) -> Result<(), String> {
+    let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) else { return Err("ikke logget ind".into()) };
+    INFLIGHT.fetch_add(1, Ordering::SeqCst);
+    let r = s.account.report_position(id, seconds as f64).map_err(|e| e.message);
+    if r.is_ok() {
+        REPORTED.store(true, Ordering::SeqCst);
+    }
+    INFLIGHT.fetch_sub(1, Ordering::SeqCst);
+    r
+}
+
+/// main.ts `refreshPersonalAfter`: the player closed; once its last report is answered, "Se videre" is fetched
+/// again on every screen (`PersonalEvent::RefreshPersonal`). Nothing reported (logged out): nothing changes.
+pub fn player_closed() {
+    let Some(s) = session::get() else { return };
+    let account = s.account.clone();
+    std::thread::spawn(move || {
+        // (The player's last report is a job that may not have started yet)
+        std::thread::sleep(Duration::from_millis(250));
+        let until = Instant::now() + Duration::from_secs(15);
+        while INFLIGHT.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if REPORTED.swap(false, Ordering::SeqCst) {
+            account.notify(PersonalEvent::RefreshPersonal);
+        }
+    });
+}
+
+/// Logged in: DR's watched positions into the resume store (blocks: a worker)
+pub fn sync_watched() -> Result<usize, String> {
+    let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) else { return Ok(0) };
+    let watched = s.account.watched().map_err(|e| e.message)?;
+    let n = watched.len();
+    resume().merge(watched.into_iter().map(|(id, w)| (id, Watched { position: w.position, is_fully_watched: w.fully_watched })).collect());
+    Ok(n)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::playback::{Access, Subtitles};
+    use crate::api::playback::{Quality, Subtitles};
+
+    /// The tests that change the process's one set of wishes run one at a time
+    static GLOBAL: Mutex<()> = Mutex::new(());
+
+    fn w(position: f64, fully: bool) -> Watched {
+        Watched { position, is_fully_watched: fully }
+    }
 
     #[test]
     fn watched_threshold() {
         // Mid-title: resumable
-        assert_eq!(watched_after(600.0, 3000.0, false), Watched { position: 600.0, is_fully_watched: false });
+        assert_eq!(watched_after(600.0, 3000.0, false), w(600.0, false));
         // Within the last minute, or ended: watched
         assert!(watched_after(2950.0, 3000.0, false).is_fully_watched);
         assert!(!watched_after(2940.0, 3000.0, false).is_fully_watched);
@@ -88,21 +272,93 @@ mod tests {
     }
 
     #[test]
-    fn resume_store_keeps_the_latest() {
-        let s = MemoryResume::default();
+    fn resume_store_keeps_the_latest_and_survives_a_restart() {
+        let dir = crate::api::store::testutil::tempdir("resume");
+        let path = dir.join("store.json");
+        let s = StoreResume::new(Arc::new(Store::open(&path)));
         assert!(s.get("1").is_none());
-        s.put("1", Watched { position: 90.0, is_fully_watched: false });
-        s.put("1", Watched { position: 120.0, is_fully_watched: false });
+        s.put("1", w(90.0, false));
+        s.put("1", w(120.0, false));
+        s.put("2", w(5.0, true));
         assert_eq!(s.get("1").unwrap().position, 120.0);
-        assert!(s.get("2").is_none());
+        // Opened again: the same
+        let again = StoreResume::new(Arc::new(Store::open(&path)));
+        assert_eq!(again.get("1"), Some(w(120.0, false)));
+        assert_eq!(again.get("2"), Some(w(5.0, true)));
+        assert!(again.get("3").is_none());
     }
 
     #[test]
-    fn wishes_are_shared() {
+    fn only_the_latest_titles_are_kept_and_a_merge_is_one_write() {
+        let store = Arc::new(Store::in_memory());
+        let s = StoreResume::new(store.clone());
+        s.merge((0..RESUME_MAX + 20).map(|i| (i.to_string(), w(i as f64, false))).collect());
+        assert!(s.get("0").is_none() && s.get("19").is_none());
+        assert!(s.get("20").is_some() && s.get(&(RESUME_MAX + 19).to_string()).is_some());
+        assert_eq!(store.load::<Vec<Saved>>(RESUME_KEY).unwrap().len(), RESUME_MAX);
+        // Putting an old title again makes it the newest
+        s.put("20", w(1.0, false));
+        s.put("x", w(2.0, false));
+        assert!(s.get("20").is_some() && s.get("21").is_none());
+    }
+
+    #[test]
+    fn wishes_are_the_saved_settings() {
+        let settings = Settings::new(Arc::new(Store::in_memory()));
+        assert_eq!(wishes_of(&settings), Wishes::default());
+        let old = wishes_of(&settings);
+        let mut new = old;
+        new.wish_subtitles(Subtitles::All);
+        new.wish_quality(Quality::P720);
+        save_wishes(&settings, &old, &new);
+        assert_eq!(wishes_of(&settings), new);
+        assert_eq!((settings.wished_quality(), settings.chosen_last()), (settings::Quality::P720, settings::ChoiceKind::Subtitles));
+        // Choosing the same access again still makes it the latest choice
+        let old = wishes_of(&settings);
+        let mut new = old;
+        new.wish_access(Access::Off);
+        save_wishes(&settings, &old, &new);
+        assert_eq!(settings.chosen_last(), settings::ChoiceKind::Access);
+        assert_eq!(settings.wished_subtitles(), settings::Subtitles::All);
+        // Both changed, access last: it wins
+        let old = wishes_of(&settings);
+        let mut new = old;
+        new.wish_subtitles(Subtitles::Off);
+        new.wish_access(Access::Described);
+        save_wishes(&settings, &old, &new);
+        assert_eq!((settings.wished_subtitles(), settings.wished_access(), settings.chosen_last()), (settings::Subtitles::Off, settings::Access::Described, settings::ChoiceKind::Access));
+    }
+
+    #[test]
+    fn the_global_wishes_follow_the_settings() {
+        let _one = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        // (Before init the settings are in memory, shared by the process)
         change_wishes(|w| w.wish_subtitles(Subtitles::All));
         change_wishes(|w| w.wish_access(Access::Described));
-        let w = wishes();
-        assert_eq!((w.subtitles, w.access), (Subtitles::All, Access::Described));
+        let got = wishes();
+        assert_eq!((got.subtitles, got.access), (Subtitles::All, Access::Described));
         change_wishes(|w| *w = Wishes::default());
+        assert_eq!(wishes(), Wishes::default());
+    }
+
+    #[test]
+    fn the_live_player_gets_the_same_wishes() {
+        let _one = GLOBAL.lock().unwrap_or_else(|e| e.into_inner());
+        use crate::live::player as live;
+        let settings = Settings::new(Arc::new(Store::in_memory()));
+        settings.wish_quality(settings::Quality::P540);
+        settings.wish_subtitles(settings::Subtitles::All);
+        settings.wish_access(settings::Access::Syn);
+        // (The global ones follow the process's in-memory settings: set the same there)
+        change_wishes(|w| *w = wishes_of(&settings));
+        let l = live_wishes();
+        assert_eq!((l.subtitles, l.access, l.latest, l.quality_height), (live::Subtitles::All, live::Access::Syn, live::Latest::Access, 540));
+        change_wishes(|w| *w = Wishes::default());
+    }
+
+    #[test]
+    fn logged_out_nothing_is_reported() {
+        assert!(report_to_dr(&Net::new(), "1", 10).is_err());
+        assert_eq!(sync_watched(), Ok(0));
     }
 }

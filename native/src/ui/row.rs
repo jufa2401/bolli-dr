@@ -22,6 +22,10 @@ pub struct RowView {
     pub items: Vec<Item>,
     pub loaded: bool,
     loading: Pending<(Row, Vec<Item>)>,
+    /// The items fetched again (the user's lists after watching), shown when they differ
+    refreshing: Pending<(Row, Vec<Item>)>,
+    /// The tiles changed under the strip: scroll to the focus at the next draw
+    rescroll: bool,
     pub failed_at: Option<Instant>,
     focus: usize,
     active: bool,
@@ -38,6 +42,8 @@ impl RowView {
             items: Vec::new(),
             loaded: false,
             loading: Pending::none(),
+            refreshing: Pending::none(),
+            rescroll: false,
             failed_at: None,
             focus: 0,
             active: false,
@@ -81,8 +87,99 @@ impl RowView {
         self.loading = ctx.jobs.run(move |net| catalog::get_row_items(net, row));
     }
 
+    /// Fetch the items again and show them if they changed (row.ts `refresh`: the user's own lists after
+    /// watching); a row not loaded yet loads as usual
+    pub fn refresh(&mut self, ctx: &mut Ctx) {
+        if !self.loaded || self.loading.waiting() || self.refreshing.waiting() {
+            return;
+        }
+        let row = self.data.clone();
+        self.refreshing = ctx.jobs.run(move |net| catalog::get_row_items(net, row));
+    }
+
+    /// Back to not loaded, to be loaded again (a row that emptied and was hidden, when something new is watched);
+    /// false while it loads
+    pub fn reset(&mut self) -> bool {
+        if self.loading.waiting() {
+            return false;
+        }
+        self.items.clear();
+        self.lefts.clear();
+        self.widths.clear();
+        self.focus = 0;
+        self.offset.jump(0.0);
+        self.loaded = false;
+        self.failed_at = None;
+        self.refreshing = Pending::none();
+        true
+    }
+
+    /// Show the refetched items if they differ, the focus kept on the same title when it is still there
+    fn put(&mut self, items: Vec<Item>) -> bool {
+        let same = items.len() == self.items.len() && items.iter().zip(&self.items).all(|(a, b)| a.id == b.id && a.progress == b.progress);
+        if same {
+            return false;
+        }
+        let kept = self.focused().map(|i| i.id.clone()).and_then(|id| items.iter().position(|i| i.id == id));
+        let at = kept.unwrap_or_else(|| self.focus.min(items.len().saturating_sub(1)));
+        self.take(items);
+        self.focus = at;
+        self.rescroll = at > 0;
+        true
+    }
+
+    /// Take title `id`'s tile out (it left the user's list), the focus on the same tile (or the same place when
+    /// it was this one); false: not here. When only "Se alle" is left it goes too, and the row is empty.
+    pub fn remove(&mut self, id: &str) -> bool {
+        let Some(i) = self.items.iter().position(|it| it.id == id && it.list.is_none()) else { return false };
+        self.items.remove(i);
+        if self.items.len() == 1 && self.items[0].list.is_some() {
+            self.items.clear();
+        }
+        let focus = if self.focus > i { self.focus - 1 } else { self.focus };
+        self.focus = focus.min(self.items.len().saturating_sub(1));
+        self.lefts.clear();
+        self.widths.clear();
+        self.rescroll = true;
+        true
+    }
+
+    /// Put `item`'s tile in at `index` (it joined the user's list), before a "Se alle" tile, the focus on the same
+    /// tile; false: there already, or not loaded yet (it then loads the list afresh)
+    pub fn insert(&mut self, item: Item, index: usize) -> bool {
+        if !self.loaded {
+            return false;
+        }
+        let mut end = self.items.len();
+        for (k, it) in self.items.iter().enumerate() {
+            if it.list.is_some() {
+                end = k;
+            } else if it.id == item.id {
+                return false;
+            }
+        }
+        let at = index.min(end);
+        self.items.insert(at, item);
+        if self.items.len() > 1 && self.focus >= at {
+            self.focus += 1;
+        }
+        self.focus = self.focus.min(self.items.len() - 1);
+        self.lefts.clear();
+        self.widths.clear();
+        self.rescroll = true;
+        true
+    }
+
     /// Poll the fetch; true when the row changed (loaded or failed)
     pub fn update(&mut self, ctx: &mut Ctx) -> bool {
+        if let Some(Ok((row, items))) = self.refreshing.poll() {
+            self.data = row;
+            let items = with_more(&self.data, items);
+            if self.put(items) {
+                ctx.animate(Duration::from_millis(300));
+                return true;
+            }
+        }
         match self.loading.poll() {
             Some(Ok((row, items))) => {
                 self.data = row;
@@ -172,6 +269,12 @@ impl RowView {
     /// Draw at y (the top of the row's heading); focused: the page's focus is on this row
     pub fn draw(&mut self, ctx: &mut Ctx, y: i32) {
         self.measure(ctx);
+        if self.rescroll {
+            self.rescroll = false;
+            if !self.items.is_empty() {
+                self.offset.jump(self.scroll_for(self.focus) as f32);
+            }
+        }
         let size = tile_size(self.data.kind);
         if !self.data.title.is_empty() {
             let c = if self.active { white(1.0) } else { white(0.75) };
@@ -234,6 +337,82 @@ pub fn scroll_for(lefts: &[i32], widths: &[i32], focus: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn row_of(ids: &[&str], size: usize) -> RowView {
+        let items = ids.iter().map(|id| Item { id: id.to_string(), kind: "program".into(), ..Default::default() }).collect();
+        RowView::new(Row { id: "Bookmarks".into(), items, size, ..Default::default() })
+    }
+
+    fn ids(r: &RowView) -> Vec<&str> {
+        r.items.iter().map(|i| i.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_title_leaving_the_list_takes_its_tile_and_the_focus_stays_put() {
+        let mut r = row_of(&["a", "b", "c", "d"], 0);
+        r.focus = 2;
+        assert!(r.remove("b"));
+        assert_eq!((ids(&r), r.focus), (vec!["a", "c", "d"], 1));
+        // The focused one itself: the same place (the next tile)
+        assert!(r.remove("c"));
+        assert_eq!((ids(&r), r.focus), (vec!["a", "d"], 1));
+        assert!(r.remove("d"));
+        assert_eq!((ids(&r), r.focus), (vec!["a"], 0));
+        assert!(!r.remove("zz"));
+        assert!(r.remove("a") && r.empty());
+    }
+
+    #[test]
+    fn only_se_alle_left_empties_the_row() {
+        let mut r = row_of(&["a", "b"], 30);
+        assert_eq!(r.items.len(), 3);
+        assert!(r.remove("a") && r.remove("b"));
+        assert!(r.items.is_empty() && r.empty());
+        // The "Se alle" tile itself is never removed by id
+        let mut r = row_of(&["a"], 30);
+        assert!(!r.remove("more-Bookmarks") || r.items.len() == 1);
+    }
+
+    #[test]
+    fn a_title_joining_the_list_goes_in_before_se_alle() {
+        let mut r = row_of(&["a", "b"], 30);
+        r.focus = 1;
+        let new = Item { id: "n".into(), kind: "show".into(), ..Default::default() };
+        assert!(r.insert(new.clone(), 0));
+        assert_eq!((ids(&r), r.focus), (vec!["n", "a", "b", "more-Bookmarks"], 2));
+        // There already: no
+        assert!(!r.insert(new.clone(), 1));
+        // Past the end: before "Se alle"
+        let x = Item { id: "x".into(), ..new.clone() };
+        assert!(r.insert(x, 99));
+        assert_eq!(ids(&r), ["n", "a", "b", "x", "more-Bookmarks"]);
+        // Not loaded: it loads the list afresh instead
+        let mut unloaded = RowView::new(Row { id: "Bookmarks".into(), next: "/x".into(), ..Default::default() });
+        assert!(!unloaded.insert(new, 0));
+        // An emptied row takes a title again
+        let mut e = row_of(&["a"], 0);
+        e.remove("a");
+        assert!(e.insert(Item { id: "q".into(), ..Default::default() }, 0) && !e.empty());
+    }
+
+    #[test]
+    fn refetched_items_replace_the_tiles_only_when_they_differ() {
+        let mut r = row_of(&["a", "b", "c"], 0);
+        r.focus = 1;
+        let same: Vec<Item> = r.items.clone();
+        assert!(!r.put(same));
+        let mut moved = r.items.clone();
+        moved.rotate_right(1);
+        moved[1].progress = 0.4;
+        assert!(r.put(moved));
+        // Focus follows the title ("b" is at index 2 now)
+        assert_eq!((r.focus, r.items[r.focus].id.as_str()), (2, "b"));
+        // Gone: the same place, held to the end
+        assert!(r.put(vec![Item { id: "z".into(), ..Default::default() }]));
+        assert_eq!(r.focus, 0);
+        // Reset: back to unloaded
+        assert!(r.reset() && !r.loaded && r.items.is_empty() && !r.empty());
+    }
 
     #[test]
     fn scrolls_like_the_web_row() {

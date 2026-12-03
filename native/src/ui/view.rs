@@ -27,8 +27,9 @@ pub enum Key {
     Green,
     Yellow,
     Blue,
-    /// LIST, GUIDE and OK held: no scancode measured yet for the first two (`from_sdl` maps them once `tv keys` shows
-    /// them); a held OK needs key-up events (Google TV's remote) and is not sent yet
+    /// LIST (next to 0: puts the tile on Min liste), GUIDE (the key help) and OK held: no scancode measured yet for the
+    /// first two (`from_sdl` maps them once `tv keys` shows them); a held OK needs key-up events (Google TV's remote)
+    /// and is not sent yet
     #[allow(dead_code)]
     List,
     #[allow(dead_code)]
@@ -121,8 +122,22 @@ pub enum Action {
     /// Live channel by its index in the channel list (zap)
     Zap(usize),
     Toast(String),
-    /// The key help (GUIDE's panel; Indstillinger › Fjernbetjening opens it too)
+    /// The key help (GUIDE's panel; Indstillinger › Fjernbetjening › "Vis fjernbetjeningen" opens it too)
     KeyHelp,
+    /// A setting was changed in Indstillinger: what the app must do about it
+    Setting(crate::settings::Effect),
+    /// An on-demand player on top: logged out, the login comes first (main.ts `playItem`), and the title is not played
+    /// after it (as there)
+    Play(Box<dyn View>),
+    /// The login on top of the current screen (one at a time), and on to `then` once logged in (main.ts `openAccount`)
+    Login(Option<AfterLogin>),
+}
+
+/// Where the login goes on to
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AfterLogin {
+    /// Green: "Mit indhold"
+    MitIndhold,
 }
 
 /// The live channels and the media server's state, owned by the app (the Live section shows them)
@@ -206,6 +221,10 @@ pub trait View {
     fn path(&self) -> Option<&str> {
         None
     }
+    /// One of the user's lists (Min liste, Se videre) changed on some screen: the tile comes or goes here too
+    fn list_changed(&mut self, _ctx: &mut Ctx, _change: &crate::session::ListChange) {}
+    /// After watching: the user's own rows ("Se videre") are fetched again
+    fn refresh_personal(&mut self, _ctx: &mut Ctx) {}
     /// OK on a screen whose content failed: try again (false if it had not failed)
     fn retry(&mut self, _ctx: &mut Ctx) -> bool {
         false

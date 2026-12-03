@@ -85,3 +85,15 @@ choice. `about()` gives the Om pane. Typed getters for the app/players: `live_pa
 - `core/network.ts`-style online check (the `isOnline()` branch of the old-engine error message is webOS 1-2 only; not needed).
 - Request coalescing of identical in-flight cached calls (api/cache.ts shares one download); the cache here only stores results.
 - Theme choice list is the web app's single "Bolli"; extend `THEME_CHOICES` with the native themes.
+
+## UI wiring (done, UI-account phase)
+- `src/session.rs`: `session::init()` at app start (store, saved login, `Account`, `Settings`; `get()`/`logged_in()`/`settings()`/`store()` for the
+  rest; before `init`, i.e. in host tests, logged out and in-memory settings). `LoginSession` is the `playback::Session` of the stream lookups
+  (account token) and conversions `from_account`/`to_account` between `api::account::Item` and `api::catalog::Item`.
+- `api/catalog.rs` is login-aware through it: `/page` from the non-CDN host with the registered params, `get_with_login` for every GET, user rows
+  (`Source::User`) and recommendations through `Account`, `get_next`/`get_related` through `Account`.
+- `playstate.rs`: wishes = saved settings (`wishes()`, `change_wishes`, `live_wishes()` for `live::player::Wishes`), `StoreResume` (+ `sync_watched()`),
+  `report_to_dr`, `player_closed()` (= `refreshPersonalAfter`).
+- `app.rs`: polls `account.subscribe()` each frame (`ListChanged` and `RefreshPersonal` to every view through `View::list_changed` /
+  `refresh_personal`, `LoginChanged` rebuilds Forside and clears the caches), `on_login_ended` toast, `keep_alive`.
+- Views: `views/account.rs` (Konto), `views/settings.rs` (Indstillinger), `views/personal.rs` (LIST and 0 keys), `RowView::{refresh, reset, remove, insert}`.

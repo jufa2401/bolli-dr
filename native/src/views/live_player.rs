@@ -123,9 +123,9 @@ impl LivePlayerView {
                 drop(hub);
                 if let Some(s) = start {
                     // The player is left (Back: the Live screen on this channel), then the title plays from its start.
-                    // TODO(account phase): the web app opens the account view first when logged out.
+                    // (Logged out the login opens instead, over the Live screen: `Action::Play`.)
                     ctx.act(Action::Back);
-                    ctx.act(Action::Push(Box::new(VodPlayerView::new(item_of(&s.item), Vec::new()).starting_at(s.from_s as f64))));
+                    ctx.act(Action::Play(Box::new(VodPlayerView::new(item_of(&s.item), Vec::new()).starting_at(s.from_s as f64))));
                 }
             }
             Pm::Page => {

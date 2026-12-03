@@ -12,13 +12,13 @@ use crate::api::catalog::{Images, Item, LiveEvent, Row, RowKind, Source};
 use crate::api::search::{SearchItem, SearchResult, Searcher};
 use crate::jobs::Pending;
 use crate::misc::search_model::{Ask, Focus, KeyOutcome, Letter, ResultItem, ResultRow, RowStyle, SearchModel};
-use crate::misc::toasts::TOAST_LOGIN_FOR_LIST;
-use crate::shell::logged_in;
+use crate::session::logged_in;
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{Font, black, font, rect, scaled, white};
 use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::views::personal::ListActions;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -135,6 +135,8 @@ pub struct SearchView {
     lift: Anim,
     last_focus: (Focus, (usize, usize)),
     clock: Instant,
+    /// LIST on a result: Min liste (the account's, as on the tiles of the other screens)
+    actions: ListActions,
 }
 
 impl SearchView {
@@ -150,6 +152,7 @@ impl SearchView {
             offset: Anim::new(0.0),
             lift: Anim::new(1.0),
             clock: Instant::now(),
+            actions: ListActions::default(),
         };
         v.sync();
         v
@@ -189,6 +192,7 @@ impl SearchView {
 
 impl View for SearchView {
     fn update(&mut self, ctx: &mut Ctx) {
+        self.actions.update(ctx);
         if let Some((ask, p)) = &mut self.pending {
             if let Some(answer) = p.poll() {
                 let ask = ask.clone();
@@ -276,14 +280,9 @@ impl View for SearchView {
                 }
             }
             KeyOutcome::Open(r) => ctx.act(Action::Open(item_of_result(&r))),
+            // Logged out it toasts the login hint; logged in, DR is asked on a worker and the answer is a toast
             KeyOutcome::AddToList(item) => {
-                if !logged_in() {
-                    ctx.toast(TOAST_LOGIN_FOR_LIST);
-                } else {
-                    // TODO(account phase): `Account::list_key(&item_of(&item), false)` on a worker, then its toast
-                    ctx.toast("Min liste kommer snart.");
-                    crate::log(&format!("search: LIST on {} ({}), not wired yet", item.title, item.id));
-                }
+                self.actions.list_key(ctx, &item_of(&item));
             }
             KeyOutcome::Toast(t) => ctx.toast(&t),
             // The TV cannot listen (SearchModel::new(false)), so this does not come

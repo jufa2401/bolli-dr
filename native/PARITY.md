@@ -55,7 +55,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
 - [x] Detail view: backdrop, title, meta line, description, Afspil / "Afspil afsnit N", zones with Up/Down (`views/detail.rs`,
   03cfd65; pending TV test). The web app has one button; resuming is automatic (toast "Fortsætter fra ..."), "Start forfra" is in
   the player menu. Not yet: "Log ind for at afspille" (playing needs no login here, DR answers `/items/<id>/videos` anonymously),
-  LIST = add to Min liste, the held-OK panel (`ui/actions.ts`): account phase
+  the held-OK panel (`ui/actions.ts`; Google TV's remote only). LIST = add to Min liste: see the Account section
 - [x] Episode list / seasons: the season's episodes as a row starting at the open episode, season tabs (fetched once the focus
   rests, 300 ms), progress bars from the resume store, the page's own rows (03cfd65; pending TV test)
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
@@ -70,13 +70,15 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
 - [x] Subtitles (WebVTT) on the overlay: `SubtitleTrack::text_at_ms`, each line on a dark box, raised above the bar while it shows
   (`ui/subs.rs`; pending TV test)
-- [x] Resume position (30 s / last minute rules), watched at the end or within the last minute, kept in memory only (`playstate.rs`:
-  `ResumeStore`, TODO back it with `store.rs` and DR's `/account/profile/watched` once there is a login) (pending TV test)
+- [x] Resume position (30 s / last minute rules), watched at the end or within the last minute (`playstate.rs`: `StoreResume`, the 300
+  latest titles in the store's `resume` key, filled from DR's `/account/profile/watched` when logged in) (3b3edaa; pending TV test)
 - [x] Next episode: DR's `/items/<id>/next` (works logged out), else the next in the season; end card with a 10 s countdown, OK
   plays now (pending TV test). Across a series' last episode only DR's answer counts
-- [ ] Reporting the position to DR (`report_position`, needs the profile token: `playstate::report_to_dr` is wired, `NoLogin`)
-- [ ] Related (`/related?`): the end card's suggestion asks `catalog::get_related`; DR answers 401 without a login, so nothing shows
-  until the account phase
+- [x] Reporting the position to DR with the login (`playstate::report_to_dr` = `Account::report_position`, profile token, renewed after a
+  401; "Se videre" is fetched again on every screen once the player has closed) (3b3edaa, 749ff9a; pending TV test)
+- [x] Related (`/related?`): logged in, `catalog::get_related` asks DR's non-CDN host with the login (3b3edaa; pending TV test; logged out
+  DR still answers 401, so no suggestion shows). Playback lookups logged in: `/account/items/<id>/videos` with the account token
+  (`session::LoginSession`), anonymous `/items/<id>/videos` otherwise (3b3edaa)
 
 ### Live (`views/live.ts`, `player/live-player.ts`, `views/guide.ts`)
 Built on the host only (no TV access): every item is "built, pending TV test", see `docs/live-guide.md` "The UI layer".
@@ -103,12 +105,23 @@ Built on the host only (no TV access): every item is "built, pending TV test", s
   account phase), held OK, voice (the TV cannot listen)
 
 ### Account (`api/auth.ts`, `views/account.ts`, `ui/qr.ts`)
-- [ ] Device login: `/device/authorize`, QR code + code, poll `/token`, `/authorization/exchange|refresh`
-- [ ] Profile, bookmarks (Min liste), watched/continue watching, recommendations
-- [ ] Log out
+Phase UI-account, built and unit-tested on the host only (no TV, no real DR account): every item is "built, pending TV test".
+- [x] Device login in the Konto section (`views/account.rs`): code, URL text, QR drawn from `qr.rs` rects, countdown, "Ny kode", expiry /
+  denied / error texts, a code reused when coming back within its minutes (`Auth::resume_login`); the saved session is renewed at
+  start and hourly (`keep_alive`); DR ending the login toasts `auth::text::ENDED` (749ff9a; pending TV test)
+- [x] Logged in: profile name, "Mit indhold" (`/mit-indhold`), "Min liste" and "Se videre" as grids, "Log ud" (second OK within 4 s)
+  (749ff9a; pending TV test). Forside gets the login's rows (`/page` from DR's non-CDN host: Se videre, Min liste, recommendations,
+  "Se alle" for the user's lists), rebuilt on `LoginChanged`; rows refetch on `RefreshPersonal` (3b3edaa, 749ff9a; pending TV test)
+- [x] Min liste: a "Tilføj til Min liste" button next to Afspil on the detail page, and LIST on a tile (detail, page, grid), 0 twice on a
+  "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
+  Not yet: LIST's SDL scancode is unmeasured (`Key::List` is never produced; run `tv keys` and add it to `Key::from_sdl`), the held-OK panel
+- [x] Persistence at start: `session::init()` opens the store (`$BOLLI_DATA_DIR` / `$HOME/.local/share/bolli-dr-native`; TV persistence
+  across restart and reboot unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
 ### Settings (`views/settings.ts`)
-- [ ] All settings in the web app (port each), persisted
+- [x] Indstillinger section (`views/settings.rs`): Live-siden, Fjernbetjening (incl. "Vis fjernbetjeningen": toasts "kommer snart" until
+  the key help overlay exists), Farveknapper (LG remote only), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store
+  (the players read the same wishes); Live-siden rebuilds the Live section (749ff9a; pending TV test)
 
 ## UI API (how a phase plugs in a screen)
 

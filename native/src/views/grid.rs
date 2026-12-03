@@ -9,7 +9,9 @@ use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, white};
 use crate::ui::theme::*;
 use crate::ui::tile::draw_tile;
+use crate::session::ListChange;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::views::personal::ListActions;
 use std::collections::HashSet;
 use std::time::Duration;
 
@@ -32,6 +34,8 @@ pub struct GridView {
     status: LoadStatus,
     offset: Anim,
     lift: Anim,
+    /// LIST and 0 on tiles of the user's lists
+    actions: ListActions,
 }
 
 /// Columns that fit between the margins
@@ -76,6 +80,7 @@ impl GridView {
             status: LoadStatus::loading(),
             offset: Anim::new(0.0),
             lift: Anim::new(1.0),
+            actions: ListActions::default(),
         }
     }
 
@@ -113,6 +118,7 @@ impl View for GridView {
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
+        self.actions.update(ctx);
         match self.pending.poll() {
             Some(Ok((row, items))) => {
                 self.page += 1;
@@ -193,8 +199,49 @@ impl View for GridView {
                 }
                 true
             }
+            Key::Digit(0) => match self.items.get(self.focus).cloned() {
+                Some(it) => self.actions.remove_key(ctx, &it, self.row.list),
+                None => false,
+            },
+            Key::List => match self.items.get(self.focus).cloned() {
+                Some(it) => self.actions.list_key(ctx, &it),
+                None => false,
+            },
             _ => false,
         }
+    }
+
+    /// One of the user's lists changed (here or on another screen): when it is this grid's, the tile comes or goes
+    /// and the tiles after it move
+    fn list_changed(&mut self, ctx: &mut Ctx, change: &ListChange) {
+        if self.row.list != Some(change.list) {
+            return;
+        }
+        let index = self.items.iter().position(|i| i.id == change.item.id);
+        if change.index < 0 {
+            let Some(i) = index else { return };
+            self.items.remove(i);
+            let focus = if self.focus > i { self.focus - 1 } else { self.focus };
+            self.focus = focus.min(self.items.len().saturating_sub(1));
+            if !self.done && self.page > 0 {
+                // DR's later pages moved up a place: the last one is asked again (add drops repeats)
+                self.page -= 1;
+            }
+            if self.items.is_empty() {
+                self.status = LoadStatus { text: "Listen er tom.".into(), failed: false };
+            }
+        } else {
+            if index.is_some() {
+                return;
+            }
+            let at = (change.index as usize).min(self.items.len());
+            self.items.insert(at, change.item.clone());
+            if self.items.len() > 1 && self.focus >= at {
+                self.focus += 1;
+            }
+            self.status = LoadStatus::default();
+        }
+        self.update_scroll(ctx);
     }
 
     fn at_top(&self) -> bool {

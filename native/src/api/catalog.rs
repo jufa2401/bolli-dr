@@ -3,13 +3,19 @@
 //! Anonymous for now: the login variants (DR's non-CDN host, the user's own rows, recommendations) come with the
 //! account work, which only needs to swap `api()`/`params()` and fill `get_row_items` for user/recommendation rows.
 
+use super::account::Account;
 use super::cache::cache;
 use crate::net::Net;
 use serde_json::Value;
 use std::time::Duration;
 
 pub const API: &str = "https://production-cdn.dr-massive.com/api";
+/// Requests with a login go past the CDN
+pub const API_LOGIN: &str = "https://production.dr-massive.com/api";
 const PARAMS: &str = "device=web_browser&lang=da&ff=idp%2Cldp%2Crpt&geoLocation=dk&isDeviceAbroad=false&sub=Anonymous&segments=drtv%2Coptedout";
+const PARAMS_LOGIN: &str = "device=web_browser&lang=da&ff=idp%2Cldp%2Crpt&geoLocation=dk&isDeviceAbroad=false&sub=Registered&segments=drtv%2Coptedin";
+/// Personal lists and recommendations time out (504) with the long set above
+const SHORT_LOGIN: &str = "device=web_browser&lang=da&sub=Registered&segments=drtv%2Coptedin";
 /// A page's first list (A-Å letters) without DR's feature flags (with them it comes as a list detail page)
 const SHORT: &str = "device=web_browser&lang=da&sub=Anonymous&segments=drtv%2Coptedout";
 pub const PAGE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -398,11 +404,22 @@ pub fn encode(s: &str) -> String {
     out
 }
 
-pub fn page_url(path: &str) -> String {
-    format!("{API}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=3&{PARAMS}", encode(path))
+/// A page's URL: logged in, from DR's non-CDN host with the registered parameters (the page then carries the
+/// user's own rows)
+pub fn page_url_as(path: &str, logged_in: bool) -> String {
+    let (api, params) = if logged_in { (API_LOGIN, PARAMS_LOGIN) } else { (API, PARAMS) };
+    format!("{api}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=3&{params}", encode(path))
 }
 
+pub fn page_url(path: &str) -> String {
+    page_url_as(path, crate::session::logged_in())
+}
+
+/// With the login when there is one (the token goes to the CDN host as well, as in the web app)
 fn load_json(net: &Net, url: &str) -> Result<Value, String> {
+    if let Some(s) = crate::session::get().filter(|s| s.auth.is_logged_in()) {
+        return s.auth.get_with_login(url).map_err(|e| e.to_string());
+    }
     serde_json::from_str(&net.text(url)?).map_err(|e| format!("{url}: {e}"))
 }
 
@@ -414,6 +431,11 @@ pub fn get_page(net: &Net, path: &str) -> Result<Page, String> {
 /// A page already in the cache (a season whose tab is chosen shows at once)
 pub fn page_kept(path: &str) -> bool {
     cache().is_kept(&page_url(path), PAGE_TTL)
+}
+
+/// The user's own list (Se videre, Min liste) or DR's recommendations, which need the login
+fn account() -> Result<&'static Account, String> {
+    crate::session::get().filter(|s| s.auth.is_logged_in()).map(|s| &s.account).ok_or_else(|| "kræver login".to_string())
 }
 
 fn get_list(net: &Net, url: &str) -> Result<Vec<Item>, String> {
@@ -434,10 +456,12 @@ pub fn row_items_url(row: &Row) -> Option<String> {
 /// handed back along with the items.
 pub fn get_row_items(net: &Net, mut row: Row) -> Result<(Row, Vec<Item>), String> {
     match row.source {
-        Source::User | Source::Recommendation => Err("kræver login".into()),
+        Source::User => user_items(account()?, row),
+        Source::Recommendation => recommendation_items(account()?, row),
         Source::Page => {
+            let (api, params) = if crate::session::logged_in() { (API_LOGIN, SHORT_LOGIN) } else { (API, SHORT) };
             let url = format!(
-                "{API}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=1&{SHORT}",
+                "{api}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=1&{params}",
                 encode(&row.path)
             );
             let page = cache().cached(&url, PAGE_TTL, |raw: Value| to_page(&raw), |url| load_json(net, url))?;
@@ -463,6 +487,43 @@ pub fn get_row_items(net: &Net, mut row: Row) -> Result<(Row, Vec<Item>), String
     }
 }
 
+/// One page of the user's own list by DR's paging path (a row's `next`/`pages`); a row that is none of the two
+/// lists is read like "Min liste" (no progress bars)
+pub struct UserPage {
+    pub size: usize,
+    pub items: Vec<Item>,
+}
+
+fn user_page(a: &Account, row: &Row, path: &str) -> Result<UserPage, String> {
+    use crate::session::{from_account, to_account_list};
+    let list = to_account_list(row.list.unwrap_or(UserList::Bookmarks));
+    let page = a.user_list(list, path).map_err(|e| e.to_string())?;
+    Ok(UserPage { size: page.size, items: page.items.iter().map(from_account).collect() })
+}
+
+/// A row of the user's own list: its first page (DR's paging path in `next`); the row learns the list's size
+fn user_items(a: &Account, mut row: Row) -> Result<(Row, Vec<Item>), String> {
+    let page = user_page(a, &row, &row.next)?;
+    row.size = page.size;
+    Ok((row, page.items))
+}
+
+/// DR's recommendation row; the row's heading may be completed by DR ("Fordi du så: Deadline")
+fn recommendation_items(a: &Account, mut row: Row) -> Result<(Row, Vec<Item>), String> {
+    let r = a.recommendations(&row.id, &row.content_id, &row.title).map_err(|e| e.to_string())?;
+    row.title = r.title;
+    Ok((row, r.items.iter().map(crate::session::from_account).collect()))
+}
+
+/// Page `page` (2..) of the user's list by DR's paging path (none: nothing more)
+fn user_list_page(a: &Account, row: Row, page: usize) -> Result<(Row, Vec<Item>), String> {
+    if row.pages.is_empty() {
+        return Ok((row, Vec::new()));
+    }
+    let got = user_page(a, &row, &replace_page(&row.pages, page))?;
+    Ok((row, got.items))
+}
+
 /// The URL of page `page` (2..) of a row's whole list: DR's own paging path for the list (keeps its filter and
 /// page size), else /lists/<id>
 pub fn list_page_url(row: &Row, page: usize) -> String {
@@ -470,7 +531,8 @@ pub fn list_page_url(row: &Row, page: usize) -> String {
         let path = replace_page(&row.pages, page);
         return format!("{API}{path}&device=web_browser&lang=da");
     }
-    format!("{API}/lists/{}?page_size={LIST_SIZE}&page={page}&{PARAMS}", row.id)
+    let params = if crate::session::logged_in() { PARAMS_LOGIN } else { PARAMS };
+    format!("{API}/lists/{}?page_size={LIST_SIZE}&page={page}&{params}", row.id)
 }
 
 /// DR's paging path with its page=N set to page
@@ -494,7 +556,7 @@ pub fn get_list_page(net: &Net, row: Row, page: usize) -> Result<(Row, Vec<Item>
         return get_row_items(net, row);
     }
     if row.source == Source::User {
-        return Err("kræver login".into());
+        return user_list_page(account()?, row, page);
     }
     let items = get_list(net, &list_page_url(&row, page))?;
     Ok((row, items))
@@ -560,12 +622,18 @@ pub fn parse_next(body: &str) -> Option<Item> {
 /// What DR plays after an item (the next episode, also into the next season). The web app asks with the profile's
 /// token; DR answers the same without one (checked live), so this works logged out. None: nothing comes after.
 pub fn get_next(net: &Net, id: &str) -> Result<Option<Item>, String> {
+    if let Ok(a) = account() {
+        return Ok(a.next(id).map_err(|e| e.to_string())?.map(|n| crate::session::from_account(&n)));
+    }
     Ok(parse_next(&net.text(&next_url(id))?))
 }
 
 /// DR's "Du vil måske også kunne lide" for an item. DR answers 401 without a login: an Err until the account
 /// phase swaps in the login's host and token.
 pub fn get_related(net: &Net, id: &str) -> Result<Vec<Item>, String> {
+    if let Ok(a) = account() {
+        return Ok(a.related(id).map_err(|e| e.to_string())?.iter().map(crate::session::from_account).collect());
+    }
     get_list(net, &related_url(id))
 }
 
@@ -737,6 +805,75 @@ mod tests {
         assert!(list_page_url(&row, 2).starts_with(&format!("{API}/lists/9?page_size=24&page=2&")));
         assert_eq!(replace_page("/lists/x?param=TitleGroupKey:a&page=12&page_size=24", 2), "/lists/x?param=TitleGroupKey:a&page=2&page_size=24");
         assert_eq!(encode("/a-aa/æ"), "%2Fa-aa%2F%C3%A6");
+    }
+
+    #[test]
+    fn logged_in_pages_come_from_the_non_cdn_host_with_the_registered_params() {
+        let u = page_url_as("/mit-indhold", true);
+        assert!(u.starts_with("https://production.dr-massive.com/api/page?path=%2Fmit-indhold&item_detail_expand=all&list_page_size=24&max_list_prefetch=3&device=web_browser"));
+        assert!(u.ends_with("sub=Registered&segments=drtv%2Coptedin"));
+        assert_eq!(page_url_as("/", false), page_url("/"));
+        // Without init there is no login: the user's rows ask for one
+        let row = Row { id: "Bookmarks".into(), source: Source::User, list: Some(UserList::Bookmarks), next: "/account/profile/bookmarks/list?page=1".into(), ..Default::default() };
+        assert_eq!(get_row_items(&Net::new(), row.clone()).unwrap_err(), "kræver login");
+        assert_eq!(get_list_page(&Net::new(), Row { pages: row.next.clone(), ..row }, 2).unwrap_err(), "kræver login");
+    }
+
+    /// A logged-in account over scripted replies
+    fn logged_in_account() -> (Account, std::sync::Arc<crate::api::http::mock::MockHttp>) {
+        use crate::api::auth::{Auth, Session, Token, now_ms};
+        use crate::api::store::{Store, keys};
+        let store = std::sync::Arc::new(Store::in_memory());
+        let now = now_ms();
+        let t = |v: &str| Token { value: v.into(), issued: now, expires: now + 48 * 3600_000, refreshable: true };
+        store.save(keys::SESSION, &Session { refresh_token: "r".into(), account: Some(t("acc")), profile: Some(t("prof")), profile_id: "p".into(), name: "J".into() });
+        let http = std::sync::Arc::new(crate::api::http::mock::MockHttp::new());
+        (Account::new(Auth::new(store, http.clone())), http)
+    }
+
+    #[test]
+    fn the_logins_rows_fill_from_the_account() {
+        use crate::api::http::Method;
+        let (acc, http) = logged_in_account();
+        let list = r#"{"size": 31, "items": [
+            {"id": 4001, "type": "episode", "title": "Deadline", "duration": 1000, "path": "/episode/deadline-4001", "showId": 77, "images": {"tile": "t"}},
+            {"id": "4002", "type": "movie", "title": "Film", "duration": 5400}]}"#;
+        http.on(Method::Get, "https://production.dr-massive.com/api/account/profile/continue", Ok(list));
+        http.on(Method::Get, "https://production.dr-massive.com/api/account/profile/watched", Ok(r#"{"4001": {"position": 250}}"#));
+        let row = Row {
+            id: "ContinueWatching".into(),
+            source: Source::User,
+            list: Some(UserList::Continue),
+            next: "/account/profile/continue?page=1&sub=Registered".into(),
+            pages: "/account/profile/continue?page=1&sub=Registered".into(),
+            ..Default::default()
+        };
+        let (row, items) = user_items(&acc, row).unwrap();
+        // The list's size comes with it (it makes the "Se alle" tile), the tiles are catalogue items with progress
+        assert_eq!((row.size, items.len()), (31, 2));
+        assert_eq!((items[0].id.as_str(), items[0].show_id.as_str(), items[0].duration, items[0].progress), ("4001", "77", 1000, 0.25));
+        assert_eq!(with_more(&row, items.clone()).last().unwrap().title, "Se alle");
+        // Its asks went to the non-CDN host with the profile token
+        let first = &http.requests()[0];
+        assert!(first.url.starts_with("https://production.dr-massive.com/api/account/profile/continue?page=1&sub=Registered&page_size=24"));
+        assert_eq!(first.headers, [("Authorization".to_string(), "Bearer prof".to_string())]);
+        // Later pages follow DR's paging path with page=N
+        http.on(Method::Get, "https://production.dr-massive.com/api/account/profile/continue?page=2", Ok(list));
+        let (_, more) = user_list_page(&acc, row.clone(), 2).unwrap();
+        assert_eq!(more.len(), 2);
+        assert!(http.requests().iter().any(|r| r.url.contains("continue?page=2&sub=Registered&page_size=24")));
+        // No paging path: nothing more
+        assert!(user_list_page(&acc, Row { pages: String::new(), ..row }, 2).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn recommendations_complete_their_heading() {
+        use crate::api::http::Method;
+        let (acc, http) = logged_in_account();
+        http.on(Method::Get, "https://production.dr-massive.com/api/recommendations/rec1?item_limit=18&content_id=show9&", Ok(r#"{"title": "Fordi du så: Deadline", "items": [{"id": 5, "type": "show", "title": "Mere"}]}"#));
+        let row = Row { id: "rec1".into(), title: "Fordi du så:".into(), source: Source::Recommendation, content_id: "show9".into(), ..Default::default() };
+        let (row, items) = recommendation_items(&acc, row).unwrap();
+        assert_eq!((row.title.as_str(), items.len(), items[0].title.as_str()), ("Fordi du så: Deadline", 1, "Mere"));
     }
 
     #[test]

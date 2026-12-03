@@ -71,26 +71,7 @@ pub fn live_key(key: Key) -> Option<crate::live::Key> {
 // ---- the user's wishes (shared with the on-demand player: playstate)
 
 pub fn live_wishes() -> lp::Wishes {
-    let w = playstate::wishes();
-    lp::Wishes {
-        subtitles: match w.subtitles {
-            pb::Subtitles::Off => lp::Subtitles::Off,
-            pb::Subtitles::Foreign => lp::Subtitles::Foreign,
-            pb::Subtitles::All => lp::Subtitles::All,
-        },
-        access: match w.access {
-            pb::Access::Off => lp::Access::Off,
-            pb::Access::Spoken => lp::Access::Spoken,
-            pb::Access::Described => lp::Access::Described,
-            pb::Access::Signed => lp::Access::Signed,
-            pb::Access::Syn => lp::Access::Syn,
-        },
-        latest: match w.latest {
-            pb::Latest::Subtitles => lp::Latest::Subtitles,
-            pb::Latest::Access => lp::Latest::Access,
-        },
-        quality_height: w.quality.max_height(),
-    }
+    playstate::live_wishes()
 }
 
 pub fn wish_subtitles(s: lp::Subtitles) {
@@ -411,15 +392,14 @@ pub fn item_of(p: &ProgrammeItem) -> Item {
     }
 }
 
-/// What a programme's button or a picked programme does: the channel full screen, or the on-demand player.
-/// TODO(account phase): on-demand needs a login in the web app ("Log ind" opens the account view first); here DR
-/// answers the stream lookup anonymously, so it plays and the player says so when DR refuses.
+/// What a programme's button or a picked programme does: the channel full screen, or the on-demand player (logged
+/// out: the login first, as the web app's `playItem` / `startOver`; `Action::Play`).
 pub fn perform(ctx: &mut Ctx, hub: &Hub, action: ProgrammeAction) {
     match action {
         ProgrammeAction::WatchLive(i) => open_player(ctx, hub, i),
-        ProgrammeAction::PlayOnDemand(item) => ctx.act(Action::Push(Box::new(VodPlayerView::new(item_of(&item), Vec::new())))),
+        ProgrammeAction::PlayOnDemand(item) => ctx.act(Action::Play(Box::new(VodPlayerView::new(item_of(&item), Vec::new())))),
         ProgrammeAction::StartOver(s) => {
-            ctx.act(Action::Push(Box::new(VodPlayerView::new(item_of(&s.item), Vec::new()).starting_at(s.from_s as f64))));
+            ctx.act(Action::Play(Box::new(VodPlayerView::new(item_of(&s.item), Vec::new()).starting_at(s.from_s as f64))));
         }
     }
 }

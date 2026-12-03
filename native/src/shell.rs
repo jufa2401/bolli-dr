@@ -7,8 +7,6 @@
 //! error is logged (`net:` / `screensaver:` / `system:` lines in /tmp/bolli-native.log) so the first run shows whether
 //! the TV lets this app's bus name call them.
 
-use crate::api::auth::Session;
-use crate::api::store::{self, keys};
 use crate::luna::{Events, Luna};
 use crate::media::Status;
 use crate::misc::keyhelp::{self, HelpContent, HelpPlace};
@@ -22,11 +20,6 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-/// A DR login is saved (`isLoggedIn`: the profile's token). Read from the store, so it is right after a login too.
-pub fn logged_in() -> bool {
-    store::global().load::<Session>(keys::SESSION).is_some_and(|s| s.profile.is_some())
-}
 
 /// Which screen the user is on, for the key help (`helpPlace`): the sections by name; on top of one only pages and
 /// grids (tiles) and programme pages (they have a path) are pushed besides the players
@@ -85,7 +78,7 @@ impl Shell {
             start: Instant::now(),
             toast: Toast::new(),
             help: None,
-            settings: Settings::new(store::global()),
+            settings: crate::session::settings(),
             online: true,
             system: System::spawn(app_id, watching.clone()),
             watching,
