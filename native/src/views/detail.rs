@@ -8,7 +8,7 @@
 //! a held OK's panel.
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
-use crate::api::playback::NoLogin;
+use crate::session::LoginSession;
 use crate::jobs::Pending;
 use crate::playstate;
 use crate::ui::anim::Anim;
@@ -399,7 +399,7 @@ impl DetailView {
         if let Some(item) = target {
             if !self.prepare_job.waiting() && !item.id.is_empty() {
                 self.prepare_job = ctx.jobs.run(move |net| {
-                    let _ = playstate::playback_cache().get(net, &NoLogin, &item.id);
+                    let _ = playstate::playback_cache().get(net, &LoginSession, &item.id);
                     Ok(())
                 });
             }

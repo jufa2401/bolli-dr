@@ -33,6 +33,7 @@ mod playstate;
 #[allow(dead_code)]
 mod qr;
 mod sdl;
+mod session;
 #[allow(dead_code)]
 mod settings;
 #[allow(dead_code)]

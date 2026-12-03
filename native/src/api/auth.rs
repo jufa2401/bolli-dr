@@ -583,6 +583,19 @@ impl Auth {
         LoginHandle { events: rx, cancel }
     }
 
+    /// Waits again for a code that was shown before (the login page left and come back to within the code's
+    /// minutes, `DeviceCode::usable`): only `LoginEvent::Finished` comes, the code is not sent again.
+    pub fn resume_login(&self, code: DeviceCode) -> LoginHandle {
+        let (tx, rx): (Sender<LoginEvent>, Receiver<LoginEvent>) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (auth, flag) = (self.clone(), cancel.clone());
+        std::thread::spawn(move || {
+            let result = auth.wait_for_login(&code, &|| flag.load(Ordering::SeqCst));
+            let _ = tx.send(LoginEvent::Finished(result));
+        });
+        LoginHandle { events: rx, cancel }
+    }
+
     /// Trade the login's tokens for DR's catalogue tokens and keep them
     fn exchange(&self, oidc: &Value, profile_id: &str) -> Result<(), HttpError> {
         let mut body = json!({
@@ -976,6 +989,26 @@ mod tests {
         assert!(matches!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Code(_)));
         handle.cancel();
         assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Err(LoginFailure::Cancelled)));
+    }
+
+    #[test]
+    fn resume_login_waits_for_a_shown_code_without_sending_it_again() {
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        let code = r.auth.start_login().unwrap();
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"authorization_pending"}"#)));
+        r.http.once(Method::Post, &format!("{OIDC}/token"), Ok(OIDC_TOKENS));
+        r.http.on(Method::Post, &format!("{API}/authorization/exchange"), Ok(EXCHANGE));
+        let handle = r.auth.resume_login(code);
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Ok(())));
+        assert!(r.auth.is_logged_in());
+        // Denied by the user: that is what it ends with
+        let r = rig();
+        r.http.on(Method::Post, &format!("{OIDC}/device/authorize"), Ok(AUTHORIZE));
+        let code = r.auth.start_login().unwrap();
+        r.http.on(Method::Post, &format!("{OIDC}/token"), Err(err(400, r#"{"error":"access_denied"}"#)));
+        let handle = r.auth.resume_login(code);
+        assert_eq!(handle.events.recv_timeout(Duration::from_secs(10)).unwrap(), LoginEvent::Finished(Err(LoginFailure::Denied)));
     }
 
     #[test]

@@ -15,7 +15,7 @@
 
 use crate::api::catalog::{self, Item, image_url};
 use crate::api::playback::{
-    self, Access, Failure, Http, NoLogin, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
+    self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
 };
 use crate::jobs::Pending;
 use crate::media::{Cmd, Status};
@@ -426,7 +426,7 @@ impl VodPlayerView {
         self.clock_pos = PositionClock::default();
         self.osd.show(self.now_ms, false);
         let fetch_id = id.clone();
-        self.fetch = ctx.jobs.run(move |net| playstate::playback_cache().get(net, &NoLogin, &fetch_id).map_err(|e| e.message));
+        self.fetch = ctx.jobs.run(move |net| playstate::playback_cache().get(net, &crate::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = ctx.jobs.run(move |net| catalog::get_next(net, &id));
         ctx.animate(Duration::from_millis(300));
     }
@@ -794,6 +794,8 @@ impl View for VodPlayerView {
         self.osd.hide();
         self.menu.close();
         self.started = false;
+        // The last position is on its way to DR: "Se videre" is fetched again once it has it
+        playstate::player_closed();
     }
 
     fn update(&mut self, ctx: &mut Ctx) {
@@ -1257,7 +1259,7 @@ mod tests {
         let item = page.item.expect("detail item");
         println!("{} ({}): {} episodes, {} seasons, {} rows", item.title, item.kind, page.episodes.len(), page.seasons.len(), page.rows.len());
         assert!(!page.episodes.is_empty());
-        let pb = playstate::playback_cache().get(&net, &NoLogin, &item.id).unwrap();
+        let pb = playstate::playback_cache().get(&net, &crate::api::playback::NoLogin, &item.id).unwrap();
         let choice = choose(&pb, &playstate::wishes()).unwrap();
         println!("streams: {:?}, subtitles {:?} of {:?}, access {:?}", choice.streams, choice.subtitles, choice.subtitle_options, choice.access_options);
         let prepared = prepare_stream(&net, &choice.streams[0], 1080);

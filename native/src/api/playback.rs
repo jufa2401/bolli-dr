@@ -995,6 +995,45 @@ mod tests {
         assert_eq!(http.asked.borrow()[0].1, None);
     }
 
+    /// Different account and profile tokens, to see which one a call sends
+    struct TwoTokens;
+
+    impl Session for TwoTokens {
+        fn account_token(&self) -> Option<String> {
+            Some("ACC".into())
+        }
+        fn profile_token(&self) -> Option<String> {
+            Some("PROF".into())
+        }
+        fn renew(&self) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn logged_in_lookup_is_the_web_apps_with_the_account_token_logged_out_is_anonymous() {
+        // playback.ts: GET /account/items/{id}/videos?<VIDEOS> with the ACCOUNT token
+        let logged = "https://production.dr-massive.com/api/account/items/7/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Registered&lang=da";
+        let anon = "https://production.dr-massive.com/api/items/7/videos?delivery=stream%2Cprogressive&resolution=HD-1080&device=hbbtv&sub=Anonymous&lang=da";
+        let http = Fake::new(&[(logged, VIDEOS_JSON), (anon, VIDEOS_JSON)]);
+        fetch_playback(&http, &TwoTokens, "7").unwrap();
+        fetch_playback(&http, &NoLogin, "7").unwrap();
+        let asked = http.asked.borrow();
+        assert_eq!(asked[0], (logged.to_string(), Some("ACC".to_string())));
+        assert_eq!(asked[1], (anon.to_string(), None));
+        drop(asked);
+        // The position report is the profile's: the profile token
+        report_position(&http, &TwoTokens, "7", 10.0).unwrap();
+        assert_eq!(http.puts.borrow()[0].1.as_deref(), Some("PROF"));
+        // A logged-in and a logged-out look are kept apart in the 2 minute cache
+        let cache = PlaybackCache::default();
+        cache.get(&http, &NoLogin, "7").unwrap();
+        cache.get(&http, &TwoTokens, "7").unwrap();
+        cache.get(&http, &TwoTokens, "7").unwrap();
+        let urls: Vec<_> = http.asked.borrow().iter().skip(2).map(|a| a.0.clone()).collect();
+        assert_eq!(urls, [anon, logged]);
+    }
+
     #[test]
     fn fetch_renews_once_after_401() {
         let url = videos_url("9", true);
