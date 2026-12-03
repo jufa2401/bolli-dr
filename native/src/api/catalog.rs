@@ -1,0 +1,761 @@
+//! DR's catalogue (port of src/dr/api/catalog.ts): pages (Forside, categories, Ramasjang), lists (rows loaded on
+//! demand, "Se alle" paged) and DR's image URLs (dr.ts imageUrl). Raw JSON is reduced to small structs at once.
+//! Anonymous for now: the login variants (DR's non-CDN host, the user's own rows, recommendations) come with the
+//! account work, which only needs to swap `api()`/`params()` and fill `get_row_items` for user/recommendation rows.
+
+use super::cache::cache;
+use crate::net::Net;
+use serde_json::Value;
+use std::time::Duration;
+
+pub const API: &str = "https://production-cdn.dr-massive.com/api";
+const PARAMS: &str = "device=web_browser&lang=da&ff=idp%2Cldp%2Crpt&geoLocation=dk&isDeviceAbroad=false&sub=Anonymous&segments=drtv%2Coptedout";
+/// A page's first list (A-Å letters) without DR's feature flags (with them it comes as a list detail page)
+const SHORT: &str = "device=web_browser&lang=da&sub=Anonymous&segments=drtv%2Coptedout";
+pub const PAGE_TTL: Duration = Duration::from_secs(5 * 60);
+pub const LIST_SIZE: usize = 24;
+/// Tile images: JPEG (the TV's SDL2_image decodes JPEG and PNG; its WebP support is not built in)
+const TILE_FORMAT: &str = "jpg";
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Images {
+    pub tile: String,
+    pub poster: String,
+    pub wallpaper: String,
+}
+
+/// DR's live sport and events: when, on which channel, and the recording after
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LiveEvent {
+    /// ms since the epoch
+    pub start: i64,
+    pub end: i64,
+    pub channel_id: String,
+    /// The recording once it is over ('' = none)
+    pub vod_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Item {
+    pub id: String,
+    /// episode | program | movie | season | show | link | channel | event | more
+    pub kind: String,
+    pub title: String,
+    /// "Sæson 2, afsnit 4" or DR's extra details line
+    pub subtitle: String,
+    pub description: String,
+    pub path: String,
+    /// /se/... when the item itself is playable
+    pub watch_path: String,
+    /// seconds, 0 when unknown
+    pub duration: u32,
+    pub episode_number: u32,
+    pub season_number: u32,
+    pub year: u32,
+    pub images: Images,
+    /// Only on a "Se alle" tile: the row whose whole list it opens
+    pub list: Option<Box<Row>>,
+    /// How far the user has watched it (0..1), for "Se videre"
+    pub progress: f32,
+    /// Episodes and seasons: their series
+    pub show_id: String,
+    pub event: Option<LiveEvent>,
+}
+
+/// hero = large top banner, poster = 2:3, landscape = 16:9, category = small cards, text = text links, live = channels
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RowKind {
+    Hero,
+    #[default]
+    Landscape,
+    Poster,
+    Category,
+    Text,
+    Live,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Source {
+    /// One of DR's lists
+    #[default]
+    List,
+    /// The user's own (Se videre, Min liste)
+    User,
+    /// DR's recommendations (need a login)
+    Recommendation,
+    /// The first list on a page of its own (A-Å letters: /a-aa/a; the category pages make these)
+    #[allow(dead_code)]
+    Page,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserList {
+    Continue,
+    Bookmarks,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Row {
+    pub id: String,
+    pub title: String,
+    pub kind: RowKind,
+    pub items: Vec<Item>,
+    /// Where the items come from when they were not sent with the page
+    pub next: String,
+    /// Items in DR's whole list (0 = not one of DR's lists)
+    pub size: usize,
+    pub source: Source,
+    /// Recommendations on a programme page: what they are for (DR's customId)
+    pub content_id: String,
+    /// DR's path for the next pages of the list (its page=N is replaced)
+    pub pages: String,
+    /// Source::Page: the page whose first list this is
+    pub path: String,
+    pub list: Option<UserList>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Season {
+    pub id: String,
+    pub number: u32,
+    pub title: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    pub path: String,
+    pub title: String,
+    pub template: String,
+    pub rows: Vec<Row>,
+    /// Detail pages: the programme, episode or season itself
+    pub item: Option<Item>,
+    pub show_title: String,
+    pub seasons: Vec<Season>,
+    pub season_id: String,
+    pub episodes: Vec<Item>,
+}
+
+fn s(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Number(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn num(v: &Value) -> u32 {
+    v.as_f64().map(|f| f.max(0.0) as u32).unwrap_or(0)
+}
+
+/// A text DR's editors wrote ('' for none, and for DR's placeholder for one not written: a link's "LinkItem")
+fn written(text: &Value) -> String {
+    let t = text.as_str().unwrap_or("");
+    let trimmed = t.trim();
+    let placeholder = trimmed.len() > 4
+        && trimmed.ends_with("Item")
+        && trimmed.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && trimmed.chars().all(|c| c.is_ascii_alphabetic());
+    if placeholder { String::new() } else { t.to_string() }
+}
+
+/// An ISO 8601 time ("2026-12-03T19:30:00Z", "...+01:00", fractions allowed) as ms since the epoch
+pub fn parse_iso_ms(t: &str) -> Option<i64> {
+    let b = t.as_bytes();
+    let n = |a: usize, l: usize| -> Option<i64> { t.get(a..a + l)?.parse().ok() };
+    if b.len() < 19 || b[4] != b'-' || b[10] != b'T' {
+        return None;
+    }
+    let (y, mo, d, h, mi, sec) = (n(0, 4)?, n(5, 2)?, n(8, 2)?, n(11, 2)?, n(14, 2)?, n(17, 2)?);
+    let mut i = 19;
+    let mut ms = 0i64;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let start = i;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+        let frac = &t[start..i];
+        ms = format!("{:0<3}", &frac[..frac.len().min(3)]).parse().unwrap_or(0);
+    }
+    let offset_min = match b.get(i) {
+        None | Some(b'Z') => 0,
+        Some(&c) if c == b'+' || c == b'-' => {
+            let oh = n(i + 1, 2)?;
+            let om = if b.get(i + 3) == Some(&b':') { n(i + 4, 2)? } else { n(i + 3, 2).unwrap_or(0) };
+            let m = oh * 60 + om;
+            if c == b'+' { m } else { -m }
+        }
+        _ => return None,
+    };
+    Some((days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + sec - offset_min * 60) * 1000 + ms)
+}
+
+/// Days since 1970-01-01 (Howard Hinnant's algorithm)
+pub fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+pub fn to_item(raw: &Value) -> Item {
+    let cf = &raw["customFields"];
+    let img = &raw["images"];
+    let kind = s(&raw["type"]);
+    let contextual = s(&raw["contextualTitle"]);
+    let mut item = Item {
+        id: s(&raw["id"]),
+        title: s(&raw["title"]),
+        // A link's contextualTitle is an internal editors' label ("DRTV Kategori | Nyheder"), not for viewers
+        subtitle: if kind == "link" {
+            String::new()
+        } else if !contextual.is_empty() {
+            contextual
+        } else {
+            s(&cf["ExtraDetails"])
+        },
+        description: {
+            let short = written(&raw["shortDescription"]);
+            if short.is_empty() { written(&raw["description"]) } else { short }
+        },
+        path: s(&raw["path"]),
+        watch_path: s(&raw["watchPath"]),
+        duration: num(&raw["duration"]),
+        episode_number: num(&raw["episodeNumber"]),
+        season_number: num(&raw["seasonNumber"]),
+        year: num(&raw["releaseYear"]),
+        images: Images { tile: s(&img["tile"]), poster: s(&img["poster"]), wallpaper: s(&img["wallpaper"]) },
+        show_id: s(&raw["showId"]),
+        kind,
+        ..Default::default()
+    };
+    if item.kind == "event" {
+        if let (Some(start), Some(end)) =
+            (raw["eventStartDate"].as_str().and_then(parse_iso_ms), raw["eventEndDate"].as_str().and_then(parse_iso_ms))
+        {
+            let vod = s(&raw["vodItemWatchPath"]);
+            let vod_id = vod.rsplit_once('_').map(|(_, id)| id).filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()));
+            item.event = Some(LiveEvent { start, end, channel_id: s(&cf["ChannelId"]), vod_id: vod_id.unwrap_or("").to_string() });
+        }
+    }
+    item
+}
+
+pub fn row_kind(template: &str) -> RowKind {
+    if template.starts_with("DRH") {
+        RowKind::Hero
+    } else if template.starts_with("DREPG") {
+        RowKind::Live
+    } else if template.starts_with("TX") {
+        RowKind::Text
+    } else if template.starts_with('P') {
+        RowKind::Poster
+    } else if template.starts_with('S') {
+        RowKind::Category
+    } else {
+        RowKind::Landscape
+    }
+}
+
+fn map_items(list: &Value) -> Vec<Item> {
+    list.as_array().map(|a| a.iter().map(to_item).collect()).unwrap_or_default()
+}
+
+pub fn to_page(raw: &Value) -> Page {
+    let mut rows = Vec::new();
+    let main = raw.get("item").filter(|v| v.is_object());
+    // An episode's page carries its season, with the series, like a season's page
+    let season = main.and_then(|m| m.get("season").filter(|v| v.is_object())).or(main);
+    let show = season.and_then(|s| s.get("show").filter(|v| v.is_object()));
+    // A programme page's recommendations are for its series (DR's own apps do the same)
+    let content_id = match main {
+        Some(m) => {
+            let sc = show.map(|sh| s(&sh["customId"])).unwrap_or_default();
+            if sc.is_empty() { s(&m["customId"]) } else { sc }
+        }
+        None => String::new(),
+    };
+    for (i, e) in raw["entries"].as_array().into_iter().flatten().enumerate() {
+        let list = &e["list"];
+        if !list.is_object() {
+            continue;
+        }
+        let etype = e["type"].as_str().unwrap_or("");
+        let template = e["template"].as_str().unwrap_or("");
+        let paging = s(&list["paging"]["next"]);
+        // Logged in: the user's own lists and DR's recommendations, loaded on demand
+        if etype == "UserEntry" || etype == "RecommendationEntry" {
+            let user = etype == "UserEntry";
+            let list_id = s(&list["id"]);
+            rows.push(Row {
+                list: match (user, list_id.as_str()) {
+                    (true, "ContinueWatching") => Some(UserList::Continue),
+                    (true, "Bookmarks") => Some(UserList::Bookmarks),
+                    _ => None,
+                },
+                id: list_id,
+                title: s(&e["title"]),
+                kind: row_kind(template),
+                next: if user { paging.clone() } else { String::new() },
+                source: if user { Source::User } else { Source::Recommendation },
+                content_id: if user { String::new() } else { content_id.clone() },
+                pages: if user { paging } else { String::new() },
+                ..Default::default()
+            });
+            continue;
+        }
+        // Custom widgets (ads, banners) are skipped
+        if etype != "ListEntry" {
+            continue;
+        }
+        let items = map_items(&list["items"]);
+        let next = if items.is_empty() { paging.clone() } else { String::new() };
+        if items.is_empty() && next.is_empty() {
+            continue;
+        }
+        let kind = row_kind(template);
+        let id = s(&list["id"]);
+        let title = s(&e["title"]);
+        rows.push(Row {
+            id: if id.is_empty() { i.to_string() } else { id },
+            // DR names its text-link rows internally ("Top text links"): no heading
+            title: if kind == RowKind::Text {
+                String::new()
+            } else if !title.is_empty() {
+                title
+            } else {
+                s(&list["title"])
+            },
+            kind,
+            items,
+            next,
+            size: list["size"].as_u64().unwrap_or(0) as usize,
+            source: Source::List,
+            pages: paging,
+            ..Default::default()
+        });
+    }
+    let seasons = show
+        .and_then(|sh| sh["seasons"]["items"].as_array())
+        .map(|a| {
+            a.iter()
+                .enumerate()
+                .map(|(k, r)| Season {
+                    id: s(&r["id"]),
+                    number: match num(&r["seasonNumber"]) {
+                        0 => k as u32 + 1,
+                        n => n,
+                    },
+                    title: s(&r["title"]),
+                    path: s(&r["path"]),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Page {
+        path: s(&raw["path"]),
+        title: s(&raw["title"]),
+        template: s(&raw["template"]),
+        rows,
+        item: main.map(to_item),
+        show_title: show.map(|sh| s(&sh["title"])).unwrap_or_default(),
+        seasons,
+        season_id: season.map(|se| s(&se["id"])).unwrap_or_default(),
+        episodes: season.map(|se| map_items(&se["episodes"]["items"])).unwrap_or_default(),
+    }
+}
+
+/// encodeURIComponent
+pub fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+pub fn page_url(path: &str) -> String {
+    format!("{API}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=3&{PARAMS}", encode(path))
+}
+
+fn load_json(net: &Net, url: &str) -> Result<Value, String> {
+    serde_json::from_str(&net.text(url)?).map_err(|e| format!("{url}: {e}"))
+}
+
+/// A page by its path ("/", "/kategorier", "/saeson/...", "/program/..."), cached for 5 min
+pub fn get_page(net: &Net, path: &str) -> Result<Page, String> {
+    cache().cached(&page_url(path), PAGE_TTL, |raw: Value| to_page(&raw), |url| load_json(net, url))
+}
+
+fn get_list(net: &Net, url: &str) -> Result<Vec<Item>, String> {
+    cache().cached(url, PAGE_TTL, |raw: Value| map_items(&raw["items"]), |url| load_json(net, url))
+}
+
+/// The URL of the items of a row that came without them (DR's lists only; None for the login's rows)
+pub fn row_items_url(row: &Row) -> Option<String> {
+    match row.source {
+        Source::List if !row.next.is_empty() => {
+            Some(format!("{API}{}{}device=web_browser", row.next, if row.next.contains('?') { "&" } else { "?" }))
+        }
+        _ => None,
+    }
+}
+
+/// The items of a row that came without them. The row may learn its id, size and paging (A-Å pages), so it is
+/// handed back along with the items.
+pub fn get_row_items(net: &Net, mut row: Row) -> Result<(Row, Vec<Item>), String> {
+    match row.source {
+        Source::User | Source::Recommendation => Err("kræver login".into()),
+        Source::Page => {
+            let url = format!(
+                "{API}/page?path={}&item_detail_expand=all&list_page_size={LIST_SIZE}&max_list_prefetch=1&{SHORT}",
+                encode(&row.path)
+            );
+            let page = cache().cached(&url, PAGE_TTL, |raw: Value| to_page(&raw), |url| load_json(net, url))?;
+            let Some(list) = page.rows.into_iter().next() else {
+                return Ok((row, Vec::new()));
+            };
+            row.id = list.id.clone();
+            row.size = list.size;
+            row.pages = list.pages.clone();
+            let (_, items) = get_row_items(net, list)?;
+            Ok((row, items))
+        }
+        Source::List => match row_items_url(&row) {
+            Some(url) => {
+                let items = get_list(net, &url)?;
+                Ok((row, items))
+            }
+            None => {
+                let items = row.items.clone();
+                Ok((row, items))
+            }
+        },
+    }
+}
+
+/// The URL of page `page` (2..) of a row's whole list: DR's own paging path for the list (keeps its filter and
+/// page size), else /lists/<id>
+pub fn list_page_url(row: &Row, page: usize) -> String {
+    if !row.pages.is_empty() {
+        let path = replace_page(&row.pages, page);
+        return format!("{API}{path}&device=web_browser&lang=da");
+    }
+    format!("{API}/lists/{}?page_size={LIST_SIZE}&page={page}&{PARAMS}", row.id)
+}
+
+/// DR's paging path with its page=N set to page
+fn replace_page(path: &str, page: usize) -> String {
+    for sep in ['?', '&'] {
+        let key = format!("{sep}page=");
+        if let Some(i) = path.find(&key) {
+            let start = i + key.len();
+            let end = path[start..].find(|c: char| !c.is_ascii_digit()).map(|e| start + e).unwrap_or(path.len());
+            if end > start {
+                return format!("{}{page}{}", &path[..start], &path[end..]);
+            }
+        }
+    }
+    path.to_string()
+}
+
+/// One page of a row's whole list ("Se alle", A-Å); page 1 is the row's own items
+pub fn get_list_page(net: &Net, row: Row, page: usize) -> Result<(Row, Vec<Item>), String> {
+    if page <= 1 {
+        return get_row_items(net, row);
+    }
+    if row.source == Source::User {
+        return Err("kræver login".into());
+    }
+    let items = get_list(net, &list_page_url(&row, page))?;
+    Ok((row, items))
+}
+
+/// Rows of DR's lists end with a "Se alle" tile (with the first item's image) that opens the whole list
+pub fn with_more(row: &Row, items: Vec<Item>) -> Vec<Item> {
+    let kinds = matches!(row.kind, RowKind::Landscape | RowKind::Poster | RowKind::Category);
+    if items.is_empty() || row.source == Source::Recommendation || row.size == 0 || !kinds {
+        return items;
+    }
+    let mut whole = row.clone();
+    whole.items = items.clone();
+    let more = Item {
+        id: format!("more-{}", row.id),
+        kind: "more".into(),
+        title: "Se alle".into(),
+        subtitle: format!("{} titler", row.size),
+        images: items[0].images.clone(),
+        list: Some(Box::new(whole)),
+        ..Default::default()
+    };
+    let mut out = items;
+    out.push(more);
+    out
+}
+
+/// True when opening the item shows its detail page (not a list, channel or link)
+pub fn opens_detail(item: &Item) -> bool {
+    !item.path.is_empty() && item.list.is_none() && item.kind != "link" && item.kind != "channel" && !item.path.starts_with("/kanal/")
+}
+
+/// "58 min" / "1 t 29 min" / "1 t" (detail pages, the player)
+#[allow(dead_code)]
+pub fn format_duration(seconds: u32) -> String {
+    if seconds == 0 {
+        return String::new();
+    }
+    let min = (seconds as f64 / 60.0).round() as u32;
+    if min < 60 {
+        format!("{min} min")
+    } else if min % 60 != 0 {
+        format!("{} t {} min", min / 60, min % 60)
+    } else {
+        format!("{} t", min / 60)
+    }
+}
+
+fn set_param(url: &str, name: &str, value: &str) -> String {
+    let key = format!("{name}=");
+    let i = url.find(&format!("?{key}")).or_else(|| url.find(&format!("&{key}")));
+    match i {
+        None => format!("{url}{}{key}{value}", if url.contains('?') { "&" } else { "?" }),
+        Some(i) => {
+            let start = i + 1 + key.len();
+            let end = url[start..].find('&').map(|e| start + e);
+            format!("{}{value}{}", &url[..start], end.map(|e| &url[e..]).unwrap_or(""))
+        }
+    }
+}
+
+/// DR's image server resizes: a URL for the size the app draws (screen pixels), JPEG unless format is given
+pub fn image_url(url: &str, width: i32, height: i32, format: Option<&str>) -> String {
+    if !url.contains("/ResizeImage/") {
+        return url.to_string();
+    }
+    let f = format.unwrap_or(TILE_FORMAT);
+    let mut out = set_param(url, "Format", &format!("'{f}'"));
+    out = set_param(&out, "Quality", if f == "png" { "85" } else { "75" });
+    out = set_param(&out, "Width", &width.to_string());
+    out = set_param(&out, "Height", &height.to_string());
+    if !out.contains("ResizeAction=") {
+        out.push_str("&ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn raw_item(id: u64, title: &str) -> Value {
+        json!({"id": id, "type": "program", "title": title, "path": format!("/program/{id}"),
+               "images": {"tile": format!("https://img/ResizeImage/{id}?Width=1"), "poster": "p.jpg"}})
+    }
+
+    #[test]
+    fn item_fields() {
+        let it = to_item(&json!({
+            "id": 123, "type": "episode", "title": "Afsnit", "contextualTitle": "Sæson 2, afsnit 4",
+            "shortDescription": "Kort.", "description": "Lang.", "path": "/se/x_123", "watchPath": "/se/x",
+            "duration": 3540, "episodeNumber": 4, "seasonNumber": 2, "releaseYear": 2024, "showId": 99,
+            "images": {"tile": "t", "wallpaper": "w"}, "customFields": {"ExtraDetails": "ignored"}
+        }));
+        assert_eq!(it.id, "123");
+        assert_eq!(it.subtitle, "Sæson 2, afsnit 4");
+        assert_eq!(it.description, "Kort.");
+        assert_eq!((it.duration, it.episode_number, it.season_number, it.year), (3540, 4, 2, 2024));
+        assert_eq!(it.show_id, "99");
+        assert_eq!(it.images, Images { tile: "t".into(), poster: "".into(), wallpaper: "w".into() });
+    }
+
+    #[test]
+    fn link_has_no_subtitle_and_placeholder_text_is_dropped() {
+        let it = to_item(&json!({"id": "l1", "type": "link", "title": "Nyheder", "contextualTitle": "DRTV Kategori | Nyheder",
+                                 "shortDescription": " LinkItem ", "description": "Rigtig tekst"}));
+        assert_eq!(it.subtitle, "");
+        assert_eq!(it.description, "Rigtig tekst");
+        let it = to_item(&json!({"id": 1, "customFields": {"ExtraDetails": "Dansk drama"}}));
+        assert_eq!(it.subtitle, "Dansk drama");
+    }
+
+    #[test]
+    fn event_times() {
+        let it = to_item(&json!({"id": 5, "type": "event", "title": "Fodbold",
+            "eventStartDate": "2026-12-03T19:00:00Z", "eventEndDate": "2026-12-03T21:00:00.500+01:00",
+            "vodItemWatchPath": "/se/fodbold_445566", "customFields": {"ChannelId": 20875}}));
+        let e = it.event.unwrap();
+        assert_eq!(e.start, 1_796_324_400_000);
+        assert_eq!(e.end, 1_796_324_400_000 + 3_600_000 + 500);
+        assert_eq!(e.channel_id, "20875");
+        assert_eq!(e.vod_id, "445566");
+    }
+
+    #[test]
+    fn iso_times() {
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso_ms("2000-03-01T00:00:00Z"), Some(951_868_800_000));
+        assert_eq!(parse_iso_ms("1970-01-01T01:00:00+01:00"), Some(0));
+        assert_eq!(parse_iso_ms("1970-01-01T00:00:00.25Z"), Some(250));
+        assert_eq!(parse_iso_ms("nonsense"), None);
+    }
+
+    #[test]
+    fn row_kinds() {
+        assert_eq!(row_kind("DRH1"), RowKind::Hero);
+        assert_eq!(row_kind("DREPG"), RowKind::Live);
+        assert_eq!(row_kind("TX1"), RowKind::Text);
+        assert_eq!(row_kind("P2"), RowKind::Poster);
+        assert_eq!(row_kind("S1"), RowKind::Category);
+        assert_eq!(row_kind("16:9"), RowKind::Landscape);
+        assert_eq!(row_kind(""), RowKind::Landscape);
+    }
+
+    fn front_page() -> Value {
+        json!({
+            "path": "/", "title": "Forside", "template": "home",
+            "entries": [
+                {"type": "ListEntry", "template": "DRH1", "title": "Banner", "list": {"id": 1, "items": [raw_item(10, "Banner A"), raw_item(11, "Banner B")]}},
+                {"type": "ListEntry", "template": "16:9", "title": "Nyt", "list": {"id": 2, "size": 40, "items": [raw_item(20, "Et"), raw_item(21, "To")],
+                  "paging": {"next": "/lists/2?page=2&page_size=24"}}},
+                {"type": "ListEntry", "template": "P1", "list": {"id": 3, "title": "Film", "items": [], "paging": {"next": "/lists/3?page=1"}}},
+                {"type": "ListEntry", "template": "S1", "title": "Tom", "list": {"id": 4, "items": []}},
+                {"type": "CustomEntry", "template": "ad", "list": {"id": 5, "items": [raw_item(50, "Reklame")]}},
+                {"type": "ListEntry", "template": "TX1", "title": "Top text links", "list": {"id": 6, "items": [raw_item(60, "Nyheder")]}},
+                {"type": "UserEntry", "template": "16:9", "title": "Se videre", "list": {"id": "ContinueWatching", "paging": {"next": "/account/profile/continue?page=1"}}},
+                {"type": "RecommendationEntry", "template": "16:9", "title": "Fordi du så:", "list": {"id": "rec1"}},
+                {"type": "ListEntry", "template": "16:9", "title": "Uden liste"}
+            ]
+        })
+    }
+
+    #[test]
+    fn page_rows() {
+        let p = to_page(&front_page());
+        assert_eq!(p.title, "Forside");
+        let ids: Vec<&str> = p.rows.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, ["1", "2", "3", "6", "ContinueWatching", "rec1"]);
+        assert_eq!(p.rows[0].kind, RowKind::Hero);
+        assert_eq!(p.rows[1].size, 40);
+        assert_eq!(p.rows[1].next, "");
+        assert_eq!(p.rows[1].pages, "/lists/2?page=2&page_size=24");
+        // A row without items: its list's title, loaded from next
+        assert_eq!(p.rows[2].title, "Film");
+        assert_eq!(p.rows[2].kind, RowKind::Poster);
+        assert_eq!(p.rows[2].next, "/lists/3?page=1");
+        // Text rows: no heading
+        assert_eq!(p.rows[3].title, "");
+        assert_eq!(p.rows[4].source, Source::User);
+        assert_eq!(p.rows[4].list, Some(UserList::Continue));
+        assert_eq!(p.rows[5].source, Source::Recommendation);
+        assert!(p.item.is_none());
+    }
+
+    #[test]
+    fn season_page() {
+        let p = to_page(&json!({"path": "/saeson/x", "item": {"id": 7, "type": "season", "title": "Sæson 1", "customId": "c7",
+            "show": {"title": "Serien", "customId": "show9", "seasons": {"items": [{"id": 7, "title": "Sæson 1", "path": "/saeson/x"}, {"id": 8, "seasonNumber": 5}]}},
+            "episodes": {"items": [raw_item(70, "Ep 1")]}},
+            "entries": [{"type": "RecommendationEntry", "title": "Mere som dette", "list": {"id": "r"}}]}));
+        assert_eq!(p.show_title, "Serien");
+        assert_eq!(p.season_id, "7");
+        assert_eq!(p.seasons.iter().map(|s| s.number).collect::<Vec<_>>(), [1, 5]);
+        assert_eq!(p.episodes.len(), 1);
+        assert_eq!(p.rows[0].content_id, "show9");
+        assert_eq!(p.item.unwrap().title, "Sæson 1");
+    }
+
+    #[test]
+    fn urls() {
+        let u = page_url("/kategorier/dokumentar");
+        assert!(u.starts_with("https://production-cdn.dr-massive.com/api/page?path=%2Fkategorier%2Fdokumentar&item_detail_expand=all&list_page_size=24&max_list_prefetch=3&device=web_browser"));
+        assert!(u.ends_with("sub=Anonymous&segments=drtv%2Coptedout"));
+        let row = Row { id: "3".into(), next: "/lists/3?page=1".into(), ..Default::default() };
+        assert_eq!(row_items_url(&row).unwrap(), format!("{API}/lists/3?page=1&device=web_browser"));
+        let row = Row { id: "2".into(), pages: "/lists/2?page=2&page_size=24".into(), ..Default::default() };
+        assert_eq!(list_page_url(&row, 3), format!("{API}/lists/2?page=3&page_size=24&device=web_browser&lang=da"));
+        let row = Row { id: "9".into(), ..Default::default() };
+        assert!(list_page_url(&row, 2).starts_with(&format!("{API}/lists/9?page_size=24&page=2&")));
+        assert_eq!(replace_page("/lists/x?param=TitleGroupKey:a&page=12&page_size=24", 2), "/lists/x?param=TitleGroupKey:a&page=2&page_size=24");
+        assert_eq!(encode("/a-aa/æ"), "%2Fa-aa%2F%C3%A6");
+    }
+
+    #[test]
+    fn more_tile() {
+        let p = to_page(&front_page());
+        let row = &p.rows[1];
+        let items = with_more(row, row.items.clone());
+        assert_eq!(items.len(), 3);
+        let more = &items[2];
+        assert_eq!((more.title.as_str(), more.subtitle.as_str(), more.kind.as_str()), ("Se alle", "40 titler", "more"));
+        assert_eq!(more.images, items[0].images);
+        assert_eq!(more.list.as_ref().unwrap().id, "2");
+        assert!(!opens_detail(more));
+        // No size, or a text row: no tile
+        assert_eq!(with_more(&p.rows[3], p.rows[3].items.clone()).len(), 1);
+        assert_eq!(with_more(&p.rows[0], p.rows[0].items.clone()).len(), 2);
+    }
+
+    #[test]
+    fn detail_rules() {
+        let mut it = to_item(&raw_item(1, "x"));
+        assert!(opens_detail(&it));
+        it.kind = "channel".into();
+        assert!(!opens_detail(&it));
+        it.kind = "program".into();
+        it.path = "/kanal/dr1_20875".into();
+        assert!(!opens_detail(&it));
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(format_duration(0), "");
+        assert_eq!(format_duration(3480), "58 min");
+        assert_eq!(format_duration(5340), "1 t 29 min");
+        assert_eq!(format_duration(3600), "1 t");
+    }
+
+    #[test]
+    fn image_urls() {
+        let u = image_url("https://asset-images.dr.dk/ResizeImage/abc?Width=100&Format='webp'", 384, 216, None);
+        assert_eq!(u, "https://asset-images.dr.dk/ResizeImage/abc?Width=384&Format='jpg'&Quality=75&Height=216&ResizeAction='fill'&HorizontalAlignment='center'&VerticalAlignment='top'");
+        assert_eq!(image_url("https://x/plain.jpg", 1, 1, None), "https://x/plain.jpg");
+        let u = image_url("https://x/ResizeImage/l?ResizeAction='fit'", 66, 66, Some("png"));
+        assert!(u.contains("Format='png'") && u.contains("Quality=85") && !u.contains("HorizontalAlignment"));
+    }
+
+    /// DR's real front page and a "Se alle" list from the host (network): cargo test --release -- --ignored
+    #[test]
+    #[ignore]
+    fn live_front_page() {
+        let net = Net::new();
+        let page = get_page(&net, "/").unwrap();
+        assert!(page.rows.len() > 5, "rows: {}", page.rows.len());
+        assert_eq!(page.rows[0].kind, RowKind::Hero);
+        for r in &page.rows {
+            println!("{:?} {:?} '{}' items={} size={} next={} pages={}", r.kind, r.source, r.title, r.items.len(), r.size, r.next, r.pages);
+        }
+        let row = page.rows.iter().find(|r| r.size > LIST_SIZE && r.kind == RowKind::Landscape).expect("a long row").clone();
+        let (row, first) = get_list_page(&net, row, 1).unwrap();
+        let (_, second) = get_list_page(&net, row.clone(), 2).unwrap();
+        println!("'{}': {} + {} items of {}", row.title, first.len(), second.len(), row.size);
+        assert!(!second.is_empty() && second[0].id != first[0].id);
+        let lazy = page.rows.iter().find(|r| !r.next.is_empty()).cloned();
+        if let Some(lazy) = lazy {
+            let (_, items) = get_row_items(&net, lazy.clone()).unwrap();
+            println!("lazy row '{}': {} items", lazy.title, items.len());
+        }
+        let hero = &page.rows[0].items[0];
+        println!("banner: {} | {}", hero.title, crate::ui::theme::banner_image(hero));
+        println!("tile: {}", crate::ui::theme::tile_image(&page.rows[1].items.first().unwrap_or(hero), page.rows[1].kind));
+    }
+}
