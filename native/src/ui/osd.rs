@@ -64,6 +64,8 @@ impl OsdTimer {
 pub struct OsdContent {
     /// The small line over the title (an episode's series line)
     pub label: String,
+    /// A channel's logo (URL) left of the label, 66 px; '' for none (live)
+    pub logo: String,
     pub title: String,
     /// "12:03 / 58:10"
     pub time: String,
@@ -140,7 +142,15 @@ pub fn draw(ctx: &mut Ctx, c: &OsdContent) {
     let lines = if c.show_description && !c.description.is_empty() { ctx.gfx.wrap(F_OSD_TEXT, &c.description, TEXT_W, TEXT_LINES) } else { Vec::new() };
     let l = layout(lines.len(), !c.message.is_empty());
     ctx.gfx.gradient_v(rect(0, l.top, W, H - l.top), rgba(0, 0, 0, 255), 0.0, 0.85);
-    ctx.gfx.text_in(F_OSD_LABEL, &c.label, PAD_X, l.head_y, HEAD_H, white(0.6));
+    let mut label_x = PAD_X;
+    if !c.logo.is_empty() {
+        let logo = rect(PAD_X, l.head_y, HEAD_H, HEAD_H);
+        if let Some((tex, fade)) = ctx.images.get(&c.logo) {
+            ctx.gfx.image(tex, logo, fade);
+        }
+        label_x += HEAD_H + 21;
+    }
+    ctx.gfx.text_in(F_OSD_LABEL, &c.label, label_x, l.head_y, HEAD_H, white(0.6));
     let title = ctx.gfx.fit(F_OSD_TITLE, &c.title, W - 2 * PAD_X);
     ctx.gfx.text_in(F_OSD_TITLE, &title, PAD_X, l.title_y, TITLE_H, white(1.0));
     ctx.gfx.text_in(F_OSD_TIME, &c.time, PAD_X, l.time_y, TIME_H, white(0.7));

@@ -85,8 +85,40 @@ Needs a login (not logged in → open the account view, as `main.ts`). That reso
 `menu_entries(c, variant, now_programme)`, `player_key(Key, gave_up, osd_shown, osd_asked)`. `Wishes` is a local stand-in
 for choices.ts: replace with the settings phase's type when it lands.
 
-## Left for the UI phase
-Scancode → `live::Key` mapping; drawing; the preview video box placement (`media.rs` into the exported window);
-timers (tick, 150 ms preview — `poll_preview` is meant for the frame loop); worker threads and result channels;
-toasts/panel widgets; persistence of the `live` key and settings wishes; image loading; the on-demand player for
-`StartOver` / `PlayOnDemand`; hide/unhide app around players.
+## The UI layer (built; pending TV test)
+
+Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section), `views/guide.rs` (Guide section),
+`views/live_player.rs` (full-screen player), `views/live_panel.rs` ("MERE" / blue-key panel).
+
+- **`LiveHub`** (`Rc<RefCell<..>>`, one per app, owned by `App`, `update(ctx)` once per loop turn): `live::state::LiveState`
+  (channels from the shell's fetch, schedules refreshed on a worker: first 1.2 s after start, then at each half-minute
+  tick when `needs_schedule_refresh` says so, which includes "programme ended"), guides on workers
+  (`ask_guide`, one per channel, not again within 20 s; the cache is 30 min), the `live` store key saved after each
+  schedule refresh and restored on start. Views compare three counters (`rev` channels/schedules, `guide_rev`,
+  `tick_rev`) with what they last drew.
+- **`Tuner`** (pure, tested): the one stream. `tune` sends `Cmd::Play` (master + max height, or DR's subtitle/syn stream),
+  nothing when the channel plays already; `on_status` walks `live::player::Ladder` on `fejl` (believed 1.5 s after the
+  load was sent, the media thread's status is stale before) and gives up with `Cmd::Stop`; `running` = picture reported
+  and 300 ms past the load. Wishes come from `playstate::wishes()` (converted to `live::player::Wishes`), a menu choice
+  writes them back (`wish_subtitles` / `wish_access`), so live and on-demand share them.
+- **Video window**: a view sets `ctx.live.video = [x, y, w, h]` (zero = full screen); `app::run` moves the exported
+  window (`SDL_webOSSetExportedWindow(id, full, dst)`) when it changes. Live: the preview box (1056,120 780x440), Guide:
+  (1212,120 624x351), players: full. Views paint the page opaque black around the box (`fill_around`), the thumbnail
+  over it until the picture runs (`Thumb`), black corner masks round the video.
+- **Who stops the stream**: no view does. `App::sync_video` sends the stop when none of Live, Guide or the full-screen
+  player is in front (`hub.player_open`); `hub.handoff` (set before pushing the player) lets the preview's stream go
+  on into the player. Back from the player the Live/Guide screen is on that channel (`hub.watched`) and its preview
+  continues at once.
+- **Keys** (`livehub::live_key`: `ui::Key` to `live::Key`): Up/Down/Left/Right/OK/Back/Blue/CH+/CH−. TODO(TV):
+  `live::Key::Hold` (OK held, Google TV remote), LIST and GUIDE have no scancode measured.
+- **Number keys** 1-4 (shell): `open_live(Some(i))` pushes `LivePlayerView` over whatever is in front (a player in front
+  is popped first); in the player they zap directly; 5 goes to the Live section. `Action::Open` on a channel tile and
+  `Action::Zap(i)` do the same.
+- **Actions** (`livehub::perform`): `WatchLive` pushes the player, `PlayOnDemand` / `StartOver` push `VodPlayerView`
+  (`starting_at(0)` for "Se fra start"). TODO(account phase): the web app opens the account view first when logged out.
+- Not ported: the stall watch (a frozen picture reloaded at the live edge; the media server reports no live position),
+  `noteZap` timing, hide/unhide app around players, the key-help place names.
+
+## Left for later phases
+Settings phase: `livePage` (the web app lets Indstillinger choose the channel list or the guide as the Live section; here
+both are sections), the wishes' persistence (`playstate`). Account phase: the login gate for on-demand actions.

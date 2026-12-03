@@ -23,8 +23,13 @@ pub fn set_webp(on: bool) {
     WEBP.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Whether tile artwork is asked as WebP (see `set_webp`)
+pub fn webp() -> bool {
+    WEBP.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 fn tile_format() -> &'static str {
-    if WEBP.load(std::sync::atomic::Ordering::Relaxed) { "webp" } else { "jpg" }
+    if webp() { "webp" } else { "jpg" }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]

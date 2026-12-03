@@ -121,9 +121,15 @@ impl ImageFormat {
     }
 }
 
-/// What the web app asks tiles in: lossy WebP (JPEG only on webOS 1.x-2.x). The native image loader
-/// (SDL2_image from the TV) must decode WebP for this to work; otherwise pass `ImageFormat::Jpg`.
-pub const TILE_FORMAT: ImageFormat = ImageFormat::Webp;
+/// What the web app asks tiles in: lossy WebP, or JPEG where the TV's SDL2_image cannot decode WebP. Follows
+/// `catalog::set_webp` (set once ui/images.rs has the TV's libwebp), so artwork has one format across the app.
+pub fn tile_format() -> ImageFormat {
+    format_for(crate::api::catalog::webp())
+}
+
+fn format_for(webp: bool) -> ImageFormat {
+    if webp { ImageFormat::Webp } else { ImageFormat::Jpg }
+}
 
 fn set_param(url: &str, name: &str, value: &str) -> String {
     let key = format!("{name}=");
@@ -157,7 +163,7 @@ pub fn image_url(url: &str, width: i32, height: i32, format: ImageFormat) -> Str
 
 /// A picture of a programme or channel at a layout size (1280-based units; see [`px`])
 pub fn tile_image_url(url: &str, layout_w: i32, layout_h: i32) -> String {
-    image_url(url, px(layout_w), px(layout_h), TILE_FORMAT)
+    image_url(url, px(layout_w), px(layout_h), tile_format())
 }
 
 /// A channel's logo, square at `layout_size` layout units, with its transparency
@@ -788,6 +794,16 @@ pub(crate) mod tests {
         // The first param after '?'
         let first = "https://h/ResizeImage/$value?Width=3&X=1";
         assert!(image_url(first, 7, 8, ImageFormat::Png).contains("?Width=7&X=1"));
+    }
+
+    #[test]
+    fn tile_format_follows_the_catalog_webp_flag() {
+        assert_eq!(format_for(true), ImageFormat::Webp);
+        assert_eq!(format_for(false), ImageFormat::Jpg);
+        // The one the app asks now is the catalog's own flag, whatever other tests set it to
+        let dr = "https://h/ResizeImage/$value?ImageId='1'";
+        let want = if crate::api::catalog::webp() { "Format='webp'" } else { "Format='jpg'" };
+        assert!(tile_image_url(dr, 10, 10).contains(want));
     }
 
     #[test]

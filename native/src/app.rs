@@ -1,11 +1,13 @@
 //! The app shell (src/dr/main.ts): the menu, the sections (built on first visit, alive while hidden), the stack of
-//! pushed screens over the current section, the focus between menu and screen, and live playback, which runs
-//! exactly while the Live section is in front. Back pops a pushed screen, then returns to Forside, then exits.
+//! pushed screens over the current section, the focus between menu and screen, and the live data and stream
+//! (`views/livehub.rs`): the Live section and the guide play the focused channel small as their preview, the
+//! full-screen live player (number keys, OK on a channel) plays it large; the shell stops the stream when none of
+//! them is in front. Back pops a pushed screen, then returns to Forside, then exits.
 
 use crate::api::catalog::{Item, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
-use crate::media::{Cmd, Media};
+use crate::media::Media;
 use crate::net::Net;
 use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
 use crate::ui::gfx::{Gfx, rect, rgba};
@@ -13,7 +15,10 @@ use crate::ui::images::Images;
 use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, LiveState, View};
-use crate::views::{detail::DetailView, grid::GridView, live::LiveView, page::PageView, player::VodPlayerView, soon::SoonView};
+use crate::views::{
+    detail::DetailView, grid::GridView, guide::GuideView, live::LiveView, live_player::LivePlayerView, livehub::{Hub, LiveHub}, page::PageView,
+    player::VodPlayerView, soon::SoonView,
+};
 use std::collections::HashMap;
 use std::ffi::CString;
 use std::sync::Arc;
@@ -81,8 +86,8 @@ pub struct App {
     live: LiveState,
     channels: Pending<Vec<Channel>>,
     media: Media,
-    /// The channel the media server plays (None: stopped)
-    playing: Option<usize>,
+    /// The live data and the stream, shared by the Live section, the guide and the full-screen player
+    hub: Hub,
     toast: Option<(String, Instant)>,
     quit: bool,
 }
@@ -102,7 +107,7 @@ impl App {
             live: LiveState::default(),
             channels,
             media,
-            playing: None,
+            hub: LiveHub::shared(Some(crate::api::store::global())),
             toast: None,
             quit: false,
         };
@@ -113,11 +118,12 @@ impl App {
     }
 
     fn section(&mut self, id: &'static str) -> &mut Box<dyn View> {
+        let hub = self.hub.clone();
         self.sections.entry(id).or_insert_with(|| -> Box<dyn View> {
             match id {
                 "forside" => Box::new(PageView::new("/", "")),
-                "live" => Box::new(LiveView::new()),
-                "guide" => Box::new(SoonView::new("Guide")),
+                "live" => Box::new(LiveView::new(hub)),
+                "guide" => Box::new(GuideView::new(hub)),
                 "soeg" => Box::new(SoonView::new("Søg")),
                 "konto" => Box::new(SoonView::new("Konto")),
                 _ => Box::new(SoonView::new("Indstillinger")),
@@ -129,24 +135,23 @@ impl App {
         top_of(&mut self.stack, &mut self.sections, self.current)
     }
 
-    /// Live plays exactly while the Live section is in front (with channels); zaps follow live.index
+    /// The stream belongs to the Live section and the guide (their preview) and to the full-screen live player;
+    /// when none of them is in front it is stopped. A player view that starts something in `show()` (the on-demand
+    /// player) is not stopped by this: it runs before the new view shows. `handoff`: the full-screen player is
+    /// about to take the preview's stream, which goes on.
     fn sync_video(&mut self) {
-        let want = (self.current == "live" && self.stack.is_empty() && !self.live.channels.is_empty())
-            .then_some(self.live.index.min(self.live.channels.len().saturating_sub(1)));
-        if want == self.playing {
-            return;
-        }
-        match want {
-            Some(i) => {
-                crate::log(&format!("zap: {}", self.live.channels[i].title));
-                self.media.send(Cmd::Play { master: self.live.channels[i].hls.clone(), max_height: 1080 });
+        let live_front = self.stack.is_empty() && (self.current == "live" || self.current == "guide");
+        let cmd = {
+            let mut hub = self.hub.borrow_mut();
+            if live_front || hub.player_open || hub.handoff {
+                return;
             }
-            None => {
-                crate::log("live left: stop");
-                self.media.send(Cmd::Stop);
-            }
+            hub.release()
+        };
+        if let Some(cmd) = cmd {
+            crate::log("live left: stop");
+            self.media.send(cmd);
         }
-        self.playing = want;
     }
 
     fn switch_section(&mut self, env: &mut Env, id: &'static str) {
@@ -289,15 +294,28 @@ impl App {
         }
     }
 
+    /// A channel number key, a channel tile: that channel full screen over what is in front (main.ts openPlayer);
+    /// None (key 5): the Live section, where the channel playing goes on as the preview
     fn open_live(&mut self, env: &mut Env, channel: Option<usize>) {
-        if let Some(i) = channel {
-            self.live.index = i;
-        }
         self.menu_focused = false;
-        if self.current != "live" || !self.stack.is_empty() {
-            self.switch_section(env, "live");
+        match channel {
+            Some(i) => {
+                // A player in front (a title on demand, another channel) is left first
+                if self.stack.last().is_some_and(|v| v.transparent()) {
+                    self.pop_view(env);
+                    top_of(&mut self.stack, &mut self.sections, self.current).show(ctx!(env, &self.live));
+                }
+                self.hub.borrow_mut().handoff = true;
+                let view = LivePlayerView::new(self.hub.clone(), i);
+                self.push(env, Box::new(view));
+            }
+            None => {
+                if self.current != "live" || !self.stack.is_empty() {
+                    self.switch_section(env, "live");
+                }
+                self.sync_video();
+            }
         }
-        self.sync_video();
     }
 
     fn channel_index(&self, id: &str) -> Option<usize> {
@@ -359,10 +377,7 @@ impl App {
                     Action::Open(item) => self.open_item(env, item),
                     Action::Push(v) => self.push(env, v),
                     Action::Back => self.back(env),
-                    Action::Zap(i) => {
-                        self.live.index = i;
-                        self.sync_video();
-                    }
+                    Action::Zap(i) => self.open_live(env, Some(i)),
                     Action::Toast(t) => self.show_toast(&t),
                 }
             }
@@ -386,6 +401,10 @@ impl App {
             None => {}
         }
         self.live.status = self.media.status();
+        {
+            let hub = self.hub.clone();
+            hub.borrow_mut().update(ctx!(env, &self.live));
+        }
         if let Some((id, at)) = self.pending_section {
             if Instant::now() >= at {
                 self.switch_section(env, id);
@@ -482,7 +501,8 @@ pub fn run() -> Result<(), String> {
         std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
     };
     let full = Rect { x: 0, y: 0, w: W, h: H };
-    let placed = unsafe { (sdl.set_exported_window)(CString::new(window_id.clone()).unwrap().as_ptr(), &full, &full) };
+    let window_cstr = CString::new(window_id.clone()).unwrap();
+    let placed = unsafe { (sdl.set_exported_window)(window_cstr.as_ptr(), &full, &full) };
     crate::log(&format!("video window {window_id} placed: {placed}"));
     let media = Media::spawn(APP_ID.to_string(), window_id, net);
     let mut app = App::new(&mut env, media);
@@ -490,6 +510,8 @@ pub fn run() -> Result<(), String> {
     let mut last_key = Instant::now() - Duration::from_secs(1);
     let mut minute = unix_ms() / 60_000;
     let mut frames = 0u64;
+    // Where the video window shows (a view asks with `LiveState::video`: the Live preview box; zero = full screen)
+    let mut video_at = [0i32; 4];
     while !app.quit {
         let mut ev = Event([0; 56]);
         let idle = Instant::now() >= env.redraw_until;
@@ -515,6 +537,13 @@ pub fn run() -> Result<(), String> {
             got = unsafe { (sdl.poll_event)(&mut ev) };
         }
         app.update(&mut env);
+        let want = app.live.video.get();
+        if want != video_at {
+            video_at = want;
+            let dst = if want == [0; 4] { full } else { Rect { x: want[0], y: want[1], w: want[2], h: want[3] } };
+            let ok = unsafe { (sdl.set_exported_window)(window_cstr.as_ptr(), &full, &dst) };
+            crate::log(&format!("video window {} {} {} {}: {ok}", dst.x, dst.y, dst.w, dst.h));
+        }
         let busy = env.images.pump();
         let woke = jobs::take_wake();
         let now_minute = unix_ms() / 60_000;

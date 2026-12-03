@@ -49,6 +49,7 @@ pub const F_PAGE_TITLE: Font = font(48, true);
 pub const F_STATUS: Font = font(28, false);
 pub const F_HINT: Font = font(24, true);
 pub const F_TOAST: Font = font(28, true);
+#[allow(dead_code)] // the live bar of Phase A; kept for screens that want a big heading
 pub const F_BIG: Font = font(56, true);
 pub const F_TEXT: Font = font(30, false);
 /// Detail page: title, season tabs
