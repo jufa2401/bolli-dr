@@ -107,6 +107,12 @@ fn season_tabs(text_widths: &[i32]) -> Vec<(i32, i32)> {
         .collect()
 }
 
+/// How far the tabs are scrolled left so the selected one is in view (a series with 19 seasons has more tabs than
+/// the screen holds; the web app lets them run off the edge): its right edge stops at the right margin
+fn tabs_scroll(tabs: &[(i32, i32)], selected: usize) -> i32 {
+    tabs.get(selected).map(|(x, w)| (x + w - (W - PAD)).max(0)).unwrap_or(0)
+}
+
 fn is_season(item: &Item) -> bool {
     item.kind == "season" || item.kind == "show"
 }
@@ -619,7 +625,9 @@ impl View for DetailView {
 
 impl DetailView {
     fn draw_seasons(&self, ctx: &mut Ctx, y: i32) {
+        let scroll = tabs_scroll(&self.season_tabs, self.pick.index);
         for (i, (x, w)) in self.season_tabs.iter().enumerate() {
+            let x = &(x - scroll);
             let label = format!("Sæson {}", self.seasons[i].number);
             let selected = i == self.pick.index;
             let focused = selected && self.has_focus && self.zone == Zone::Seasons;
@@ -677,6 +685,21 @@ mod tests {
         let t = season_tabs(&[100, 120, 100]);
         assert_eq!(t, [(84, 154), (84 + 154 + 12, 174), (84 + 154 + 12 + 174 + 12, 154)]);
         assert!(season_tabs(&[]).is_empty());
+    }
+
+    #[test]
+    fn many_season_tabs_scroll_the_selected_one_into_view() {
+        // 19 tabs of 161 px + 12 gap from x = 84
+        let tabs = season_tabs(&[107; 19]);
+        assert_eq!(tabs_scroll(&tabs, 0), 0);
+        // The last one that fits (right edge <= 1836) needs no scroll
+        let fits = tabs.iter().rposition(|(x, w)| x + w <= 1920 - 84).unwrap();
+        assert_eq!(tabs_scroll(&tabs, fits), 0);
+        let last = tabs.len() - 1;
+        let (x, w) = tabs[last];
+        assert_eq!(x + w - tabs_scroll(&tabs, last), 1920 - 84);
+        assert_eq!(tabs_scroll(&tabs, fits + 1), tabs[fits + 1].0 + tabs[fits + 1].1 - 1836);
+        assert_eq!(tabs_scroll(&[], 3), 0);
     }
 
     #[test]

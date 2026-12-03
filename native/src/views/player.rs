@@ -1244,4 +1244,30 @@ mod tests {
         // No master to read: the address itself
         assert_eq!(prepare_stream(&Fake(HashMap::new()), &ts, 1080), Prepared::Play("https://h/live/m.m3u8".into()));
     }
+
+    /// A real episode from DR's front page, resolved as the player does (network): cargo test --release -- --ignored
+    #[test]
+    #[ignore]
+    fn live_episode_resolves_to_a_playable_stream() {
+        use crate::net::Net;
+        let net = Net::new();
+        let front = catalog::get_page(&net, "/").unwrap();
+        let ep = front.rows.iter().flat_map(|r| r.items.iter()).find(|i| i.kind == "episode" && !i.path.is_empty()).expect("an episode").clone();
+        let page = catalog::get_page(&net, &ep.path).unwrap();
+        let item = page.item.expect("detail item");
+        println!("{} ({}): {} episodes, {} seasons, {} rows", item.title, item.kind, page.episodes.len(), page.seasons.len(), page.rows.len());
+        assert!(!page.episodes.is_empty());
+        let pb = playstate::playback_cache().get(&net, &NoLogin, &item.id).unwrap();
+        let choice = choose(&pb, &playstate::wishes()).unwrap();
+        println!("streams: {:?}, subtitles {:?} of {:?}, access {:?}", choice.streams, choice.subtitles, choice.subtitle_options, choice.access_options);
+        let prepared = prepare_stream(&net, &choice.streams[0], 1080);
+        println!("prepared: {prepared:?}");
+        assert!(matches!(prepared, Prepared::Play(_)));
+        if let Some(f) = subtitle_file(&pb, choice.subtitles) {
+            let t = playback::load_track(&net, &f.url).unwrap();
+            println!("subtitles: {} ({})", f.url, if t.is_empty() { "empty" } else { "cues" });
+        }
+        println!("next: {:?}", catalog::get_next(&net, &item.id).map(|n| n.map(|n| n.title)));
+        println!("related: {:?}", catalog::get_related(&net, &item.id).map(|r| r.len()));
+    }
 }

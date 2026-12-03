@@ -37,17 +37,35 @@ land on the TV, with the commit that did it.
 - [x] Front page `/` and any page path (`/page?path=`), rows of lists, 5-min cache (8e6e472, e368c6f; pending TV test).
   Not yet: the page kept for the next start (needs `api/store.rs`), `prefetchSoon` (detail pages), the login's rows
 - [x] Grid view for a whole list (paged `/lists/<id>`) (e368c6f; pending TV test)
-- [ ] Category pages (`/kategorier`), seasons/series (`/saeson/...`, `/program/...`)
+- [ ] Category pages (`/kategorier`)
+- [x] Seasons/series/episode pages (`/saeson/...`, `/episode/...`, `/program/...`): the detail view below (03cfd65; pending TV test)
 
 ### Detail + VOD (`views/detail.ts`, `player/vod-player.ts`, `api/playback.ts`, `player/choices.ts`)
-- [ ] Detail view: art, title, description, actions (play, start over, more episodes, bookmark)
-- [ ] Episode list / seasons
-- [ ] VOD playback via media server: resolve stream (`/videos?`, `playback.ts`), AES-128 HLS, DRM → "only DR" message
-- [ ] OSD: progress, pause/play, seek ±, jump, time display (`player/osd.ts`)
-- [ ] Player menu: quality, audio track, subtitles (`player/menu.ts`, `choices.ts`)
-- [ ] Subtitles (WebVTT) rendered on the overlay (`player/subtitles.ts`)
-- [ ] Resume position, mark watched (`/account/profile/watched`), next episode (`/next?`)
-- [ ] Related (`/related?`)
+Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): every item is "built, pending TV test".
+- [x] Detail view: backdrop, title, meta line, description, Afspil / "Afspil afsnit N", zones with Up/Down (`views/detail.rs`,
+  03cfd65; pending TV test). The web app has one button; resuming is automatic (toast "Fortsætter fra ..."), "Start forfra" is in
+  the player menu. Not yet: "Log ind for at afspille" (playing needs no login here, DR answers `/items/<id>/videos` anonymously),
+  LIST = add to Min liste, the held-OK panel (`ui/actions.ts`): account phase
+- [x] Episode list / seasons: the season's episodes as a row starting at the open episode, season tabs (fetched once the focus
+  rests, 300 ms), progress bars from the resume store, the page's own rows (03cfd65; pending TV test)
+- [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
+  (HLS, MP4, archive) on a media error, "Denne titel kan kun ses i DR's egen app." for DRM (03cfd65; pending TV test — whether the
+  media server plays DR's fMP4 master with its separate audio is the big unknown, see `docs/vod.md` "Unverified")
+- [x] OSD: title, progress bar with seek marker, elapsed/duration, keys line, quality tag, description on Up/Blue, auto-hide 5 s
+  (stays while paused / seeking / at the end / on a problem / menu open) (`ui/osd.rs`, b1913f4 + 03cfd65; pending TV test)
+- [x] Seek: Left/Right ±10 s, ±30 s on presses closer than 300 ms, added up, sent at once (`vod::SeekKeys`); OK pause/play; the
+  position between the media server's reports is carried on by the clock (03cfd65; pending TV test)
+- [x] Player menu: Undertekster, Tilgængelighed (where DR has versions), Start forfra, Næste afsnit, Gå til programsiden
+  (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
+- [x] Subtitles (WebVTT) on the overlay: `SubtitleTrack::text_at_ms`, each line on a dark box, raised above the bar while it shows
+  (`ui/subs.rs`; pending TV test)
+- [x] Resume position (30 s / last minute rules), watched at the end or within the last minute, kept in memory only (`playstate.rs`:
+  `ResumeStore`, TODO back it with `store.rs` and DR's `/account/profile/watched` once there is a login) (pending TV test)
+- [x] Next episode: DR's `/items/<id>/next` (works logged out), else the next in the season; end card with a 10 s countdown, OK
+  plays now (pending TV test). Across a series' last episode only DR's answer counts
+- [ ] Reporting the position to DR (`report_position`, needs the profile token: `playstate::report_to_dr` is wired, `NoLogin`)
+- [ ] Related (`/related?`): the end card's suggestion asks `catalog::get_related`; DR answers 401 without a login, so nothing shows
+  until the account phase
 
 ### Live (`views/live.ts`, `player/live-player.ts`, `views/guide.ts`)
 - [ ] Live view: channel strip with now/next from `/schedules?`, preview channel. (Phase A: the Live section plays
@@ -97,6 +115,19 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   `catalog::image_url(src, w, h, format)` (JPEG; PNG for logos with transparency).
 - **Tiles and rows**: `ui::tile::draw_tile(ctx, item, kind, x, y, focus 0..1, alpha)`; `ui::row::RowView` (a row
   that loads its items, scrolls and lifts the focused tile); `ui::anim::Anim` for transitions.
+- **A full-screen player / media commands**: `ctx.media(Cmd::..)` sends to the media server at once (same queue as the shell's live
+  commands, so order is kept); read `ctx.live.status` (state, position/duration ms, paused, ended, error). A player view is
+  `transparent()`, pushes with `Action::Push`, starts in `show()` and sends `Cmd::Stop` in `hide()` (the shell pops it on Back).
+  The shell's `push` runs `sync_video` (stops Live) *before* the new view's `show`, so a player that starts in `show` is not
+  stopped by it. `Status` can be stale right after a command (the media thread picks it up within 20 ms): `views/player.rs`
+  `Gate` waits for `state == "indlæser"` (or 1.5 s) before it believes `ended`/`position`.
+- **Shared widgets**: `ui/widgets.rs` (`ButtonRow`, `draw_button`, `draw_bar` with a seek marker, `draw_check`), `ui/pmenu.rs`
+  (`PlayerMenu<T>`: groups, check marks, scrolls when long; pick returns your id), `ui/osd.rs` (`OsdTimer`, `OsdContent`,
+  `osd::draw`, bottom-anchored `layout`), `ui/subs.rs` (cue text on boxes, raise above the bar). Detail: `DetailView::new(path)`
+  (`View::path()` lets the shell skip opening a page already in front); player: `VodPlayerView::new(item, playlist)`.
+  `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation.
+- **Play state**: `playstate.rs`: the user's wishes (subtitles, access, quality; in memory, TODO settings/`store.rs`), the resume
+  store, the playback cache, `report_to_dr`.
 - **Live**: `ctx.live` (`LiveState`: channels, index, the media server's `Status`). The shell plays while the Live
   section is in front (`App::sync_video`) and sends `Cmd::Stop` when it is left; a full-screen player for other
   sections would extend `sync_video`.
@@ -110,6 +141,10 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   Screenshots don't show the video plane.
 - Don't leave the TV in a different state: note the foreground app first, restore it after.
 - Unit-test pure logic (`cargo test --release`), commit per feature on `jf/native`, push.
+- Phase B (0.5.0, detail + VOD player) was built and unit-tested on the host only as well; the checks that matter on the TV:
+  a title plays (log lines `vod <id>: ...`, `load`, `loadCompleted, play`), seek/pause/resume, subtitles in time, Back returns
+  to the detail page, Live still plays after leaving the player. `cargo test --release -- --ignored` resolves a real episode
+  (`live_episode_resolves_to_a_playable_stream`).
 - Phase A (0.4.0) was built and unit-tested on the host only: the TV was off limits at the time, so every Phase A
   item above is "pending TV test" (screenshots of Forside + grid, and a log of live playing after going back to Live).
 - The TV's SDL2_image is 2.0.x (`libSDL2_image-2.0.so.0.0.1`); its WebP loader is not built in ("WEBP images are not
