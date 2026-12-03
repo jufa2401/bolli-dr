@@ -12,6 +12,7 @@ use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::session::ListChange;
+use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::personal::ListActions;
 use std::time::{Duration, Instant};
 
@@ -557,6 +558,11 @@ impl View for PageView {
                 item.is_some_and(|it| self.actions.remove_key(ctx, &it, list))
             }
             Key::List => self.focused_item().is_some_and(|it| self.actions.list_key(ctx, &it)),
+            // OK held on a tile of a row: its panel (the banner has none)
+            Key::Hold => {
+                let held = self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0).map(|r| (r.focused().cloned(), r.data.list));
+                held.is_some_and(|(item, list)| hold_key(ctx, item.as_ref(), list, OpenWith::Open))
+            }
             _ => false,
         };
         // The focus moved: what the tile opens is fetched once it rests (page.ts `prefetchSoon`)

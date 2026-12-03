@@ -4,6 +4,7 @@ pub mod account;
 pub mod detail;
 pub mod grid;
 pub mod guide;
+pub mod holdpanel;
 pub mod live;
 pub mod live_panel;
 pub mod live_player;

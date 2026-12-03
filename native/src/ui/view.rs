@@ -145,6 +145,8 @@ pub enum Action {
     /// The focus is on this tile (None: on nothing that opens a page): once it rests, what it opens is fetched ahead
     /// (catalog.ts `prefetchSoon`)
     Prefetch(Option<Item>),
+    /// OK held on a tile: its text and actions in the panel (actions.ts `holdKey`)
+    Hold(crate::views::live_panel::PanelContent<crate::views::holdpanel::HoldAction>),
 }
 
 /// Where the login goes on to

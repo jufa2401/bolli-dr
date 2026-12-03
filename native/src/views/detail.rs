@@ -18,6 +18,7 @@ use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::{BUTTON_H, ButtonRow};
+use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::page::LoadStatus;
 use crate::views::personal::{ListActions, ListPlan, plan_list_key};
 use crate::views::player::VodPlayerView;
@@ -653,6 +654,18 @@ impl View for DetailView {
                 true
             }
             Key::List => self.list_target().is_some_and(|it| self.actions.list_key(ctx, &it)),
+            // A tile: its panel (an episode plays, as OK does); the buttons: the programme's own (no Åbn: it is open)
+            Key::Hold => match self.zone {
+                Zone::Episodes => {
+                    let it = self.episodes.as_ref().and_then(|e| e.focused().cloned());
+                    hold_key(ctx, it.as_ref(), None, OpenWith::Play)
+                }
+                Zone::Row(i) => {
+                    let it = self.rows.get(i).and_then(|r| r.focused().cloned());
+                    hold_key(ctx, it.as_ref(), None, OpenWith::Open)
+                }
+                Zone::Buttons | Zone::Seasons => hold_key(ctx, self.item.as_ref(), None, OpenWith::Nothing),
+            },
             _ => false,
         }
     }

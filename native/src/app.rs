@@ -23,6 +23,9 @@ use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
 use crate::ui::{keyhelp, overlays};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, AfterLogin, Ctx, Key, LiveState, View};
+use crate::views::holdpanel::HoldAction;
+use crate::views::live_panel::{InfoPanel, PanelKey};
+use crate::views::personal::ListActions;
 use crate::views::{
     account::AccountView, detail::DetailView, grid::GridView, guide::GuideView, live::LiveView, live_player::LivePlayerView,
     livehub::{Hub, LiveHub}, page::PageView, player::VodPlayerView, search::SearchView, settings::SettingsView,
@@ -126,6 +129,9 @@ pub struct App {
     /// The tile the focus rests on: its page is fetched ahead (catalog.ts `prefetchSoon`), and its backdrop picture
     prefetch: PrefetchSoon,
     ahead: Pending<Option<String>>,
+    /// OK held on a tile: its text and actions (main.ts `panel`), and the list actions its buttons do
+    panel: InfoPanel<HoldAction>,
+    hold_actions: ListActions,
     /// Changes of the user's lists, of the login (main.ts `loginChanged`, `listChanged`, `refreshPersonal`)
     events: Receiver<PersonalEvent>,
     /// DR ended the login (told from a worker thread)
@@ -177,6 +183,8 @@ impl App {
             base: Instant::now(),
             prefetch: PrefetchSoon::default(),
             ahead: Pending::none(),
+            panel: InfoPanel::default(),
+            hold_actions: ListActions::default(),
             events: services.account.subscribe(),
             login_ended,
             _keep_alive: services.auth.keep_alive(),
@@ -518,8 +526,7 @@ impl App {
             // The full-screen live player is in front (the Live section and the guide are pages, not players)
             playing: live_playing,
             vod_playing,
-            // The held-OK panel is not built yet (needs key-up events; see PARITY.md)
-            panel_open: false,
+            panel_open: self.panel.is_open(),
             menu_focused: self.menu_focused,
             logged_in: session::logged_in(),
             channels: self.hub.borrow().data.channels.len(),
@@ -549,7 +556,26 @@ impl App {
                 self.quit = true;
                 true
             }
-            HeadStep::Panel => match keymap::route_tail(mk, &ctx) {
+            HeadStep::Panel => {
+                // The panel keeps its own keys; others close it and do what they do (main.ts `route`)
+                if self.panel.is_open() {
+                    match self.panel.key(key) {
+                        PanelKey::Used | PanelKey::Closed => return true,
+                        PanelKey::Press(action) => {
+                            self.perform_hold(env, action);
+                            return true;
+                        }
+                        PanelKey::Unused => self.panel.close(),
+                    }
+                }
+                self.route_tail(env, mk, &ctx)
+            }
+        }
+    }
+
+    /// `route`'s second half: the keys that go to the search, Mit indhold, the players, the menu and the screens
+    fn route_tail(&mut self, env: &mut Env, mk: keymap::Key, ctx: &RouteCtx) -> bool {
+        match keymap::route_tail(mk, ctx) {
                 Tail::OpenSearch | Tail::OpenSearchVoice => {
                     self.pending_section = None;
                     self.menu_focused = false;
@@ -571,7 +597,20 @@ impl App {
                     true
                 }
                 _ => false,
-            },
+        }
+    }
+
+    /// A button of the held-OK panel (the panel is closed): what OK, LIST or 0 would do on the tile
+    fn perform_hold(&mut self, env: &mut Env, action: HoldAction) {
+        match action {
+            HoldAction::Open(item) => self.open_item(env, item),
+            HoldAction::Play(item) => self.play(env, Box::new(VodPlayerView::new(item, Vec::new()))),
+            HoldAction::AddToList(item) => {
+                self.hold_actions.list_key(ctx!(env, &self.live), &item);
+            }
+            HoldAction::RemoveFrom(list, item) => {
+                self.hold_actions.remove_now(ctx!(env, &self.live), &item, list);
+            }
         }
     }
 
@@ -590,6 +629,7 @@ impl App {
     /// Red (and the web app's reload): every screen built afresh, Forside with the focus in the menu; the login stays
     fn fresh_start(&mut self, env: &mut Env) {
         self.shell.help = None;
+        self.panel.close();
         self.clear_stack(env);
         if let Some(v) = self.sections.get_mut(self.current) {
             v.hide(ctx!(env, &self.live));
@@ -746,6 +786,7 @@ impl App {
                     Action::KeyHelp => self.open_help(),
                     Action::Play(v) => self.play(env, v),
                     Action::Login(then) => self.open_account(env, then),
+                    Action::Hold(content) => self.panel.open(content),
                     Action::Prefetch(item) => {
                         let now = self.now_ms();
                         self.prefetch.soon(item.as_ref(), now);
@@ -884,6 +925,7 @@ impl App {
         }
         self.pictures(env);
         self.prefetching(env);
+        self.hold_actions.update(ctx!(env, &self.live));
         // In the background only the fresh start happens: the live data and the screens wait (main.ts `tick`)
         if self.life.hidden() {
             self.hidden_tick(env);
@@ -923,6 +965,7 @@ impl App {
         if !self.shell.online && !self.stack.last().is_some_and(|v| v.transparent()) {
             overlays::draw_offline(&mut env.gfx);
         }
+        self.panel.draw(ctx!(env, live));
         if let Some(help) = &self.shell.help {
             keyhelp::draw(&mut env.gfx, help);
         }

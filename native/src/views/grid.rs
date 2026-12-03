@@ -11,6 +11,7 @@ use crate::ui::theme::*;
 use crate::ui::tile::draw_tile;
 use crate::session::ListChange;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::personal::ListActions;
 use std::collections::HashSet;
 use std::time::Duration;
@@ -208,6 +209,7 @@ impl View for GridView {
                 Some(it) => self.actions.list_key(ctx, &it),
                 None => false,
             },
+            Key::Hold => hold_key(ctx, self.items.get(self.focus), self.row.list, OpenWith::Open),
             _ => false,
         }
     }
