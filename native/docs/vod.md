@@ -49,6 +49,10 @@ choice.subtitles    // Subtitles to show (Off/Foreign/All); choice.subtitle_opti
 - Reporting: `report_position(&net, &session, id, seconds)` (PUT, profile token). The caller then drops its
   cached watched / continue-watching lists.
 - Master helpers: `parse_master`, `pick_variant`, `playlist_encryption`.
+- AES-128 (`Stream::encrypted`, DR's `drm: PlayReady`): the media server cannot decrypt fMP4 (error 203 "AV Type Not Founded").
+  `views/player.rs` `prepare_stream` plays `hlsproxy::url_for(master)` when `check_hls` says `Encryption::Aes128`: a local
+  HTTP server on 127.0.0.1 (started on first use) that serves rewritten playlists and decrypted segments (`src/hlsproxy.rs`
+  docs). Other methods stay "only DR". Host-tested; the TV test is pending.
 
 ## `subtitles.rs`
 

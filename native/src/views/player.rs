@@ -6,7 +6,7 @@
 //! subtitles itself, and at the end counts down to the next episode or shows one of DR's suggestions.
 //!
 //! The flow: `begin` fetches the title's streams (a worker), `choose` picks the version for the user's wishes, a
-//! worker prepares the stream (the DRM check of an HLS master, the variant of a live archive), then `Cmd::PlayVod`
+//! worker prepares the stream (the DRM check of an HLS master, AES-128 through the local decrypting proxy `hlsproxy`, the variant of a live archive), then `Cmd::PlayVod`
 //! goes to the media server and `update` follows its `Status` (position, duration, pause, end, error). A stream that
 //! fails makes way for the next one (HLS, MP4, archive); none left: "Programmet kan ikke afspilles lige nu".
 //!
@@ -15,7 +15,7 @@
 
 use crate::api::catalog::{self, Item, image_url};
 use crate::api::playback::{
-    self, Access, Failure, Http, NoLogin, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
+    self, Access, Encryption, Failure, Http, NoLogin, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
 };
 use crate::jobs::Pending;
 use crate::media::{Cmd, Status};
@@ -255,6 +255,14 @@ fn prepare_stream(http: &dyn Http, stream: &Stream, max_height: u32) -> Prepared
     match stream.kind {
         StreamKind::Hls => match check_hls(http, &stream.url, max_height) {
             Err(f) if !f.retryable => Prepared::Failed(f),
+            // AES-128 (DR's "PlayReady" versions): the media server cannot decrypt fMP4, our proxy does
+            Ok(Encryption::Aes128) => match crate::hlsproxy::url_for(&stream.url) {
+                Ok(url) => Prepared::Play(url),
+                Err(e) => {
+                    crate::log(&format!("hlsproxy: {e}; playing the address directly"));
+                    Prepared::Play(stream.url.clone())
+                }
+            },
             _ => Prepared::Play(stream.url.clone()),
         },
         StreamKind::Mp4 => Prepared::Play(stream.url.clone()),
@@ -1224,7 +1232,9 @@ mod tests {
                 ("https://h/audio.m3u8".to_string(), "#EXTM3U\n#EXTINF:6,\na.m4s\n".to_string()),
             ]))
         };
-        assert_eq!(prepare_stream(&site("AES-128"), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
+        // AES-128 goes through the local decrypting proxy (127.0.0.1, `.m3u8` so the media server loads it as HLS)
+        let Prepared::Play(proxied) = prepare_stream(&site("AES-128"), &hls("https://h/m.m3u8"), 1080) else { panic!("AES-128 plays") };
+        assert!(proxied.starts_with("http://127.0.0.1:") && proxied.contains("/p.m3u8?u=https%3A%2F%2Fh%2Fm.m3u8"), "{proxied}");
         assert_eq!(prepare_stream(&site("NONE"), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
         assert_eq!(prepare_stream(&site("SAMPLE-AES"), &hls("https://h/m.m3u8"), 1080), Prepared::Failed(Failure::only_dr()));
         // The message is DR's, exactly

@@ -51,6 +51,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
   (HLS, MP4, archive) on a media error, "Denne titel kan kun ses i DR's egen app." for DRM (03cfd65; pending TV test — whether the
   media server plays DR's fMP4 master with its separate audio is the big unknown, see `docs/vod.md` "Unverified")
+- [x] AES-128 HLS via local decrypting proxy (`hlsproxy.rs`: 127.0.0.1, decrypts DR's `/encrypted/` fMP4 HLS per segment, init section clear; the media server alone fails with "AV Type Not Founded") (built, pending TV test)
 - [x] OSD: title, progress bar with seek marker, elapsed/duration, keys line, quality tag, description on Up/Blue, auto-hide 5 s
   (stays while paused / seeking / at the end / on a problem / menu open) (`ui/osd.rs`, b1913f4 + 03cfd65; pending TV test)
 - [x] Seek: Left/Right ±10 s, ±30 s on presses closer than 300 ms, added up, sent at once (`vod::SeekKeys`); OK pause/play; the

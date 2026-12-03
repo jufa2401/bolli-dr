@@ -685,7 +685,7 @@ pub fn ts_variant(master_text: &str, base: &str, max_height: u32) -> Option<VodV
 #[derive(Debug, Clone, PartialEq)]
 pub enum Encryption {
     None,
-    /// AES-128 with the key from EXT-X-KEY: the media server decrypts it
+    /// AES-128 with the key from EXT-X-KEY: not playable by the media server (fMP4); `hlsproxy` decrypts it
     Aes128,
     /// Another method (SAMPLE-AES, a DRM system): not playable
     Unsupported(String),

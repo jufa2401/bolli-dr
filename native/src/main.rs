@@ -15,6 +15,7 @@ mod app;
 mod danish_time;
 mod dr;
 mod hls;
+mod hlsproxy;
 mod jobs;
 #[allow(dead_code)]
 mod live;
