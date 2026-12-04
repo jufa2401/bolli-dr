@@ -173,7 +173,7 @@ timing, network-back retry, LIST/GUIDE key table. What is left:
 
 ## UI API (how a phase plugs in a screen)
 
-Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `src/api/` (DR's API).
+Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `core/` (the `bolli-core` crate shared with the desktop app: `api/` DR's API, `live/`, `misc/` models, settings, session, store, hlsproxy; see `core/README.md`).
 
 - **A screen** implements `ui::view::View` (= `core/view.ts`): `draw(ctx)` every frame it is in front,
   `key(ctx, Key) -> bool` (true = used; unused keys go to the shell: Up at the top of a section goes to the menu,

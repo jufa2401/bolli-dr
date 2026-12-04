@@ -9,7 +9,7 @@ separate audio group, start position, `sourceInfo` duration unit) was not tested
 ## Threading
 
 - `api::playback` functions that take `&dyn Http` **block on the network**: call them from a worker thread, never
-  the UI thread. `Net` (src/net.rs) implements `Http`.
+  the UI thread. `Net` (core/src/net.rs) implements `Http`.
 - `media::Media` owns its own thread (Luna calls, event pump). `send(Cmd)` never blocks; read `status()` each frame.
 - `subtitles`, `vod`, and the choosing functions are pure and cheap: fine on the UI thread.
 
@@ -52,7 +52,7 @@ choice.subtitles    // Subtitles to show (Off/Foreign/All); choice.subtitle_opti
 - AES-128 (`Stream::encrypted`, DR's `drm: PlayReady`): the media server cannot decrypt fMP4 (error 203 "AV Type Not Founded").
   `views/player.rs` `prepare_stream` plays `hlsproxy::url_for(master)` when `check_hls` says `Encryption::Aes128`: a local
   HTTP server (`tiny_http`, a thread per request) on 127.0.0.1 (started on first use) that serves rewritten playlists and
-  decrypted segments (`src/hlsproxy.rs` docs). Playlists are parsed and written with `m3u8-rs` (`src/hls.rs`; strict about
+  decrypted segments (`core/src/hlsproxy.rs` docs). Playlists are parsed and written with `m3u8-rs` (`core/src/hls.rs`; strict about
   mandatory attributes, e.g. NAME on EXT-X-MEDIA, BANDWIDTH on EXT-X-STREAM-INF: a tag without them is passed through as
   an unknown tag, not rewritten); addresses are joined with `url` and nested with `percent-encoding`. Other methods stay "only DR". Host-tested; the TV test is pending.
 

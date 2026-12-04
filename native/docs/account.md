@@ -87,7 +87,7 @@ choice. `about()` gives the Om pane. Typed getters for the app/players: `live_pa
 - Theme choice list is the web app's single "Bolli"; extend `THEME_CHOICES` with the native themes.
 
 ## UI wiring (done, UI-account phase)
-- `src/session.rs`: `session::init()` at app start (store, saved login, `Account`, `Settings`; `get()`/`logged_in()`/`settings()`/`store()` for the
+- `core/src/session.rs`: `session::init(&data_dir)` at app start (store, saved login, `Account`, `Settings`; `get()`/`logged_in()`/`settings()`/`store()` for the
   rest; before `init`, i.e. in host tests, logged out and in-memory settings). `LoginSession` is the `playback::Session` of the stream lookups
   (account token) and conversions `from_account`/`to_account` between `api::account::Item` and `api::catalog::Item`.
 - `api/catalog.rs` is login-aware through it: `/page` from the non-CDN host with the registered params, `get_with_login` for every GET, user rows
