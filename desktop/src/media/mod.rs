@@ -5,8 +5,16 @@
 //! queue a [`Remote`] and wake the app's tick, which hands it to the screen in front (`Screen::remote`). Every tick
 //! the screen in front says what plays (`Screen::now_playing`); [`MediaSession`] passes it on only when something
 //! changed that the system cannot work out itself (it runs the clock on from elapsed + rate), and clears it when
-//! nothing plays. Elsewhere (Linux) the session keeps its bookkeeping and talks to nobody.
+//! nothing plays.
+//!
+//! Linux: MPRIS through `souvlaki` (`linux.rs`, same model: its D-Bus thread queues a [`Remote`] and wakes the
+//! tick). On macOS `souvlaki` is not used: its macOS side has no skip ±10 s commands, no live flag and does not
+//! enable or disable the commands per title, which `mac.rs` does. Also on Linux, the display is kept awake
+//! (`keepawake`: org.freedesktop.ScreenSaver) while a video plays, and let go on pause, stop or leaving the player
+//! (macOS: AVPlayer keeps the display awake itself while it plays video).
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod mac;
 
@@ -105,6 +113,18 @@ pub struct MediaSession {
     artwork_job: Pending<Vec<u8>>,
     #[cfg(target_os = "macos")]
     mac: Option<mac::MacMedia>,
+    #[cfg(target_os = "linux")]
+    linux: Option<linux::LinuxMedia>,
+    /// Linux: held while a video plays (the display stays on), dropped to let it sleep again
+    #[cfg(target_os = "linux")]
+    awake: Option<keepawake::KeepAwake>,
+    /// What `keep_awake` last decided (acted on only when it changes)
+    awake_wanted: bool,
+}
+
+/// Whether the display should be kept awake: something plays (not paused, not stopped, not left)
+pub fn keep_awake(now: Option<&NowPlaying>) -> bool {
+    now.is_some_and(|np| np.playing)
 }
 
 impl MediaSession {
@@ -119,6 +139,38 @@ impl MediaSession {
             artwork_job: Pending::none(),
             #[cfg(target_os = "macos")]
             mac: mac::MacMedia::new(),
+            #[cfg(target_os = "linux")]
+            linux: linux::LinuxMedia::new(),
+            #[cfg(target_os = "linux")]
+            awake: None,
+            awake_wanted: false,
+        }
+    }
+
+    /// Holds or lets go of the display (Linux; a no-op elsewhere)
+    fn set_awake(&mut self, wanted: bool) {
+        if wanted == self.awake_wanted {
+            return;
+        }
+        self.awake_wanted = wanted;
+        // TODO(linux): unverified (not built or run); check with `gnome-session-inhibit --list` or
+        // `busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive`
+        #[cfg(target_os = "linux")]
+        {
+            self.awake = None;
+            if wanted {
+                let made = keepawake::Builder::default()
+                    .display(true)
+                    .reason("Video afspilles")
+                    .app_name("Bolli DR")
+                    .app_reverse_domain(crate::APP_ID)
+                    .create();
+                match made {
+                    Ok(a) => self.awake = Some(a),
+                    Err(e) => eprintln!("bolli-desktop: cannot keep the display awake ({e})"),
+                }
+            }
+            eprintln!("bolli-desktop: display kept awake: {}", self.awake.is_some());
         }
     }
 
@@ -134,6 +186,7 @@ impl MediaSession {
                 Err(e) => eprintln!("bolli-desktop: now playing artwork: {e}"),
             }
         }
+        self.set_awake(keep_awake(now.as_ref()));
         let Some(np) = now else {
             if self.last.take().is_some() {
                 eprintln!("bolli-desktop: now playing cleared");
@@ -142,6 +195,10 @@ impl MediaSession {
                 self.artwork_job = Pending::none();
                 #[cfg(target_os = "macos")]
                 if let Some(m) = &self.mac {
+                    m.clear();
+                }
+                #[cfg(target_os = "linux")]
+                if let Some(m) = &mut self.linux {
                     m.clear();
                 }
             }
@@ -178,6 +235,10 @@ impl MediaSession {
         if let Some(m) = &self.mac {
             m.set(&np, self.artwork.as_deref());
         }
+        #[cfg(target_os = "linux")]
+        if let Some(m) = &mut self.linux {
+            m.set(&np);
+        }
         self.last = Some(np);
         self.last_at_ms = now_ms;
     }
@@ -185,7 +246,14 @@ impl MediaSession {
 
 #[cfg(test)]
 mod tests {
-    use super::{NowPlaying, Remote, drain, needs_push, push};
+    use super::{NowPlaying, Remote, drain, keep_awake, needs_push, push};
+
+    #[test]
+    fn the_display_is_kept_awake_only_while_something_plays() {
+        assert!(keep_awake(Some(&vod(10.0, true))));
+        assert!(!keep_awake(Some(&vod(10.0, false))), "paused");
+        assert!(!keep_awake(None), "stopped or left the player");
+    }
 
     fn vod(elapsed: f64, playing: bool) -> NowPlaying {
         NowPlaying { title: "Afsnit 1".into(), programme: "Serie".into(), elapsed, duration: Some(3000.0), playing, can_skip: true, ..Default::default() }

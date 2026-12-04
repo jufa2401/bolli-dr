@@ -1,81 +1,56 @@
 #!/opt/homebrew/bin/bash
-# Packs the release binary as an ad-hoc signed "Bolli DR.app" and zips it to desktop/dist/Bolli-DR-macos.zip.
+# Packs the release binary as "Bolli DR.app" with cargo-packager (config: [package.metadata.packager] in
+# desktop/Cargo.toml), signed with the stable "Bolli DR Local Signing" identity, and zips it to
+# desktop/dist/Bolli-DR-macos.zip.
 #
-#   desktop/scripts/bundle.sh [BINARY]
+#   desktop/scripts/bundle.sh
 #
-# BINARY defaults to desktop/target/release/bolli-desktop (build it first, e.g. with scripts/remote-build.sh).
-# The bundle id is org.bolli.dr.desktop, which is also the app's data directory under ~/Library/Application Support.
-# The icon (AppIcon.icns, CFBundleIconFile) is drawn by scripts/make-icon.swift at every size. Signed ad hoc (codesign -s -): a downloaded copy needs
-# `xattr -dr com.apple.quarantine "Bolli DR.app"` or right-click > Open the first time.
+# Needs: the binary in desktop/target/release/bolli-desktop (scripts/remote-build.sh), the cargo-packager CLI
+# (`cargo install cargo-packager --locked`; it compiles nothing here), and the identity (scripts/signing-setup.sh,
+# once per Mac). The signature's designated requirement names that certificate, so it is the same for every
+# build (an ad-hoc signature's changes every build). A downloaded copy still needs `xattr -dr com.apple.quarantine "Bolli DR.app"`
+# (or right-click > Open) the first time: the certificate is self-signed and the app is not notarised.
+# No dmg: cargo-packager's dmg step lays out its window with Finder (AppleScript), which opens windows.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd "$script_dir/.." && pwd)"
-repo_dir="$(cd "$desktop_dir/.." && pwd)"
-binary="${1:-$desktop_dir/target/release/bolli-desktop}"
-dist="$desktop_dir/dist"
-app="$dist/Bolli DR.app"
-zip="$dist/Bolli-DR-macos.zip"
+binary="$desktop_dir/target/release/bolli-desktop"
+app="$desktop_dir/dist/Bolli DR.app"
+zip="$desktop_dir/dist/Bolli-DR-macos.zip"
+signing_dir="${BOLLI_SIGNING_DIR:-$HOME/bolli-signing}"
+kc="$signing_dir/bolli-signing.keychain-db"
 
-if [[ ! -x "$binary" ]]; then
-    echo "bundle: no binary at $binary (build it first)" >&2
+export PATH="$HOME/.cargo/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"
+
+if [[ $# -gt 0 ]]; then
+    echo "bundle: takes no arguments; it packs $binary" >&2
+    exit 2
+fi
+if [[ ! -x "$binary" ]] || ! file "$binary" | grep -q 'Mach-O 64-bit executable arm64'; then
+    echo "bundle: no macOS arm64 binary at $binary (build it first: scripts/remote-build.sh)" >&2
     exit 1
 fi
-if ! file "$binary" | grep -q 'Mach-O 64-bit executable arm64'; then
-    echo "bundle: $binary is not a macOS arm64 executable" >&2
+if ! command -v cargo-packager >/dev/null; then
+    echo "bundle: no cargo-packager (cargo install cargo-packager --locked)" >&2
     exit 1
 fi
+"$script_dir/signing-setup.sh" --check >/dev/null
 
-version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$desktop_dir/Cargo.toml" | head -n 1)"
+# codesign finds the identity only in a keychain on the search list: ours is added while signing, then the list
+# is put back as it was (also when packaging fails)
+mapfile -t search < <(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+restore() { security list-keychains -d user -s "${search[@]}"; }
+trap restore EXIT
+security unlock-keychain -p "$(cat "$signing_dir/keychain.pass")" "$kc"
+security list-keychains -d user -s "${search[@]}" "$kc"
 
 rm -rf "$app" "$zip"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$binary" "$app/Contents/MacOS/bolli-desktop"
+(cd "$desktop_dir" && cargo packager --release --formats app)
+restore
+trap - EXIT
 
-# The icon: drawn at every size iconutil wants (a red rounded square, a play glyph, "DR")
-iconset="$(mktemp -d)/AppIcon.iconset"
-swift "$script_dir/make-icon.swift" "$iconset"
-iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
-rm -rf "$(dirname "$iconset")"
-
-cat >"$app/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleIdentifier</key>
-    <string>org.bolli.dr.desktop</string>
-    <key>CFBundleName</key>
-    <string>Bolli DR</string>
-    <key>CFBundleDisplayName</key>
-    <string>Bolli DR</string>
-    <key>CFBundleExecutable</key>
-    <string>bolli-desktop</string>
-    <key>CFBundleIconFile</key>
-    <string>AppIcon</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>${version}</string>
-    <key>CFBundleVersion</key>
-    <string>${version}</string>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>da</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.entertainment</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>12.0</string>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSSupportsAutomaticGraphicsSwitching</key>
-    <true/>
-</dict>
-</plist>
-EOF
-plutil -lint "$app/Contents/Info.plist" >/dev/null
-
-codesign --force --deep --sign - "$app"
 codesign --verify --deep --strict "$app"
-
+codesign -d -r- "$app" 2>&1 | grep designated
 ditto -c -k --norsrc --keepParent "$app" "$zip"
-echo "bundle: $zip ($(du -h "$zip" | cut -f1))"
+echo "bundle: $zip ($(du -h "$zip" | cut -f1), version $(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString))"

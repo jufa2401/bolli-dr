@@ -733,6 +733,25 @@ mod tests {
     ]"#;
 
     #[test]
+    fn with_a_secret_store_the_login_lives_there() {
+        use crate::api::store::testutil::MemorySecrets;
+        let secrets = Arc::new(MemorySecrets::default());
+        let store = Arc::new(Store::in_memory());
+        store.use_secrets(secrets.clone()).unwrap();
+        let r = rig_with(store.clone());
+        logged_in(&r, true);
+        let held: Session = serde_json::from_str(&secrets.value(keys::SESSION).unwrap()).unwrap();
+        assert_eq!(held.refresh_token, "rt-1");
+        // The next start (a new store on the same keychain) is logged in
+        let next = Arc::new(Store::in_memory());
+        next.use_secrets(secrets.clone()).unwrap();
+        assert_eq!(rig_with(next).auth.profile_token().as_deref(), Some("prof-1"));
+        // Logging out deletes it there
+        r.auth.logout();
+        assert_eq!(secrets.value(keys::SESSION), None);
+    }
+
+    #[test]
     fn device_code_from_dr_reply() {
         let raw: Value = serde_json::from_str(AUTHORIZE).unwrap();
         let c = to_device_code(&raw, T0).unwrap();
