@@ -4,6 +4,7 @@
 //! under it waits (its keys come here first while it is open). The Live section and the Tv-guide each own one.
 
 use crate::live::actions::{MoreAbout, ProgrammeAction};
+
 use crate::ui::gfx::{Font, black, font, rect, rgba, white};
 use crate::ui::theme::*;
 use crate::ui::view::{Ctx, Key};
@@ -32,26 +33,48 @@ const GROUND: crate::sdl::Color = rgba(0x1c, 0x1c, 0x1e, 255);
 
 /// What a key did to the panel
 #[derive(Debug, PartialEq)]
-pub enum PanelKey {
+pub enum PanelKey<A = ProgrammeAction> {
     /// Not the panel's key: it closes and the screen does what the key does (number keys, colour keys)
     Unused,
     Used,
     Closed,
     /// OK on a button (the panel closed): the screen performs it
-    Press(ProgrammeAction),
+    Press(A),
 }
 
-#[derive(Default)]
-pub struct InfoPanel {
-    content: Option<MoreAbout>,
+/// What a panel shows: a logo, "DR1  ·  13:05 – 13:45  ·  40 min", a title, a text and buttons that each do an `A`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PanelContent<A> {
+    pub logo_url: String,
+    pub meta: String,
+    pub title: String,
+    pub text: String,
+    pub buttons: Vec<(String, A)>,
+}
+
+impl From<MoreAbout> for PanelContent<ProgrammeAction> {
+    fn from(m: MoreAbout) -> Self {
+        PanelContent { logo_url: m.logo_url, meta: m.meta, title: m.title, text: m.text, buttons: m.buttons.into_iter().map(|b| (b.label, b.action)).collect() }
+    }
+}
+
+/// The panel (src/ui/panel.ts): the Live screens' "MERE" panel (`A` = `ProgrammeAction`) and the shell's held-OK panel
+pub struct InfoPanel<A = ProgrammeAction> {
+    content: Option<PanelContent<A>>,
     index: usize,
     /// The title and text broken into lines, once the first frame knows the fonts
     lines: Option<(Vec<String>, Vec<String>)>,
 }
 
-impl InfoPanel {
-    pub fn open(&mut self, content: MoreAbout) {
-        self.content = Some(content);
+impl<A> Default for InfoPanel<A> {
+    fn default() -> Self {
+        InfoPanel { content: None, index: 0, lines: None }
+    }
+}
+
+impl<A: Clone> InfoPanel<A> {
+    pub fn open(&mut self, content: impl Into<PanelContent<A>>) {
+        self.content = Some(content.into());
         self.index = 0;
         self.lines = None;
     }
@@ -65,7 +88,7 @@ impl InfoPanel {
         self.lines = None;
     }
 
-    pub fn key(&mut self, key: Key) -> PanelKey {
+    pub fn key(&mut self, key: Key) -> PanelKey<A> {
         let Some(c) = &self.content else { return PanelKey::Unused };
         match key {
             Key::Left | Key::Right => {
@@ -73,8 +96,9 @@ impl InfoPanel {
                 self.index = if key == Key::Left { self.index.saturating_sub(1) } else { (self.index + 1).min(last) };
                 PanelKey::Used
             }
-            Key::Ok => {
-                let action = c.buttons.get(self.index).map(|b| b.action.clone());
+            // A held OK does what OK does (panel.ts: `case KEY.OK: case KEY.HOLD`)
+            Key::Ok | Key::Hold => {
+                let action = c.buttons.get(self.index).map(|b| b.1.clone());
                 self.close();
                 match action {
                     Some(a) => PanelKey::Press(a),
@@ -135,7 +159,7 @@ impl InfoPanel {
         ctx.gfx.text_in(F_HINT, hint, x + inner - hw, y, BUTTONS_H, white(0.5));
         let mut bx = x;
         for (i, b) in c.buttons.iter().enumerate() {
-            bx += draw_button(ctx.gfx, bx, y + (BUTTONS_H - BUTTON_H) / 2, &b.label, i == self.index) + BUTTON_GAP;
+            bx += draw_button(ctx.gfx, bx, y + (BUTTONS_H - BUTTON_H) / 2, &b.0, i == self.index) + BUTTON_GAP;
         }
     }
 }
@@ -157,14 +181,14 @@ mod tests {
 
     #[test]
     fn closed_panel_takes_no_keys() {
-        let mut p = InfoPanel::default();
+        let mut p = InfoPanel::<ProgrammeAction>::default();
         assert_eq!(p.key(Key::Ok), PanelKey::Unused);
         assert!(!p.is_open());
     }
 
     #[test]
     fn left_right_move_between_buttons_and_ok_presses_one() {
-        let mut p = InfoPanel::default();
+        let mut p = InfoPanel::<ProgrammeAction>::default();
         p.open(about(&[("Se live", 0), ("Se fra start", 1)]));
         assert_eq!(p.key(Key::Left), PanelKey::Used, "stops at the first");
         assert_eq!(p.key(Key::Right), PanelKey::Used);
@@ -175,7 +199,7 @@ mod tests {
 
     #[test]
     fn ok_without_buttons_just_closes() {
-        let mut p = InfoPanel::default();
+        let mut p = InfoPanel::<ProgrammeAction>::default();
         p.open(about(&[]));
         assert_eq!(p.key(Key::Left), PanelKey::Used);
         assert_eq!(p.key(Key::Ok), PanelKey::Closed);
@@ -185,7 +209,7 @@ mod tests {
     #[test]
     fn back_and_blue_close_and_up_down_stay_in() {
         for k in [Key::Back, Key::Blue] {
-            let mut p = InfoPanel::default();
+            let mut p = InfoPanel::<ProgrammeAction>::default();
             p.open(about(&[("Se live", 0)]));
             assert_eq!(p.key(Key::Up), PanelKey::Used);
             assert_eq!(p.key(Key::Down), PanelKey::Used);
@@ -196,8 +220,15 @@ mod tests {
     }
 
     #[test]
+    fn a_held_ok_presses_like_ok() {
+        let mut p = InfoPanel::<ProgrammeAction>::default();
+        p.open(about(&[("Se live", 0)]));
+        assert_eq!(p.key(Key::Hold), PanelKey::Press(ProgrammeAction::WatchLive(0)));
+    }
+
+    #[test]
     fn other_keys_are_not_its_own() {
-        let mut p = InfoPanel::default();
+        let mut p = InfoPanel::<ProgrammeAction>::default();
         p.open(about(&[("Se live", 0)]));
         assert_eq!(p.key(Key::Digit(2)), PanelKey::Unused);
         assert_eq!(p.key(Key::Red), PanelKey::Unused);
@@ -206,7 +237,7 @@ mod tests {
 
     #[test]
     fn reopening_starts_on_the_first_button() {
-        let mut p = InfoPanel::default();
+        let mut p = InfoPanel::<ProgrammeAction>::default();
         p.open(about(&[("a", 0), ("b", 1)]));
         p.key(Key::Right);
         p.open(about(&[("a", 0), ("b", 1)]));

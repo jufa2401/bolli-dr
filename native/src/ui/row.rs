@@ -27,6 +27,8 @@ pub struct RowView {
     /// The tiles changed under the strip: scroll to the focus at the next draw
     rescroll: bool,
     pub failed_at: Option<Instant>,
+    /// Drawn from the tiles stored at the last start: the page fetches them again (`PageView::freshen`)
+    pub stale: bool,
     focus: usize,
     active: bool,
     /// Tiles' left edges and widths from the strip's start (measured once: pills are as wide as their text)
@@ -45,6 +47,7 @@ impl RowView {
             refreshing: Pending::none(),
             rescroll: false,
             failed_at: None,
+            stale: false,
             focus: 0,
             active: false,
             lefts: Vec::new(),
@@ -57,6 +60,16 @@ impl RowView {
             let items = with_more(&row.data, row.data.items.clone());
             row.take(items);
         }
+        row
+    }
+
+    /// A row drawn at once with the tiles it had at the last start (page.ts `keptFor`); empty: hidden until DR says
+    /// otherwise
+    pub fn kept(data: Row, items: Vec<Item>) -> RowView {
+        let mut row = RowView::new(data);
+        let items = with_more(&row.data, items);
+        row.take(items);
+        row.stale = true;
         row
     }
 
@@ -93,6 +106,7 @@ impl RowView {
         if !self.loaded || self.loading.waiting() || self.refreshing.waiting() {
             return;
         }
+        self.stale = false;
         let row = self.data.clone();
         self.refreshing = ctx.jobs.run(move |net| catalog::get_row_items(net, row));
     }

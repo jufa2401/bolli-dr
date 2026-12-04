@@ -381,6 +381,40 @@ impl View for LiveView {
         ctx.animate(Duration::from_millis(300));
     }
 
+    /// Back in front after the background: the focused channel's preview starts again (the app stopped the stream)
+    fn foreground(&mut self, ctx: &mut Ctx) {
+        if !self.shown {
+            return;
+        }
+        let hub_rc = self.hub.clone();
+        let mut hub = hub_rc.borrow_mut();
+        let now = now_ms();
+        let o = self.nav.preview_now(&hub.data, now);
+        if let Some(PreviewCmd::Play(i)) = o.command {
+            hub.tune(ctx, i);
+        }
+        if let Some(id) = o.guide_for {
+            hub.ask_guide(ctx.jobs, &id, now);
+        }
+        self.running = false;
+        let focus = self.nav.focus();
+        self.nav.set_preview_running(focus, false);
+        self.thumb.jump(false);
+        ctx.animate(Duration::from_millis(300));
+    }
+
+    /// The internet is back: the preview again, a channel given up on tries once more
+    fn network_back(&mut self, ctx: &mut Ctx) {
+        self.foreground(ctx);
+        if self.shown {
+            let focus = self.nav.focus();
+            let mut hub = self.hub.borrow_mut();
+            if hub.tuner.gave_up {
+                hub.retune(ctx, focus);
+            }
+        }
+    }
+
     /// Leaving: the shell stops the stream unless the guide (the other preview) or the full-screen player takes it
     fn hide(&mut self, ctx: &mut Ctx) {
         self.shown = false;

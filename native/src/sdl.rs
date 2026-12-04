@@ -48,9 +48,15 @@ impl Event {
     pub fn keycode(&self) -> i32 {
         i32::from_ne_bytes(self.0[24..28].try_into().unwrap())
     }
-    /// SDL_KeyboardEvent.repeat
+    /// The auto-repeat flag: bit 0x100 of the state word at +16 (low byte: pressed 1 / released 0; measured by
+    /// plx-native on LG's SDL, `docs/remote-keys.md` §1)
     pub fn repeat(&self) -> bool {
-        self.0[17] != 0
+        self.0[17] & 1 != 0
+    }
+    /// SDL_WindowEvent.event (the sub-event of an SDL_WINDOWEVENT; at +12 as in stock SDL, which is not verified on
+    /// LG's fork: a shifted layout reads 0 here, which is no event)
+    pub fn window_event(&self) -> u8 {
+        self.0[12]
     }
 }
 

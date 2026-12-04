@@ -10,7 +10,7 @@ use crate::jobs::Jobs;
 use crate::media::{Cmd, MediaHandle, Status};
 use std::time::{Duration, Instant};
 
-/// The remote's keys (SDL scancodes measured on the CX; LG's SDL event layout: src/sdl.rs)
+/// The remote's keys (the SDL scancode table is `misc/sdlkeys.rs`; LG's SDL event layout: src/sdl.rs)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
     Up,
@@ -19,7 +19,7 @@ pub enum Key {
     Right,
     Ok,
     Back,
-    /// CH+ / CH− (PAGE_UP / PAGE_DOWN)
+    /// CH+ / CH− (PAGE_UP / PAGE_DOWN, the Magic Remote's rocker 480/481)
     ChUp,
     ChDown,
     Digit(u8),
@@ -27,61 +27,48 @@ pub enum Key {
     Green,
     Yellow,
     Blue,
-    /// LIST (next to 0: puts the tile on Min liste), GUIDE (the key help) and OK held: no scancode measured yet for the
-    /// first two (`from_sdl` maps them once `tv keys` shows them); a held OK needs key-up events (Google TV's remote)
-    /// and is not sent yet
-    #[allow(dead_code)]
+    /// LIST (next to 0: puts the tile on Min liste) and GUIDE (the key help): their scancodes are unmeasured, the table
+    /// holds the web app's codes as candidates (`misc/sdlkeys.rs`)
     List,
-    #[allow(dead_code)]
     Guide,
-    #[allow(dead_code)]
+    /// OK held down (Google TV's remote: `KeyInput` makes it from key-down and key-up times)
     Hold,
     Other(i32),
 }
 
-pub mod scancode {
-    pub const OK: i32 = 40;
-    pub const ESCAPE: i32 = 41;
-    pub const NUM_1: i32 = 30;
-    pub const NUM_0: i32 = 39;
-    pub const PAGE_UP: i32 = 75;
-    pub const PAGE_DOWN: i32 = 78;
-    pub const RIGHT: i32 = 79;
-    pub const LEFT: i32 = 80;
-    pub const DOWN: i32 = 81;
-    pub const UP: i32 = 82;
-    pub const BACK: i32 = 482;
-    pub const RED: i32 = 486;
-    pub const GREEN: i32 = 487;
-    pub const YELLOW: i32 = 488;
-    pub const BLUE: i32 = 489;
-}
-
-/// Back is keycode 0x4000010E (AC_BACK) as well as scancode 482
-pub const KEYCODE_BACK: i32 = 0x4000_010E;
-
 impl Key {
+    /// A key event's scancode and keycode as a key: Back by its keycode too, then the scancode table, else `Other`
     pub fn from_sdl(scan: i32, keycode: i32) -> Key {
-        use scancode::*;
-        if keycode == KEYCODE_BACK {
+        if keycode == crate::misc::sdlkeys::KEYCODE_BACK {
             return Key::Back;
         }
-        match scan {
-            UP => Key::Up,
-            DOWN => Key::Down,
-            LEFT => Key::Left,
-            RIGHT => Key::Right,
-            OK => Key::Ok,
-            BACK | ESCAPE => Key::Back,
-            PAGE_UP => Key::ChUp,
-            PAGE_DOWN => Key::ChDown,
-            NUM_0 => Key::Digit(0),
-            c if (NUM_1..NUM_0).contains(&c) => Key::Digit((c - NUM_1 + 1) as u8),
-            RED => Key::Red,
-            GREEN => Key::Green,
-            YELLOW => Key::Yellow,
-            BLUE => Key::Blue,
-            c => Key::Other(c),
+        match crate::misc::keymap::Key::from_sdl(scan) {
+            Some(k) => Key::from_misc(k),
+            None => Key::Other(scan),
+        }
+    }
+
+    /// `misc::keymap`'s key as this one (the web app's search key has no key on a TV remote: `Other(-1)`)
+    pub fn from_misc(key: crate::misc::keymap::Key) -> Key {
+        use crate::misc::keymap::Key as M;
+        match key {
+            M::Up => Key::Up,
+            M::Down => Key::Down,
+            M::Left => Key::Left,
+            M::Right => Key::Right,
+            M::Ok => Key::Ok,
+            M::Back => Key::Back,
+            M::ChUp => Key::ChUp,
+            M::ChDown => Key::ChDown,
+            M::Digit(n) => Key::Digit(n),
+            M::Red => Key::Red,
+            M::Green => Key::Green,
+            M::Yellow => Key::Yellow,
+            M::Blue => Key::Blue,
+            M::List => Key::List,
+            M::Guide => Key::Guide,
+            M::Hold => Key::Hold,
+            M::Voice => Key::Other(-1),
         }
     }
 
@@ -110,6 +97,30 @@ impl Key {
     }
 }
 
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+
+    #[test]
+    fn sdl_keys_come_through_the_table() {
+        assert_eq!(Key::from_sdl(40, 13), Key::Ok);
+        assert_eq!(Key::from_sdl(0, crate::misc::sdlkeys::KEYCODE_BACK), Key::Back);
+        assert_eq!(Key::from_sdl(33, 0), Key::Digit(4));
+        assert_eq!(Key::from_sdl(480, 0), Key::ChUp);
+        assert_eq!(Key::from_sdl(458, 0), Key::Guide);
+        assert_eq!(Key::from_sdl(1056, 0), Key::List);
+        assert_eq!(Key::from_sdl(999, 0), Key::Other(999));
+    }
+
+    #[test]
+    fn both_key_types_map_to_each_other() {
+        for k in [Key::Up, Key::Ok, Key::Back, Key::ChDown, Key::Digit(7), Key::Blue, Key::List, Key::Guide, Key::Hold] {
+            assert_eq!(k.misc().map(Key::from_misc), Some(k));
+        }
+        assert_eq!(Key::Other(3).misc(), None);
+    }
+}
+
 /// What a view asks the app shell to do (handled after the key or frame)
 #[allow(dead_code)] // Toast: for the screens of later phases (account, settings)
 pub enum Action {
@@ -131,6 +142,11 @@ pub enum Action {
     Play(Box<dyn View>),
     /// The login on top of the current screen (one at a time), and on to `then` once logged in (main.ts `openAccount`)
     Login(Option<AfterLogin>),
+    /// The focus is on this tile (None: on nothing that opens a page): once it rests, what it opens is fetched ahead
+    /// (catalog.ts `prefetchSoon`)
+    Prefetch(Option<Item>),
+    /// OK held on a tile: its text and actions in the panel (actions.ts `holdKey`)
+    Hold(crate::views::live_panel::PanelContent<crate::views::holdpanel::HoldAction>),
 }
 
 /// Where the login goes on to
@@ -229,4 +245,15 @@ pub trait View {
     fn retry(&mut self, _ctx: &mut Ctx) -> bool {
         false
     }
+    /// The internet is back (src/ui/status.ts `onNetwork`): what failed to load tries again. Screens with more to do
+    /// (a live picture, a channel given up on) override it.
+    fn network_back(&mut self, ctx: &mut Ctx) {
+        self.retry(ctx);
+    }
+    /// The shell is about to pop this screen because Back was pressed (not for another way out: a number key, a page
+    /// opened from a menu): an on-demand player keeps its title loaded paused for a minute
+    fn left_by_back(&mut self) {}
+    /// The app is back in front after being in the background (main.ts `visibilitychange`): a live picture the app
+    /// stopped when it went starts again at the live edge. Only the screen in front is told.
+    fn foreground(&mut self, _ctx: &mut Ctx) {}
 }

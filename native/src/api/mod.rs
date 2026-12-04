@@ -8,6 +8,7 @@ pub mod cache;
 pub mod catalog;
 #[allow(dead_code)]
 pub mod http;
+pub mod kept;
 // Quality, the saved wish keys and `Wishes::from_saved`: for the settings phase
 #[allow(dead_code)]
 pub mod playback;

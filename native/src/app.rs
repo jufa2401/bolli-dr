@@ -6,12 +6,15 @@
 
 use crate::api::account::PersonalEvent;
 use crate::api::auth::{KeepAlive, text as login_text};
-use crate::api::catalog::{Item, opens_detail};
+use crate::api::catalog::{self, Item, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
-use crate::media::Media;
+use crate::keys::{KeyPump, RawKey};
+use crate::lifecycle::{self, Behind, Edge, ImageRelease, Lifecycle, Visibility};
+use crate::media::{Cmd, Media};
 use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
 use crate::net::Net;
+use crate::prefetch::{self, PrefetchSoon, Target};
 use crate::shell::{self, Shell};
 use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
 use crate::ui::gfx::{Gfx, rect, rgba};
@@ -20,6 +23,9 @@ use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
 use crate::ui::{keyhelp, overlays};
 use crate::ui::theme::*;
 use crate::ui::view::{Action, AfterLogin, Ctx, Key, LiveState, View};
+use crate::views::holdpanel::HoldAction;
+use crate::views::live_panel::{InfoPanel, PanelKey};
+use crate::views::personal::ListActions;
 use crate::views::{
     account::AccountView, detail::DetailView, grid::GridView, guide::GuideView, live::LiveView, live_player::LivePlayerView,
     livehub::{Hub, LiveHub}, page::PageView, player::VodPlayerView, search::SearchView, settings::SettingsView,
@@ -37,13 +43,23 @@ const APP_ID: &str = "org.bolli.dr.native";
 const IMAGE_CAP: usize = 64 * 1024 * 1024;
 /// A section not built yet (and Live, which starts a stream) is switched to once the menu rests on it this long
 const SECTION_WAIT: Duration = Duration::from_millis(250);
-/// A held arrow repeats faster than the TV draws: repeats sooner than this after the last one are dropped
-const REPEAT_GAP: Duration = Duration::from_millis(80);
 /// A live event's channel opens this long before it starts
 const EVENT_EARLY_MS: i64 = 15 * 60 * 1000;
 
-const SECTIONS: [(&str, &str); 6] =
-    [("forside", "Forside"), ("live", "Live"), ("guide", "Guide"), ("soeg", "Søg"), ("konto", "Konto"), ("indstillinger", "Indstillinger")];
+/// The web app's menu is Forside, Live, Kategorier, Børn, Søg; Guide, Konto and Indstillinger are this app's own sections
+const SECTIONS: [(&str, &str); 8] = [
+    ("forside", "Forside"),
+    ("live", "Live"),
+    ("kategorier", "Kategorier"),
+    ("boern", "Børn"),
+    ("guide", "Guide"),
+    ("soeg", "Søg"),
+    ("konto", "Konto"),
+    ("indstillinger", "Indstillinger"),
+];
+
+/// The catalogue sections: DR's pages, built again when the login changes (main.ts `loginChanged`)
+const CATALOGUE: [&str; 3] = ["forside", "kategorier", "boern"];
 
 /// What views draw and work with, owned by the loop (separate from the App so a view can borrow both)
 pub struct Env {
@@ -101,6 +117,21 @@ pub struct App {
     account_page: Option<usize>,
     after_login: Option<AfterLogin>,
     quit: bool,
+    /// SDL key events to routed keys: the scancode table, the repeat filter, OK held (keys.rs)
+    keys: KeyPump,
+    /// The app in the background or in front; the fresh start after an hour hidden (lifecycle.rs)
+    life: Lifecycle,
+    /// Behind a full-screen player the app lets go of its pictures after a while (main.ts hideApp / unhideApp)
+    release: ImageRelease,
+    /// The pictures drawn in this frame or later stay when the rest is let go (the screen Back returns to)
+    keep_frame: u64,
+    base: Instant,
+    /// The tile the focus rests on: its page is fetched ahead (catalog.ts `prefetchSoon`), and its backdrop picture
+    prefetch: PrefetchSoon,
+    ahead: Pending<Option<String>>,
+    /// OK held on a tile: its text and actions (main.ts `panel`), and the list actions its buttons do
+    panel: InfoPanel<HoldAction>,
+    hold_actions: ListActions,
     /// Changes of the user's lists, of the login (main.ts `loginChanged`, `listChanged`, `refreshPersonal`)
     events: Receiver<PersonalEvent>,
     /// DR ended the login (told from a worker thread)
@@ -145,11 +176,23 @@ impl App {
             account_page: None,
             after_login: None,
             quit: false,
+            keys: KeyPump::new(),
+            life: Lifecycle::new(0),
+            release: ImageRelease::default(),
+            keep_frame: 0,
+            base: Instant::now(),
+            prefetch: PrefetchSoon::default(),
+            ahead: Pending::none(),
+            panel: InfoPanel::default(),
+            hold_actions: ListActions::default(),
             events: services.account.subscribe(),
             login_ended,
             _keep_alive: services.auth.keep_alive(),
         };
+        crate::misc::sdlkeys::load_overrides(&crate::api::store::data_dir());
         app.live.media = Some(app.media.handle());
+        // Google TV's remote: OK held is a key of its own (Indstillinger › Fjernbetjening)
+        app.keys.set_hold_ok(app.shell.remote_kind().hold_ok());
         app.switch_section(env, "forside");
         app.update_menu();
         app
@@ -159,7 +202,10 @@ impl App {
         let hub = self.hub.clone();
         self.sections.entry(id).or_insert_with(|| -> Box<dyn View> {
             match id {
-                "forside" => Box::new(PageView::new("/", "")),
+                "forside" => Box::new(PageView::new("/", "").keeping(crate::api::store::keys::FORSIDE)),
+                // main.ts `section`: DR's category page and the children's page
+                "kategorier" => Box::new(PageView::new("/kategorier", "")),
+                "boern" => Box::new(PageView::new("/ramasjang", "")),
                 // As Indstillinger says (main.ts `makeLive`): the channel list or the Tv-guide; the Guide section is the guide
                 "live" if session::settings().live_page() == LivePage::Guide => Box::new(GuideView::new(hub)),
                 "live" => Box::new(LiveView::new(hub)),
@@ -229,6 +275,7 @@ impl App {
     /// A screen on top; the menu cannot keep the focus under it. Live stops (sync_video) before the new screen
     /// shows, so a player starting in show() is not stopped by it
     fn push(&mut self, env: &mut Env, view: Box<dyn View>) {
+        self.prefetch.soon(None, 0);
         self.leave_menu(env);
         {
             let live = &self.live;
@@ -267,6 +314,9 @@ impl App {
 
     fn back(&mut self, env: &mut Env) {
         if !self.stack.is_empty() {
+            if let Some(top) = self.stack.last_mut() {
+                top.left_by_back();
+            }
             self.pop_view(env);
             top_of(&mut self.stack, &mut self.sections, self.current).show(ctx!(env, &self.live));
             self.sync_video();
@@ -290,53 +340,183 @@ impl App {
         self.menu.set_hidden(!focused && (stacked || hidden));
     }
 
+    /// Milliseconds on the monotonic clock the models of lifecycle.rs and keys.rs count in
+    fn now_ms(&self) -> u64 {
+        self.base.elapsed().as_millis() as u64
+    }
+
+    /// A full-screen player (the live player or an on-demand one) is in front
+    fn player_up(&self) -> bool {
+        self.hub.borrow().player_open || self.stack.last().is_some_and(|v| v.transparent())
+    }
+
+    /// An on-demand player is in front (the live player is not a screen of the stack's top that is transparent only)
+    fn vod_playing(&self) -> bool {
+        !self.hub.borrow().player_open && self.stack.last().is_some_and(|v| v.transparent())
+    }
+
+    /// An SDL key event: the table, the repeat filter and OK held decide what key (if any) the screens get
+    fn raw_key(&mut self, env: &mut Env, raw: RawKey) {
+        let now = self.now_ms();
+        let pumped = self.keys.event(raw, now);
+        if let Some(note) = pumped.note {
+            crate::log(&note);
+        }
+        if let Some(key) = pumped.key {
+            crate::log(&format!("key {key:?} ({})", raw.scancode));
+            self.dispatch(env, key);
+        }
+    }
+
+    /// Every loop turn: OK held long enough becomes the hold key
+    fn key_tick(&mut self, env: &mut Env) {
+        let now = self.now_ms();
+        if let Some(key) = self.keys.tick(now) {
+            crate::log(&format!("key {key:?}"));
+            self.dispatch(env, key);
+        }
+    }
+
+    /// How long the loop may sleep waiting for an event: 50 ms, less when a held OK or the release of the pictures
+    /// is due sooner
+    fn wait_ms(&self) -> i32 {
+        let now = self.now_ms();
+        [self.keys.next_tick(), self.release.next_due()].into_iter().flatten().map(|at| at.saturating_sub(now).max(1)).fold(50, u64::min) as i32
+    }
+
+    fn dispatch(&mut self, env: &mut Env, key: Key) {
+        self.key(env, key);
+        self.act(env);
+    }
+
+    /// The app went to the background or came back (SDL's application events; lifecycle.rs has the decisions)
+    fn edge(&mut self, env: &mut Env, edge: Edge) {
+        let now = self.now_ms();
+        let vod = self.vod_playing();
+        let v = self.life.on_edge(edge, now, vod);
+        if v == Visibility::default() {
+            return;
+        }
+        crate::log(&format!("app {}: {v:?}", if edge == Edge::Background { "hidden" } else { "shown" }));
+        if v.close_help {
+            self.shell.help = None;
+        }
+        if v.release_ok {
+            self.keys.release();
+        }
+        if v.stop_live {
+            if let Some(cmd) = self.hub.borrow_mut().release() {
+                self.media.send(cmd);
+            }
+        }
+        if v.pause_vod && self.live.status.state == "spiller" && !self.live.status.paused {
+            self.media.send(Cmd::Pause);
+        }
+        if v.tick {
+            self.hub.borrow_mut().tick_now();
+        }
+        if v.restart_live {
+            let live = &self.live;
+            top_of(&mut self.stack, &mut self.sections, self.current).foreground(ctx!(env, live));
+        }
+        env.redraw_until = env.redraw_until.max(Instant::now() + Duration::from_millis(400));
+    }
+
+    /// Hidden for an hour with nothing playing: the screens are built afresh now, so the app opens as a new start
+    fn hidden_tick(&mut self, env: &mut Env) {
+        let now = self.now_ms();
+        if self.life.fresh_due(now, self.player_up()) {
+            crate::log("hidden for an hour: fresh start");
+            self.fresh_start(env);
+        }
+    }
+
+    /// Behind a full-screen player for a while the app lets go of its pictures; back, the screens ask for them again
+    fn pictures(&mut self, env: &mut Env) {
+        let now = self.now_ms();
+        match self.release.set(self.player_up(), now) {
+            Behind::Up => self.keep_frame = env.images.frame(),
+            Behind::Down { released: true } => crate::log("player closed: pictures come back as asked for"),
+            Behind::Down { released: false } | Behind::Same => {}
+        }
+        if crate::vodhold::global().expire(crate::vodhold::now_ms()) {
+            // A title Back left was held paused for a minute: nobody came back to it
+            crate::log("held title let go");
+            self.media.send(Cmd::Stop);
+        }
+        if self.release.due(now) {
+            let freed = env.images.release_before(self.keep_frame);
+            crate::log(&format!("behind a player: {} MB of pictures let go, {} MB kept", freed / 1_048_576, env.images.bytes() / 1_048_576));
+        }
+    }
+
+    /// The internet is back (main.ts `onNetwork`): live data refreshes, what failed to load tries again
+    fn network_back(&mut self, env: &mut Env) {
+        if !self.channels.waiting() {
+            self.channels = env.jobs.run(|net: &Net| dr::channels(net));
+        }
+        self.hub.borrow_mut().tick_now();
+        self.each_view(env, |v, ctx| v.network_back(ctx));
+    }
+
     fn key(&mut self, env: &mut Env, key: Key) {
-        self.route(env, key);
+        let used = self.route(env, key);
+        // A held OK nobody uses acts as OK (core/keys.ts: `if (!press(KEY.HOLD)) press(KEY.OK)`)
+        if key == Key::Hold && !used {
+            self.route(env, Key::Ok);
+        }
         self.update_menu();
         env.redraw_until = env.redraw_until.max(Instant::now() + Duration::from_millis(400));
     }
 
-    fn route(&mut self, env: &mut Env, key: Key) {
+    /// Whether the key was used (main.ts `route`)
+    fn route(&mut self, env: &mut Env, key: Key) -> bool {
         if self.route_global(env, key) {
-            return;
+            return true;
         }
         if self.menu_focused {
-            match self.menu.key(key) {
-                MenuKey::Select(id) => self.pick_section(env, id),
-                MenuKey::Leave => self.leave_menu(env),
-                MenuKey::Used => {}
+            return match self.menu.key(key) {
+                MenuKey::Select(id) => {
+                    self.pick_section(env, id);
+                    true
+                }
+                MenuKey::Leave => {
+                    self.leave_menu(env);
+                    true
+                }
+                MenuKey::Used => true,
                 MenuKey::Unused => {
                     if key == Key::Back {
                         self.leave_menu(env);
+                        true
                     } else {
-                        self.number_key(env, key);
+                        self.number_key(env, key)
                     }
                 }
-            }
-            return;
+            };
         }
         let stacked = !self.stack.is_empty();
         let (view, live) = (top_of(&mut self.stack, &mut self.sections, self.current), &self.live);
         if key == Key::Ok && view.retry(ctx!(env, live)) {
-            return;
+            return true;
         }
         if view.key(ctx!(env, live), key) {
-            return;
+            return true;
         }
         if key == Key::Up && !stacked && view.at_top() {
             self.menu_focused = true;
-            return;
+            return true;
         }
         if key == Key::Back {
             self.back(env);
-            return;
+            return true;
         }
-        self.number_key(env, key);
+        self.number_key(env, key)
     }
 
     /// 1-4 a live channel in list order, 5 the Live section, 8/9 Dokumentar / Nyheder (main.ts numberKey)
-    fn number_key(&mut self, env: &mut Env, key: Key) {
-        let Some(action) = key.misc().and_then(|k| keymap::number_key(k, self.live.channels.len())) else { return };
+    fn number_key(&mut self, env: &mut Env, key: Key) -> bool {
+        let Some(action) = key.misc().and_then(|k| keymap::number_key(k, self.live.channels.len())) else { return false };
         match action {
             NumberAction::Channel(i) => self.open_live(env, Some(i)),
             NumberAction::Live => self.open_live(env, None),
@@ -345,6 +525,7 @@ impl App {
                 self.open_key_page(env, path, title);
             }
         }
+        true
     }
 
     // ---- shell-wide keys (main.ts route, before any screen sees the key) and the key help
@@ -360,8 +541,7 @@ impl App {
             // The full-screen live player is in front (the Live section and the guide are pages, not players)
             playing: live_playing,
             vod_playing,
-            // The held-OK panel is not built yet (needs key-up events; see PARITY.md)
-            panel_open: false,
+            panel_open: self.panel.is_open(),
             menu_focused: self.menu_focused,
             logged_in: session::logged_in(),
             channels: self.hub.borrow().data.channels.len(),
@@ -391,7 +571,26 @@ impl App {
                 self.quit = true;
                 true
             }
-            HeadStep::Panel => match keymap::route_tail(mk, &ctx) {
+            HeadStep::Panel => {
+                // The panel keeps its own keys; others close it and do what they do (main.ts `route`)
+                if self.panel.is_open() {
+                    match self.panel.key(key) {
+                        PanelKey::Used | PanelKey::Closed => return true,
+                        PanelKey::Press(action) => {
+                            self.perform_hold(env, action);
+                            return true;
+                        }
+                        PanelKey::Unused => self.panel.close(),
+                    }
+                }
+                self.route_tail(env, mk, &ctx)
+            }
+        }
+    }
+
+    /// `route`'s second half: the keys that go to the search, Mit indhold, the players, the menu and the screens
+    fn route_tail(&mut self, env: &mut Env, mk: keymap::Key, ctx: &RouteCtx) -> bool {
+        match keymap::route_tail(mk, ctx) {
                 Tail::OpenSearch | Tail::OpenSearchVoice => {
                     self.pending_section = None;
                     self.menu_focused = false;
@@ -413,7 +612,20 @@ impl App {
                     true
                 }
                 _ => false,
-            },
+        }
+    }
+
+    /// A button of the held-OK panel (the panel is closed): what OK, LIST or 0 would do on the tile
+    fn perform_hold(&mut self, env: &mut Env, action: HoldAction) {
+        match action {
+            HoldAction::Open(item) => self.open_item(env, item),
+            HoldAction::Play(item) => self.play(env, Box::new(VodPlayerView::new(item, Vec::new()))),
+            HoldAction::AddToList(item) => {
+                self.hold_actions.list_key(ctx!(env, &self.live), &item);
+            }
+            HoldAction::RemoveFrom(list, item) => {
+                self.hold_actions.remove_now(ctx!(env, &self.live), &item, list);
+            }
         }
     }
 
@@ -432,6 +644,7 @@ impl App {
     /// Red (and the web app's reload): every screen built afresh, Forside with the focus in the menu; the login stays
     fn fresh_start(&mut self, env: &mut Env) {
         self.shell.help = None;
+        self.panel.close();
         self.clear_stack(env);
         if let Some(v) = self.sections.get_mut(self.current) {
             v.hide(ctx!(env, &self.live));
@@ -447,6 +660,7 @@ impl App {
         self.hub = LiveHub::shared(Some(crate::api::store::global()));
         self.switch_section(env, "forside");
         self.menu_focused = true;
+        self.life.fresh_started(self.now_ms());
     }
 
     /// Back out of the players (a number key or colour key from a player goes where it goes)
@@ -587,13 +801,19 @@ impl App {
                     Action::KeyHelp => self.open_help(),
                     Action::Play(v) => self.play(env, v),
                     Action::Login(then) => self.open_account(env, then),
+                    Action::Hold(content) => self.panel.open(content),
+                    Action::Prefetch(item) => {
+                        let now = self.now_ms();
+                        self.prefetch.soon(item.as_ref(), now);
+                    }
                     Action::Setting(effect) => match effect {
                         // The Live section is built again as Indstillinger says (the guide or the channel list)
                         Effect::RebuildLive => {
                             self.sections.remove("live");
                         }
                         Effect::Reload => self.rebuild_catalogue(env),
-                        Effect::ApplyRemote | Effect::None => {}
+                        Effect::ApplyRemote => self.keys.set_hold_ok(self.shell.remote_kind().hold_ok()),
+                        Effect::None => {}
                     },
                 }
             }
@@ -633,14 +853,17 @@ impl App {
     }
 
     fn rebuild_catalogue(&mut self, env: &mut Env) {
-        if let Some(mut old) = self.sections.remove("forside") {
-            old.hide(ctx!(env, &self.live));
+        for id in CATALOGUE {
+            if let Some(mut old) = self.sections.remove(id) {
+                old.hide(ctx!(env, &self.live));
+            }
         }
-        if self.current == "forside" {
+        if CATALOGUE.contains(&self.current) {
             // (Built at once: Back from a pushed screen finds it)
-            self.section("forside");
+            let current = self.current;
+            self.section(current);
             if self.stack.is_empty() {
-                if let Some(v) = self.sections.get_mut("forside") {
+                if let Some(v) = self.sections.get_mut(current) {
                     v.show(ctx!(env, &self.live));
                 }
             }
@@ -669,6 +892,28 @@ impl App {
         }
     }
 
+    /// Once the focus has rested on a tile: its page is fetched into the cache (opening it is then instant), and the
+    /// page's backdrop picture is asked for when the TV has the memory (main.ts `onPageAhead`)
+    fn prefetching(&mut self, env: &mut Env) {
+        let now = self.now_ms();
+        if let Some(target) = self.prefetch.poll(now) {
+            if !self.ahead.waiting() {
+                self.ahead = env.jobs.run(move |net: &Net| match target {
+                    Target::Page(path) => Ok(catalog::get_page(net, &path).ok().and_then(|p| p.item).map(|it| crate::ui::theme::banner_image(&it))),
+                    Target::List(row) => Ok(catalog::get_list_page(net, *row, 1).ok().and(None)),
+                });
+            }
+        }
+        if let Some(Ok(Some(url))) = self.ahead.poll() {
+            let available = prefetch::memory_available_kb();
+            if prefetch::memory_ok(available) {
+                env.images.prefetch(&url);
+            } else {
+                crate::log(&format!("prefetch: no backdrop ({available:?} kB available)"));
+            }
+        }
+    }
+
     fn update(&mut self, env: &mut Env) {
         self.personal(env);
         match self.channels.poll() {
@@ -685,17 +930,25 @@ impl App {
             None => {}
         }
         self.live.status = self.media.status();
-        {
-            let hub = self.hub.clone();
-            hub.borrow_mut().update(ctx!(env, &self.live));
-        }
         // The network coming and going (the TV's connection manager) and the screensaver's answer (shell.rs)
         for online in self.shell.poll(&self.live.status) {
             crate::log(&format!("network: {}", if online { "online" } else { "offline" }));
-            if online && self.live.channels.is_empty() && !self.channels.waiting() {
-                self.channels = env.jobs.run(|net: &Net| dr::channels(net));
+            if online {
+                self.network_back(env);
             }
             env.redraw_until = Instant::now() + Duration::from_millis(200);
+        }
+        self.pictures(env);
+        self.prefetching(env);
+        self.hold_actions.update(ctx!(env, &self.live));
+        // In the background only the fresh start happens: the live data and the screens wait (main.ts `tick`)
+        if self.life.hidden() {
+            self.hidden_tick(env);
+            return;
+        }
+        {
+            let hub = self.hub.clone();
+            hub.borrow_mut().update(ctx!(env, &self.live));
         }
         if let Some((id, at)) = self.pending_section {
             if Instant::now() >= at {
@@ -727,6 +980,7 @@ impl App {
         if !self.shell.online && !self.stack.last().is_some_and(|v| v.transparent()) {
             overlays::draw_offline(&mut env.gfx);
         }
+        self.panel.draw(ctx!(env, live));
         if let Some(help) = &self.shell.help {
             keyhelp::draw(&mut env.gfx, help);
         }
@@ -799,35 +1053,39 @@ pub fn run() -> Result<(), String> {
     let media = Media::spawn(APP_ID.to_string(), window_id, net);
     let mut app = App::new(&mut env, media);
 
-    let mut last_key = Instant::now() - Duration::from_secs(1);
     let mut minute = unix_ms() / 60_000;
     let mut frames = 0u64;
     // Where the video window shows (a view asks with `LiveState::video`: the Live preview box; zero = full screen)
     let mut video_at = [0i32; 4];
     while !app.quit {
         let mut ev = Event([0; 56]);
-        let idle = Instant::now() >= env.redraw_until;
+        let idle = app.life.hidden() || Instant::now() >= env.redraw_until;
         let mut got = if idle {
-            unsafe { (sdl.wait_event_timeout)(&mut ev, 50) }
+            unsafe { (sdl.wait_event_timeout)(&mut ev, app.wait_ms()) }
         } else {
             unsafe { (sdl.poll_event)(&mut ev) }
         };
         while got != 0 {
             match ev.kind() {
                 sdl::QUIT => app.quit = true,
-                sdl::KEYDOWN => {
-                    let key = Key::from_sdl(ev.scancode(), ev.keycode());
-                    if !(ev.repeat() && last_key.elapsed() < REPEAT_GAP) {
-                        last_key = Instant::now();
-                        crate::log(&format!("key {key:?} ({})", ev.scancode()));
-                        app.key(&mut env, key);
-                        app.act(&mut env);
+                sdl::KEYDOWN | sdl::KEYUP => {
+                    let raw = RawKey { down: ev.kind() == sdl::KEYDOWN, repeat: ev.repeat(), scancode: ev.scancode(), keycode: ev.keycode() };
+                    app.raw_key(&mut env, raw);
+                }
+                kind => {
+                    let window = if kind == lifecycle::WINDOWEVENT { ev.window_event() } else { 0 };
+                    if kind == lifecycle::WINDOWEVENT || (lifecycle::WILLENTERBACKGROUND..=lifecycle::DIDENTERFOREGROUND).contains(&kind) {
+                        // What LG's SDL sends around hiding and showing is not measured yet: every such event is logged
+                        crate::log(&format!("sdl event {kind:#x} window {window}"));
+                    }
+                    if let Some(edge) = lifecycle::edge_of(kind, window) {
+                        app.edge(&mut env, edge);
                     }
                 }
-                _ => {}
             }
             got = unsafe { (sdl.poll_event)(&mut ev) };
         }
+        app.key_tick(&mut env);
         app.update(&mut env);
         let want = app.live.video.get();
         if want != video_at {
@@ -839,7 +1097,8 @@ pub fn run() -> Result<(), String> {
         let busy = env.images.pump();
         let woke = jobs::take_wake();
         let now_minute = unix_ms() / 60_000;
-        if busy || woke || now_minute != minute || Instant::now() < env.redraw_until {
+        // Not while hidden: the compositor has the screen, and presenting then costs frames (plx-native measured 60 fps)
+        if !app.life.hidden() && (busy || woke || now_minute != minute || Instant::now() < env.redraw_until) {
             minute = now_minute;
             app.draw(&mut env);
             frames += 1;

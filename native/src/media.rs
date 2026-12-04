@@ -194,6 +194,7 @@ pub struct MediaHandle(Sender<Cmd>);
 
 impl MediaHandle {
     pub fn send(&self, cmd: Cmd) {
+        crate::vodhold::note_cmd(&cmd);
         let _ = self.0.send(cmd);
     }
 }
@@ -215,6 +216,7 @@ impl Media {
     }
 
     pub fn send(&self, cmd: Cmd) {
+        crate::vodhold::note_cmd(&cmd);
         let _ = self.tx.send(cmd);
     }
 

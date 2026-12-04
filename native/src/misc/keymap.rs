@@ -2,9 +2,9 @@
 //! `remoteKind`, `applyRemote` in `src/dr/views/settings.ts` and `route`/`numberKey`/`helpPlace` in `src/dr/main.ts`,
 //! as pure functions and data. The UI owns the actual views; this says what each key means where.
 //!
-//! The web app's key codes are LG's (`from_web_code`); the native app gets SDL scancodes (`from_sdl`, the ones
-//! measured on the CX so far: arrows, OK, Back, colours, digits, CH+/- as page up/down). LIST and GUIDE have no
-//! scancode measured yet: map them in the UI phase once `tv keys` shows them.
+//! The web app's key codes are LG's (`from_web_code`); the native app gets SDL scancodes (`from_sdl`, the table in
+//! `sdlkeys.rs`: arrows, OK, Back, colours, digits, CH+/- measured on the CX, LG's private codes, and the web app's
+//! LIST / GUIDE codes as unmeasured candidates, overridable from `keys.conf`).
 
 use crate::misc::keyhelp::{HelpKey, HelpPlace, help_key};
 
@@ -58,25 +58,10 @@ impl Key {
         })
     }
 
-    /// SDL scancodes as the native app receives them on the CX (see `main.rs` `mod key`); Escape acts as Back
+    /// SDL scancodes as the native app receives them on LG's SDL: the table in `sdlkeys.rs` (measured keys, LG-private
+    /// codes, and the unmeasured LIST / GUIDE candidates); Escape acts as Back
     pub fn from_sdl(scancode: i32) -> Option<Key> {
-        Some(match scancode {
-            40 => Key::Ok,
-            79 => Key::Right,
-            80 => Key::Left,
-            81 => Key::Down,
-            82 => Key::Up,
-            75 => Key::ChUp,
-            78 => Key::ChDown,
-            30..=38 => Key::Digit((scancode - 29) as u8),
-            39 => Key::Digit(0),
-            482 | 41 => Key::Back,
-            486 => Key::Red,
-            487 => Key::Green,
-            488 => Key::Yellow,
-            489 => Key::Blue,
-            _ => return None,
-        })
+        super::sdlkeys::lookup(scancode)
     }
 
     /// The number on a number key (`digit`)
@@ -142,14 +127,28 @@ pub const REPEAT_MS: u64 = 80;
 /// OK held this long sends `Key::Hold`
 pub const HOLD_MS: u64 = 500;
 
+/// A fresh (not auto-repeat) key-down this soon after the last OK event is still a repeat the SDL did not flag
+pub const OK_REPEAT_GAP_MS: u64 = 150;
+/// A held OK whose key-up never came (no event this long) is let go, so the next press is not swallowed
+pub const OK_STALE_MS: u64 = 1500;
+
 /// `core/keys.ts`'s `down`/`up`/`press`: feed raw key down/up events and the clock; get the keys to dispatch.
 /// A `Hold` nobody handles should be dispatched as `Ok` (the dispatcher's job: `if !dispatch(Hold) { dispatch(Ok) }`).
+///
+/// On the TV the events are SDL's: key-down with its auto-repeat flag (bit 0x100 of the state word on LG's SDL) and
+/// key-up. OK held with `set_hold_ok(true)` (Google TV's remote): the first down starts the clock, repeats are only
+/// noted (they prove the key is still down), `tick` sends `Hold` once it has been down `HOLD_MS`, the up sends `Ok`
+/// only if no hold was sent. Two things the web app never needed, because the browser always delivers the up: a
+/// fresh down while OK is thought down restarts the press (its up was lost), and a hold with no event for
+/// `OK_STALE_MS` is released by `tick`.
 #[derive(Debug, Default)]
 pub struct KeyInput {
     hold_ok: bool,
     ok_down: bool,
     ok_held: bool,
     ok_since: u64,
+    /// The last OK event (down, repeat), for the stale release
+    ok_seen: u64,
     last: Option<(Key, u64)>,
 }
 
@@ -181,15 +180,22 @@ impl KeyInput {
     }
 
     pub fn down(&mut self, key: Key, now_ms: u64) -> Option<Key> {
+        self.down_raw(key, false, now_ms)
+    }
+
+    /// A key-down event; `repeat`: SDL says it is an auto-repeat of a key still held
+    pub fn down_raw(&mut self, key: Key, repeat: bool, now_ms: u64) -> Option<Key> {
         if key != Key::Ok || !self.hold_ok {
             return self.emit(key, now_ms);
         }
         // Auto-repeats while held are ignored until release
-        if !self.ok_down {
+        let again = repeat || now_ms.saturating_sub(self.ok_seen) < OK_REPEAT_GAP_MS;
+        if !self.ok_down || !again {
             self.ok_down = true;
             self.ok_held = false;
             self.ok_since = now_ms;
         }
+        self.ok_seen = now_ms;
         None
     }
 
@@ -203,6 +209,9 @@ impl KeyInput {
 
     /// Call every frame: `Some(Key::Hold)` once OK has been down for `HOLD_MS`
     pub fn tick(&mut self, now_ms: u64) -> Option<Key> {
+        if self.ok_down && self.ok_held && now_ms.saturating_sub(self.ok_seen) >= OK_STALE_MS {
+            self.release_ok();
+        }
         if self.ok_down && !self.ok_held && now_ms.saturating_sub(self.ok_since) >= HOLD_MS {
             self.ok_held = true;
             return self.emit(Key::Hold, now_ms);
@@ -210,9 +219,15 @@ impl KeyInput {
         None
     }
 
-    /// When `tick` next needs to run (a pending hold), for a frame loop that sleeps
+    /// When `tick` next needs to run (a pending hold or its stale release), for a frame loop that sleeps
     pub fn next_tick(&self) -> Option<u64> {
-        if self.ok_down && !self.ok_held { Some(self.ok_since + HOLD_MS) } else { None }
+        if !self.ok_down {
+            None
+        } else if self.ok_held {
+            Some(self.ok_seen + OK_STALE_MS)
+        } else {
+            Some(self.ok_since + HOLD_MS)
+        }
     }
 }
 
@@ -570,6 +585,43 @@ mod tests {
         assert_eq!(k.down(Key::Ok, 3000), None);
         k.set_hold_ok(false);
         assert_eq!(k.tick(4000), None);
+    }
+
+    #[test]
+    fn repeats_flagged_by_sdl_keep_the_press_going_and_a_fresh_down_restarts_it() {
+        let mut k = KeyInput::new();
+        k.set_hold_ok(true);
+        assert_eq!(k.down_raw(Key::Ok, false, 0), None);
+        // Typematic repeats every 100 ms (flagged, or not flagged but too soon to be a new press)
+        assert_eq!(k.down_raw(Key::Ok, true, 100), None);
+        assert_eq!(k.down_raw(Key::Ok, false, 200), None);
+        assert_eq!(k.down_raw(Key::Ok, true, 300), None);
+        assert_eq!(k.tick(499), None, "the repeats did not restart the clock");
+        assert_eq!(k.tick(500), Some(Key::Hold));
+        assert_eq!(k.down_raw(Key::Ok, true, 600), None);
+        assert_eq!(k.up(Key::Ok, 700), None, "no OK after a hold");
+        // The up of a press was lost: a fresh down much later is a new press
+        assert_eq!(k.down_raw(Key::Ok, false, 5000), None);
+        assert_eq!(k.down_raw(Key::Ok, false, 6000), None, "not a repeat: starts over");
+        assert_eq!(k.tick(6200), None);
+        assert_eq!(k.up(Key::Ok, 6300), Some(Key::Ok));
+    }
+
+    #[test]
+    fn a_hold_whose_up_never_came_is_let_go() {
+        let mut k = KeyInput::new();
+        k.set_hold_ok(true);
+        k.down_raw(Key::Ok, false, 0);
+        assert_eq!(k.next_tick(), Some(HOLD_MS));
+        assert_eq!(k.tick(HOLD_MS), Some(Key::Hold));
+        k.down_raw(Key::Ok, true, 800);
+        assert_eq!(k.next_tick(), Some(800 + OK_STALE_MS));
+        assert_eq!(k.tick(800 + OK_STALE_MS - 1), None);
+        assert_eq!(k.tick(800 + OK_STALE_MS), None);
+        assert_eq!(k.next_tick(), None, "released");
+        // The next press works again
+        assert_eq!(k.down_raw(Key::Ok, false, 5000), None);
+        assert_eq!(k.up(Key::Ok, 5100), Some(Key::Ok));
     }
 
     #[test]

@@ -70,19 +70,25 @@ impl ListActions {
 
     /// 0 pressed on `item` in a row of `list`; false when 0 means nothing there
     pub fn remove_key(&mut self, ctx: &mut Ctx, item: &Item, list: Option<UserList>) -> bool {
-        let Some(s) = session::get() else { return false };
+        if session::get().is_none() {
+            return false;
+        }
         match plan_remove_key(item, list, &mut self.confirm, now_ms()) {
             RemovePlan::Ignore => false,
             RemovePlan::Ask(question) => {
                 ctx.toast(&question);
                 true
             }
-            RemovePlan::Remove => {
-                let (account, item, list) = (s.account.clone(), to_account(item), to_account_list(list.unwrap_or(UserList::Bookmarks)));
-                self.removing.push(ctx.jobs.run(move |_| Ok(account.remove_key(list, &item))));
-                true
-            }
+            RemovePlan::Remove => self.remove_now(ctx, item, list.unwrap_or(UserList::Bookmarks)),
         }
+    }
+
+    /// Takes `item` out of `list` without asking (the held-OK panel's "Fjern fra ...", actions.ts `removeFrom`)
+    pub fn remove_now(&mut self, ctx: &mut Ctx, item: &Item, list: UserList) -> bool {
+        let Some(s) = session::get() else { return false };
+        let (account, item, list) = (s.account.clone(), to_account(item), to_account_list(list));
+        self.removing.push(ctx.jobs.run(move |_| Ok(account.remove_key(list, &item))));
+        true
     }
 
     /// Every frame: DR's answers become toasts

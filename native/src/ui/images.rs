@@ -190,6 +190,26 @@ impl Images {
         busy || self.entries.values().any(|e| e.used == frame && matches!(e.state, State::Ready { at, .. } if at.elapsed() < FADE))
     }
 
+    /// The frame number being drawn (the last one drawn, between frames)
+    pub fn frame(&self) -> u64 {
+        self.frame
+    }
+
+    /// `unhideApp`'s counterpart `hideApp` (main.ts `releaseImages`): behind a full-screen player the pictures not drawn
+    /// in frame `keep` or later are let go (those in sight on the screen Back returns to stay, so it shows at once);
+    /// the others come back as the screens ask for them. Returns the bytes freed.
+    pub fn release_before(&mut self, keep: u64) -> usize {
+        let gone: Vec<String> = self.entries.iter().filter(|(_, e)| matches!(e.state, State::Ready { .. }) && e.used < keep).map(|(u, _)| u.clone()).collect();
+        let before = self.bytes;
+        for url in gone {
+            if let Some(Entry { state: State::Ready { tex, bytes, .. }, .. }) = self.entries.remove(&url) {
+                unsafe { (self.sdl.destroy_texture)(tex) };
+                self.bytes -= bytes;
+            }
+        }
+        before - self.bytes
+    }
+
     /// Texture memory in use (for the log)
     pub fn bytes(&self) -> usize {
         self.bytes

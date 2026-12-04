@@ -15,6 +15,9 @@ mod dr;
 mod hls;
 mod hlsproxy;
 mod jobs;
+mod keys;
+mod lifecycle;
+mod livewatch;
 #[allow(dead_code)]
 mod live;
 mod luna;
@@ -25,6 +28,7 @@ mod net;
 #[allow(dead_code)]
 mod osk;
 mod playstate;
+mod prefetch;
 mod shell;
 #[allow(dead_code)]
 mod qr;
@@ -38,6 +42,7 @@ mod ui;
 #[allow(dead_code)]
 mod vod;
 mod views;
+mod vodhold;
 
 use std::io::Write;
 use std::time::Instant;

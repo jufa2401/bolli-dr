@@ -18,6 +18,7 @@ use crate::ui::gfx::{Font, black, font, rect, scaled, white};
 use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::personal::ListActions;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -269,6 +270,13 @@ impl View for SearchView {
 
     fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
         let Some(mk) = key.misc() else { return false };
+        // OK held on a programme: its panel (search.ts `holdKey`)
+        if key == Key::Hold {
+            if let Some(ResultItem::Item(it)) = self.model.focused_item() {
+                let item = item_of(it);
+                return hold_key(ctx, Some(&item), None, OpenWith::Open);
+            }
+        }
         let (now, searcher, li) = (self.now_ms(), self.searcher.clone(), logged_in());
         let kept = move |t: &str| searcher.is_kept(t, li);
         match self.model.on_key(mk, now, &kept) {
@@ -277,6 +285,7 @@ impl View for SearchView {
             KeyOutcome::RowMoved => {
                 if let Focus::Results(i) = self.model.focus() {
                     self.rows[i].move_by(ctx, if key == Key::Left { -1 } else { 1 });
+                    ctx.act(Action::Prefetch(self.rows[i].focused().cloned()));
                 }
             }
             KeyOutcome::Open(r) => ctx.act(Action::Open(item_of_result(&r))),
