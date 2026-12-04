@@ -1,0 +1,65 @@
+---
+source: core/tests/snapshots.rs
+expression: "(media.target_duration, media.end_list, segments)"
+---
+(
+    10,
+    true,
+    [
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=0&aka_hls_version=6&aka_br=bytes=2979-3511157&aka_media_format_type=hls",
+            Some(
+                (
+                    "AES-128",
+                    Some(
+                        "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/serve.key?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+                    ),
+                ),
+            ),
+            Some(
+                (
+                    "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_pasthr=TOKEN&aka_media_format_type=hls&aka_sign=TOKEN",
+                    Some(
+                        (
+                            803,
+                            Some(
+                                0,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=1&aka_hls_version=6&aka_br=bytes=3511158-10806905&aka_media_format_type=hls",
+            None,
+            None,
+        ),
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=2&aka_hls_version=6&aka_br=bytes=10806906-18110876&aka_media_format_type=hls",
+            None,
+            None,
+        ),
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=3&aka_hls_version=6&aka_br=bytes=18110877-25680209&aka_media_format_type=hls",
+            None,
+            None,
+        ),
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=4&aka_hls_version=6&aka_br=bytes=25680210-32753214&aka_media_format_type=hls",
+            None,
+            None,
+        ),
+        (
+            10.0,
+            "The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.mp4?aka_me_session_id=TOKEN&aka_msn=5&aka_hls_version=6&aka_br=bytes=32753215-39933498&aka_media_format_type=hls",
+            None,
+            None,
+        ),
+    ],
+)

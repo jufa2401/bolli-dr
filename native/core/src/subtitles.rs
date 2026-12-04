@@ -178,9 +178,11 @@ fn parse_time(s: &str) -> f64 {
     }
     // ".5" is half a second, not 5 ms
     let ms: u64 = frac.map(|f| format!("{f}00")[..3].parse().unwrap()).unwrap_or(0);
-    let h: u64 = hours.map(|h| h.parse().unwrap_or(0)).unwrap_or(0);
+    // Hours too many for a u64 (or for the milliseconds below) are no time: the cue is dropped
+    let Some(h) = hours.map_or(Some(0), |h| h.parse::<u64>().ok()) else { return -1.0 };
+    let Some(total_ms) = h.checked_mul(3_600_000).and_then(|t| t.checked_add(min * 60_000 + sec * 1000 + ms)) else { return -1.0 };
     // Whole milliseconds first, then one division: the nearest double to the written time
-    (h * 3_600_000 + min * 60_000 + sec * 1000 + ms) as f64 / 1000.0
+    total_ms as f64 / 1000.0
 }
 
 /// Lines split at \r\n, \r or \n
@@ -341,6 +343,19 @@ mod tests {
 
     fn cue(start: f64, end: f64, text: &str) -> Cue {
         Cue { start, end, text: text.into() }
+    }
+
+    #[test]
+    fn hours_beyond_what_milliseconds_can_hold_are_no_time() {
+        // Found by the property tests: the product overflowed (a panic in debug, a wrapped time in release), and
+        // 20+ digits were read as 0 hours
+        for h in ["10000000000000", "18446744073709551615", "100000000000000000000"] {
+            assert_eq!(parse_time(&format!("{h}:00:00.000")), -1.0, "{h}");
+            assert!(parse_vtt(&format!("WEBVTT\n\n{h}:00:00.000 --> {h}:00:01.000\nx\n")).is_empty(), "{h}");
+        }
+        // Long but real: 100 hours, and the most u64 milliseconds allow
+        assert_eq!(parse_time("100:00:00.000"), 360_000.0);
+        assert_eq!(parse_time("5124095576030:00:00.000"), 5_124_095_576_030.0 * 3600.0);
     }
 
     #[test]

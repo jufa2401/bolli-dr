@@ -1,0 +1,93 @@
+---
+source: core/tests/snapshots.rs
+expression: "search::parse_search(&fixture(\"search.json\")).unwrap()"
+---
+SearchResult {
+    series: [
+        SearchItem {
+            id: "540736",
+            kind: "show",
+            title: "Matador",
+            subtitle: "Fiktionsserie | 1 SÆSON",
+            description: "Klassikeren over alle danske dramaklassikere.",
+            path: "/serie/matador_540736",
+            watch_path: "",
+            duration: 0.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 0,
+            images: Images {
+                tile: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='71778208'&EntityType='Item'&EntityId='540736'&Width=1920&Height=1080",
+                poster: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='71778206'&EntityType='Item'&EntityId='540736'&Width=1440&Height=2160",
+                wallpaper: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='71778204'&EntityType='Item'&EntityId='540736'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+        SearchItem {
+            id: "564556",
+            kind: "show",
+            title: "Dynastiet Mærsk",
+            subtitle: "Dokumentar | 1 SÆSON",
+            description: "Drama-dokumentar om en af de mest myteomspundne og respekterede familier i dansk erhvervsliv. Hovedpersoner er stifteren A.P. Møller og hans søn Mærsk Mc-Kinney Møller. (Matadorerne sæson 2).",
+            path: "/serie/dynastiet-maersk_564556",
+            watch_path: "",
+            duration: 0.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 0,
+            images: Images {
+                tile: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='74582364'&EntityType='Item'&EntityId='564556'&Width=1920&Height=1080",
+                poster: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='74582372'&EntityType='Item'&EntityId='564556'&Width=1440&Height=2160",
+                wallpaper: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='74582352'&EntityType='Item'&EntityId='564556'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+    ],
+    movies: [],
+    playable: [
+        SearchItem {
+            id: "635411",
+            kind: "program",
+            title: "Mer' Matador",
+            subtitle: "Underholdning | 1T 26M",
+            description: "Foran et lille indbudt publikum, byder Jarl-Friis-Mikkelsen velkommen til nogle af hovedfigurerne fra \"Matador\". Hvordan gik det dem, hvis serien skulle fortsætte? Hver skuespiller får lov at føre sin figur videre i fri digtning. Udløber: 25. maj 2028",
+            path: "/program/mer-matador_635411",
+            watch_path: "/se/mer-matador_635411",
+            duration: 5179.0,
+            episode_number: 0,
+            season_number: 0,
+            year: 1998,
+            images: Images {
+                tile: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&ImageId='83009382'&EntityType='Item'&EntityId='635411'&Width=1920&Height=1080",
+                poster: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&ImageId='83009391'&EntityType='Item'&EntityId='635411'&Width=1440&Height=2160",
+                wallpaper: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&ImageId='83009388'&EntityType='Item'&EntityId='635411'&Width=1920&Height=1080",
+            },
+            show_id: None,
+            event: None,
+        },
+        SearchItem {
+            id: "389423",
+            kind: "episode",
+            title: "Berømte måltider: Matador på menuen (1:2)",
+            subtitle: "1. Matador på menuen (1:2)",
+            description: "Adam Price og Frederikke Legaard tager turen til Korsbæk for at skabe den ultimative Matador-middag og dykke ned i historierne bag bl.a. Grisehandlerens brunkål og Lærer Andersens kødrand. Og så må Frederikke i porcelænværkstedet, når der skal serveres mi",
+            path: "/episode/beroemte-maaltider_-matador-paa-menuen-_1_2__389423",
+            watch_path: "/se/beroemte-maaltider_-matador-paa-menuen-_1_2__389423",
+            duration: 3515.0,
+            episode_number: 1,
+            season_number: 0,
+            year: 2023,
+            images: Images {
+                tile: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='47112033'&EntityType='Item'&EntityId='389423'&Width=1920&Height=1080",
+                poster: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&ImageId='16099618'&EntityType='Item'&EntityId='389423'&Width=1440&Height=2160",
+                wallpaper: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='47112031'&EntityType='Item'&EntityId='389423'&Width=1920&Height=1080",
+            },
+            show_id: Some(
+                "354132",
+            ),
+            event: None,
+        },
+    ],
+}

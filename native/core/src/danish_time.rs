@@ -47,7 +47,7 @@ pub fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 
 /// (year, month 1-12, day) of days since 1970-01-01 (1970-01-01 when out of jiff's range)
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
-    let date = i32::try_from(z).ok().and_then(|z| EPOCH.checked_add(Span::new().days(z)).ok()).unwrap_or(EPOCH);
+    let date = i32::try_from(z).ok().and_then(|z| EPOCH.checked_add(Span::new().try_days(z).ok()?).ok()).unwrap_or(EPOCH);
     (date.year() as i64, date.month() as u32, date.day() as u32)
 }
 
@@ -189,6 +189,18 @@ mod tests {
 
     fn iso(s: &str) -> i64 {
         parse_iso(s).unwrap_or_else(|| panic!("parse {s}"))
+    }
+
+    #[test]
+    fn days_beyond_jiffs_range_fall_back_to_the_epoch_instead_of_panicking() {
+        // Found by the property tests: `Span::days` panics beyond +-7 304 484 days (year ~21970); jiff's dates end
+        // in 9999 (day 2 932 896), and that is where the fallback has always started
+        assert_eq!(civil_from_days(2_932_896), (9999, 12, 31));
+        for z in [2_932_897, 7_304_484, 7_304_485, -7_304_485, i64::from(i32::MAX), i64::MIN, i64::MAX] {
+            assert_eq!(civil_from_days(z), (1970, 1, 1), "{z}");
+        }
+        assert_eq!(utc_date(i64::MAX), "1970-01-01");
+        assert_eq!(utc_date(631_107_504_000_000), "1970-01-01");
     }
 
     #[test]

@@ -1,0 +1,62 @@
+---
+source: core/tests/snapshots.rs
+expression: sorted
+---
+{
+    "20875": [
+        Programme {
+            id: "d3d19ea",
+            channel_id: "20875",
+            start: 1796388300000,
+            end: 1796389800000,
+            start_clock: "13:45",
+            end_clock: "14:10",
+            title: "Hammerslag 2025 - Guddommelige ejendomme",
+            description: "Hvad koster en bid af himlen? I dette afsnit af Hammerslag tager, vært, Sofie Østergaard, og de to eksperthold på en guddommelig boligrejse. Først skal prisen på en arkitekttegnet præstegård tæt på naturen i Lumsås gættes. Dernæst gælder det et imponerende missionshus i Kalundborg midt mellem kirkegård og etageejendomme med højt til loftet og grønt IKEA-køkken. Mira Lie Nielsen og Christian Torp Carlsen dyster mod Lars Lyng og Kristine Viren, når de forsøger at gætte de rette priser. Hvem rammer plet?",
+            image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='83535125'&EntityType='LinearSchedule'&EntityId='d3d19ea6-6c88-4dd5-bdcc-0006fe1cf5e0'&Width=1920&Height=1080",
+            item_id: "517631",
+            path: "/episode/hammerslag_-guddommelige-ejendomme_517631",
+        },
+        Programme {
+            id: "9fdf377",
+            channel_id: "20875",
+            start: 1796389800000,
+            end: 1796391600000,
+            start_clock: "14:10",
+            end_clock: "14:40",
+            title: "Kender Du Typen? 2021 - Med neglekunst og latte art",
+            description: "Livsstilseksperterne Anne Glad Wagner og Flemming Møldrup er i Charlottenlund for at regne ud, hvilken kendt dansker der har prioriteret at købe en espressomaskine før et tv, som har lavet sit eget spisebord og hvis motto er, at \"alt er, som det skal være\".\nVært: Anna Lin",
+            image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='83535133'&EntityType='LinearSchedule'&EntityId='9fdf377a-c7d8-4b94-94e2-d9f81077b6fc'&Width=1920&Height=1080",
+            item_id: "276961",
+            path: "/episode/kender-du-typen_-med-neglekunst-og-latte-art_276961",
+        },
+    ],
+    "20876": [
+        Programme {
+            id: "3d5e6bd7-5367-4fc6-aca9-9abeffeed799",
+            channel_id: "20876",
+            start: 1796382000000,
+            end: 1796400900000,
+            start_clock: "12:00",
+            end_clock: "17:15",
+            title: "Seneste nyt fra TVA",
+            description: "TV Avisen (TVA) giver dig overblik over dagens vigtigste nyheder fra Danmark og verden omkring os. Få indblik og perspektiv på de største begivenheder og historier.",
+            image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&ImageId='83618074'&EntityType='LinearSchedule'&EntityId='3d5e6bd7-5367-4fc6-aca9-9abeffeed799'&Width=1920&Height=1080",
+            item_id: "",
+            path: "",
+        },
+        Programme {
+            id: "a0080d3",
+            channel_id: "20876",
+            start: 1796400900000,
+            end: 1796402100000,
+            start_clock: "17:15",
+            end_clock: "17:35",
+            title: "Jul på en sønderjysk gård",
+            description: "Dansk reportage fra 1966. I dagene op til jul er der travlhed på Helliggaard i Rørkær ved Tønder. I den snedækkede have dyrker fru Friedrichsen juleroser, og med sønderjysk dialekt fortæller hun om haven og dens fugle. Indenfor i køkkenet dufter der sødt af specialiteten \"Goed raj\", og i stalden fortæller gårdejer Friedrichsen om gamle juletraditioner på landet. I gårdens julepyntede stuer spreder hyggen sig med adventskrans, juletræ, gløgg, æbleskiver og ikke mindst årets julepost fra nær og fjern.",
+            image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&ImageId='83011840'&EntityType='LinearSchedule'&EntityId='a0080d3f-c761-4672-a6bd-4fd60e642139'&Width=1920&Height=1080",
+            item_id: "552392",
+            path: "/program/jul-paa-en-soenderjysk-gaard_552392",
+        },
+    ],
+}

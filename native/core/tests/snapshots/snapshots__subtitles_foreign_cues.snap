@@ -1,0 +1,46 @@
+---
+source: core/tests/snapshots.rs
+expression: "&cues"
+---
+[
+    Cue {
+        start: 44.88,
+        end: 51.24,
+        text: "Det er trist, men en ung kvinde,\nsom man ikke forventer sig noget af -",
+    },
+    Cue {
+        start: 51.36,
+        end: 56.8,
+        text: "- bør gøre alt, hvad hun kan,\nfor at gøre sig smuk.",
+    },
+    Cue {
+        start: 59.4,
+        end: 63.36,
+        text: "At være fattig og flot er ulykke nok.",
+    },
+    Cue {
+        start: 63.48,
+        end: 68.16,
+        text: "Men at være fattig og ordinær\ner sandelig en hård skæbne.",
+    },
+    Cue {
+        start: 70.04,
+        end: 73.36,
+        text: "Det var i hvert fald det,\nmin mor lærte os.",
+    },
+    Cue {
+        start: 73.48,
+        end: 78.28,
+        text: "Mr. Bennet, har du hørt,\nat Netherfield Park er blevet udlejet?",
+    },
+    Cue {
+        start: 78.4,
+        end: 79.76,
+        text: "Det har jeg ikke.",
+    },
+    Cue {
+        start: 83.08,
+        end: 86.48,
+        text: "Vil du vide, hvem der har lejet det?",
+    },
+]

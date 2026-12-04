@@ -1,0 +1,46 @@
+---
+source: core/tests/snapshots.rs
+expression: "subtitles::parse_vtt(&fixture(\"subtitles_danish.vtt\"))"
+---
+[
+    Cue {
+        start: 18.56,
+        end: 21.52,
+        text: "Jeg har forskellige redskaber med -",
+    },
+    Cue {
+        start: 21.64,
+        end: 26.56,
+        text: "- for der er flere projekter,\nsom presser sig lidt på.",
+    },
+    Cue {
+        start: 26.68,
+        end: 29.8,
+        text: "Der er mad overalt nu i haven.",
+    },
+    Cue {
+        start: 29.92,
+        end: 34.68,
+        text: "Men der er også ved at opstå\net jævnt kaos rundtomkring.",
+    },
+    Cue {
+        start: 34.8,
+        end: 39.76,
+        text: "Efterhånden som ting bliver høstet,\nbliver der frie arealer -",
+    },
+    Cue {
+        start: 39.88,
+        end: 42.84,
+        text: "- hvor der vokser\nalt muligt halløj op.",
+    },
+    Cue {
+        start: 42.96,
+        end: 47.92,
+        text: "Der er planter, der ikke\nkan holde sig oprejst længere.",
+    },
+    Cue {
+        start: 48.04,
+        end: 52.8,
+        text: "Og græskar\nvandrer ud over det hele.",
+    },
+]
