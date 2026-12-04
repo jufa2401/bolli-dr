@@ -23,17 +23,30 @@ the next channel on live), and the Now Playing panel shows the title, the progra
 seeks; on Live a click picks the channel for the preview box, a double click or a click on the box goes full screen.
 
 Data (settings, resume positions, kept pages): `~/Library/Application Support/org.bolli.dr.desktop/store.json` on macOS
-(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere), owner-only (0600); on macOS it also holds DR's login tokens.
-On Linux the login is in the Secret Service instead (`keyring`, service `org.bolli.dr.desktop`, account `session`;
-TODO(linux): not run yet): a login in store.json moves there at the next start (log: `store: 'session' moved from
-the file to the Secret Service`) and is taken out of the file; with no Secret Service it stays in the file (log:
-`store: no secret store (…), the login stays in the file`). **Why not the macOS Keychain (yet):** it works (checked on
-the mini: the login moved into the login keychain, `security find-generic-password -s org.bolli.dr.desktop` found it,
-store.json no longer had it), but the next *build* got "Bolli DR wants to access key org.bolli.dr.desktop in your
-keychain" with a password field. An item's partition list names its maker by Team ID, or, for code without one (our
-self-signed identity), by the build's cdhash (`security dump-keychain -a` showed `partition_id cdhash:…`), so a stable
-designated requirement is not enough. Signed with an Apple-issued identity (a Team ID), macOS can use it too: one line
-in `src/secrets.rs` (`for_this_os`). Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
+(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere), owner-only (0600).
+
+**Login (DR's tokens):** kept in store.json *sealed* (Chrome's "Safe Storage" pattern): AES-256-GCM (`aes-gcm`
+0.11.1, a random 96-bit nonce per write, the store key as associated data) under `bolli.v1.session_enc`
+(`v1:` + hex). The 256-bit key is random and lives in the OS keychain as one generic item (service
+`org.bolli.dr.desktop`, account `safe-storage-key`; macOS login keychain, Secret Service on Linux): made at the first
+start, then only ever *read* (bolli-core `api::safe_storage`, `src/secrets.rs`). Why not the login itself in the
+Keychain: an update (same Team ID, another cdhash) may read an item an earlier build made, but changing or deleting
+it fails with errSecInvalidOwnerEdit ("Ugyldigt forsøg på at skifte ejer af dette emne"), so the hourly renewal,
+Log ud and a new login would break after every update. Starting up:
+- a plaintext login in store.json (0.5.1 and older, or kept while the key could not be had) is sealed and taken out
+  of the file (log: `store: 'session' in the file sealed (…)`);
+- a login an earlier build kept in the Keychain itself (item `session`) is moved into the file once and deleted if
+  the keychain allows; macOS does not let a later build delete it, so it is logged once and left, never read again
+  (`bolli.v1.keychainSessionChecked`; `security delete-generic-password -s org.bolli.dr.desktop -a session` removes it);
+- no key (no keychain, locked, refused): the login stays in the 0600 file in plaintext (log: `store: no Safe Storage
+  key in … , the login stays in the file in plaintext`); a sealed login that does not open (the key item deleted) is
+  no login: log in again.
+
+Checked on the mini with two builds signed with the Apple Development identity (different cdhashes, A then B as an
+update), SecurityAgent polled the whole time and never seen: A made the key and sealed a dummy plaintext login
+(DR then ended it: the logout path), B opened A's sealed login, renewed it, logged out and logged in again
+(`--check-login-store`), and moved an old `session` item in (its delete refused as above, logged once). Linux:
+TODO(linux), the same code on the Secret Service, not run yet. Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
 
 ## Status (step 2: the sections on bolli-core) — macOS
 
@@ -83,12 +96,13 @@ what is under the window there (macOS has a black view under the whole window).
   cache, tiles, rows, buttons; `src/player/`: the OS players behind `trait Player`; `src/media/`: media keys and Now
   Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`, Linux MPRIS in `linux.rs`; on macOS the
   objc2 code stays: `souvlaki`'s macOS side lacks the ±10 s skip commands, the live flag and per-title enabling);
-  `src/secrets.rs`: the OS keychain behind bolli-core's `SecretStore` (Linux only: on macOS an ad-hoc/self-signed
-  app is re-prompted by the Keychain after every update, so the login stays in the 0600 store there);
+  `src/secrets.rs`: the OS keychain behind bolli-core's `SecretStore`, holding the Safe Storage key (Login above),
+  and `--check-login-store` (renewal, logout and a new login on the real store, no window);
   `src/display/`: the display's refresh rate matched to the video in full screen (CoreGraphics modes on macOS).
 - `cargo test --release`: see the count in the last build (focus model, CLI, layout maths, the ported player/login/guide
   logic, exact vs quick seeks, remote commands, when Now Playing is sent again, the display mode and frame rate
-  choice, the settings rows, the keychain hook).
+  choice, the settings rows, the keychain hook); the sealing and its migrations are bolli-core's tests
+  (`api::store`, `api::safe_storage`).
 
 ## Building and packaging
 
@@ -104,14 +118,14 @@ what is under the window there (macOS has a black view under the whole window).
     `dist/Bolli-DR-macos.zip` (ditto). No dmg: cargo-packager's dmg step drives Finder with AppleScript, which opens
     windows. A downloaded copy needs `xattr -dr com.apple.quarantine "Bolli DR.app"` (or right-click › Open) the
     first time: the app is not notarised.
-  - **Stable signature:** signed with the self-signed identity "Bolli DR Local Signing", made once per Mac by
-    `scripts/signing-setup.sh` in its own keychain file (`~/bolli-signing/bolli-signing.keychain-db`, directory 700,
-    random password in `keychain.pass` 600, never printed; not in the login keychain; the search list holds it only
-    while `bundle.sh` signs). The designated requirement is then `identifier "org.bolli.dr.desktop" and certificate
-    leaf = H"48ff…bfae"` for every build (`codesign -d -r- "dist/Bolli DR.app"`; two builds with different cdhashes
-    checked), where an ad-hoc one (`codesign -s -`) changes every build. It does *not* make Keychain items
-    prompt-free across updates (no Team ID: see Data above). A second Mac (jufalicious) needs the same identity copied
-    (the keychain file and its password), or its own, which changes the requirement once.
+  - **Signature:** Justin's Apple Development identity (Team J4W88KZ6NY, SHA-1 `A2F9…3237` in `Cargo.toml`;
+    renews 2027-04-14), imported into its own keychain file made by `scripts/signing-setup.sh`
+    (`~/bolli-signing/bolli-signing.keychain-db`, directory 700, random password in `keychain.pass` 600, never
+    printed; not in the login keychain; the search list holds it only while `bundle.sh` signs). The designated
+    requirement is `identifier "org.bolli.dr.desktop" and anchor apple generic and certificate leaf[subject.CN] =
+    "Apple Development: …" and certificate 1[…] /* exists */` for every build (`codesign -d -r- "dist/Bolli DR.app"`),
+    and the Team ID lets an update *read* the Keychain item an earlier build made without a prompt (Login above).
+    A second Mac (jufalicious) needs the same keychain file and its password to sign.
   - **Linux** (TODO(linux): configured, never built): `cargo packager --release --formats deb,appimage` on a Linux
     machine after `cargo build --release`. The .deb (`bolli-dr`) installs `bolli-desktop`, the icons in hicolor
     16-512 and `bolli-desktop.desktop` from `packaging/linux/` with `StartupWMClass=org.bolli.dr.desktop` (the Wayland
