@@ -22,6 +22,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::cli::Options;
+use crate::display::{self, FrameRate, RefreshMatch};
 use crate::media::{self, MediaSession};
 use crate::nav::{Key, Section};
 use crate::player::{self, PipEvent, PlayState, PlayerEvent};
@@ -102,6 +103,10 @@ pub struct BolliApp {
     cursor_hidden: bool,
     /// The system's media keys and Now Playing
     media: MediaSession,
+    /// The display's refresh rate matched to the video in full screen
+    refresh: RefreshMatch,
+    /// The playing video's frames per second, as AVPlayer measures them (noisy: 23 to 28 for 25 fps)
+    frame_rate: FrameRate,
     _tasks: Vec<Task<()>>,
 }
 
@@ -148,6 +153,8 @@ impl BolliApp {
             live: Live::default(),
             images: Images::start(6, wake.clone()),
             media: MediaSession::start(wake),
+            refresh: RefreshMatch::default(),
+            frame_rate: FrameRate::default(),
             section,
             roots: Section::ALL.iter().map(|_| None).collect(),
             stack: Vec::new(),
@@ -492,6 +499,7 @@ impl BolliApp {
         if !actions.is_empty() {
             self.act(actions, window, cx);
         }
+        self.match_refresh(window, cx);
         let now_playing = if self.video.url.is_some() { self.top().and_then(|s| s.now_playing(&self.live, danish_time::now_ms())) } else { None };
         self.media.update(now_playing, self.mono(), &self.jobs);
         let mono = self.mono();
@@ -525,6 +533,25 @@ impl BolliApp {
                 Some(i) => actions.push(Action::PlayLive(i)),
                 None => eprintln!("bolli-desktop: --play {want}: no such channel"),
             }
+        }
+    }
+
+    /// Full screen with a video of a known frame rate: the display at a rate that fits it (Tilpas skærmens Hz)
+    fn match_refresh(&mut self, window: &Window, cx: &App) {
+        let playing = self.video.url.is_some() && window.is_fullscreen() && self.top().is_some_and(|s| s.full_screen());
+        if !(playing && display::enabled()) {
+            self.refresh.update(None);
+            self.frame_rate.clear();
+            return;
+        }
+        // Until the rate is known (a channel just tuned) or while in PiP, the display stays as it is
+        let Some(p) = self.video.player.as_ref().filter(|p| !p.pip_active()) else { return };
+        if let Some(f) = p.stats().frame_rate {
+            self.frame_rate.push(f);
+        }
+        let id = window.display(cx).map(|d| u64::from(d.id()) as u32);
+        if let (Some(id), Some(fps)) = (id, self.frame_rate.nominal()) {
+            self.refresh.update(Some((id, fps)));
         }
     }
 
