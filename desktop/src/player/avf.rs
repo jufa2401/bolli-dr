@@ -2,21 +2,94 @@
 //! contentView; GPUI's window background is transparent). The view fills the window and is black; the player's
 //! layer sits in it where the video goes (`set_video_rect`: full window, or the Live screen's preview box).
 //! AVFoundation plays DR's HLS natively: live TS, on-demand fMP4 with separate audio renditions and AES-128 keys,
-//! adaptive bitrate, hardware decode.
+//! adaptive bitrate, hardware decode. Picture in picture is AVKit's AVPictureInPictureController on the same layer.
 
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+use block2::DynBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
+use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::{NSApplication, NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
 use objc2_av_foundation::{
     AVLayerVideoGravityResizeAspect, AVPlayer, AVPlayerItemStatus, AVPlayerLayer, AVPlayerTimeControlStatus,
 };
+use objc2_av_kit::{AVPictureInPictureController, AVPictureInPictureControllerDelegate};
 use objc2_core_graphics::CGColor;
 use objc2_core_media::{CMTime, kCMTimeZero};
-use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSError, NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CALayer, CATransaction};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
+use super::{PipEvent, PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
+
+/// How long a PiP request waits for AVKit to allow it (the layer must have shown a frame)
+const PIP_WAIT: Duration = Duration::from_secs(5);
+
+struct PipIvars {
+    events: RefCell<Vec<PipEvent>>,
+    /// The player's view: its window is shown again when PiP hands the video back
+    view: Retained<NSView>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements and PipDelegate does not implement Drop
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "BolliPipDelegate"]
+    #[ivars = PipIvars]
+    struct PipDelegate;
+
+    unsafe impl NSObjectProtocol for PipDelegate {}
+
+    unsafe impl AVPictureInPictureControllerDelegate for PipDelegate {
+        #[unsafe(method(pictureInPictureControllerDidStartPictureInPicture:))]
+        fn did_start(&self, _c: &AVPictureInPictureController) {
+            self.ivars().events.borrow_mut().push(PipEvent::Started);
+        }
+
+        #[unsafe(method(pictureInPictureControllerDidStopPictureInPicture:))]
+        fn did_stop(&self, _c: &AVPictureInPictureController) {
+            self.ivars().events.borrow_mut().push(PipEvent::Stopped);
+        }
+
+        #[unsafe(method(pictureInPictureController:failedToStartPictureInPictureWithError:))]
+        fn failed(&self, _c: &AVPictureInPictureController, error: &NSError) {
+            self.ivars().events.borrow_mut().push(PipEvent::Failed(error.localizedDescription().to_string()));
+        }
+
+        /// The PiP window's button back to the app: the window comes back (unhidden, out of the Dock) first
+        #[unsafe(method(pictureInPictureController:restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:))]
+        fn restore(&self, _c: &AVPictureInPictureController, done: &DynBlock<dyn Fn(Bool)>) {
+            show_window(&self.ivars().view);
+            self.ivars().events.borrow_mut().push(PipEvent::Restored);
+            done.call((Bool::YES,));
+        }
+    }
+);
+
+impl PipDelegate {
+    fn new(mtm: MainThreadMarker, view: Retained<NSView>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(PipIvars { events: RefCell::new(Vec::new()), view });
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// The app unhidden and active, the view's window out of the Dock and in front
+fn show_window(view: &NSView) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    app.unhide(None);
+    if let Some(w) = view.window() {
+        if w.isMiniaturized() {
+            w.deminiaturize(None);
+        }
+        w.makeKeyAndOrderFront(None);
+    }
+    #[allow(deprecated)]
+    app.activateIgnoringOtherApps(true);
+}
 
 pub struct AvPlayer {
     mtm: MainThreadMarker,
@@ -27,6 +100,10 @@ pub struct AvPlayer {
     rect: Option<VideoRect>,
     /// A start position to seek to once the item is ready (then it plays)
     pending_start: Option<f64>,
+    /// AVKit's PiP on `layer` (None: the Mac has none)
+    pip: Option<(Retained<AVPictureInPictureController>, Retained<PipDelegate>)>,
+    /// PiP asked for before AVKit allowed it: started when possible, until then
+    pip_wanted: Option<Instant>,
 }
 
 fn seconds(t: CMTime) -> Option<f64> {
@@ -71,7 +148,42 @@ impl AvPlayer {
         view.setWantsLayer(true);
         // Below GPUI's view: the OSD and subtitles GPUI draws stay on top of the video
         content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
-        Ok(AvPlayer { mtm, view, layer, player: None, tracker: StateTracker::default(), rect: None, pending_start: None })
+        // PiP is made at once: AVKit needs a while (the layer showing frames) before it allows starting
+        let pip = unsafe { AVPictureInPictureController::isPictureInPictureSupported() }
+            .then(|| unsafe { AVPictureInPictureController::initWithPlayerLayer(AVPictureInPictureController::alloc(), &layer) })
+            .flatten()
+            .map(|c| {
+                let d = PipDelegate::new(mtm, view.clone());
+                unsafe { c.setDelegate(Some(ProtocolObject::from_ref(&*d))) };
+                (c, d)
+            });
+        if pip.is_none() {
+            eprintln!("bolli-desktop: no picture in picture on this Mac");
+        }
+        Ok(AvPlayer {
+            mtm,
+            view,
+            layer,
+            player: None,
+            tracker: StateTracker::default(),
+            rect: None,
+            pending_start: None,
+            pip,
+            pip_wanted: None,
+        })
+    }
+
+    /// A PiP request waiting for AVKit: started once possible, given up after `PIP_WAIT`
+    fn start_pip_when_possible(&mut self, out: &mut Vec<PlayerEvent>) {
+        let Some(asked) = self.pip_wanted else { return };
+        let Some((c, _)) = &self.pip else { return };
+        if unsafe { c.isPictureInPicturePossible() } {
+            self.pip_wanted = None;
+            unsafe { c.startPictureInPicture() };
+        } else if asked.elapsed() > PIP_WAIT {
+            self.pip_wanted = None;
+            out.push(PlayerEvent::Pip(PipEvent::Failed("Billede i billede kan ikke starte lige nu".into())));
+        }
     }
 
     fn error(&self) -> Option<String> {
@@ -161,7 +273,8 @@ impl Player for AvPlayer {
         if self.pending_start.is_some() {
             return PlayState::Loading;
         }
-        let ready = unsafe { self.layer.isReadyForDisplay() };
+        // In PiP the layer in the window shows nothing (not "ready"), the video plays on in the PiP window
+        let ready = unsafe { self.layer.isReadyForDisplay() } || self.pip_active();
         if let (Some(pos), Some(dur)) = (self.position(), self.duration())
             && dur > 0.0
             && pos >= dur - 0.25
@@ -182,6 +295,10 @@ impl Player for AvPlayer {
         if self.player.is_some() {
             let (state, error) = (self.state(), self.error());
             self.tracker.update(state, error, &mut out);
+        }
+        self.start_pip_when_possible(&mut out);
+        if let Some((_, d)) = &self.pip {
+            out.extend(d.ivars().events.borrow_mut().drain(..).map(PlayerEvent::Pip));
         }
         out
     }
@@ -208,6 +325,8 @@ impl Player for AvPlayer {
             s.width = Some(size.width as u32);
             s.height = Some(size.height as u32);
         }
+        // The video track's rate as it plays (0 until frames come)
+        s.frame_rate = unsafe { item.tracks() }.iter().map(|t| unsafe { t.currentVideoFrameRate() }).find(|f| *f > 0.0);
         if let Some(log) = unsafe { item.accessLog() } {
             let events = unsafe { log.events() };
             // One access-log event per variant switch; the counts add up over all of them
@@ -229,6 +348,7 @@ impl Player for AvPlayer {
 
     fn stop(&mut self) {
         self.pending_start = None;
+        self.pip_wanted = None;
         if let Some(p) = self.player.take() {
             unsafe {
                 p.pause();
@@ -236,6 +356,31 @@ impl Player for AvPlayer {
             }
         }
     }
+
+    fn set_pip(&mut self, on: bool) -> Result<(), String> {
+        let Some((c, _)) = &self.pip else { return Err("Billede i billede findes ikke på denne Mac".into()) };
+        if on {
+            if self.player.is_none() {
+                return Err("Der afspilles ikke noget".into());
+            }
+            if !unsafe { c.isPictureInPictureActive() } {
+                self.pip_wanted = Some(Instant::now());
+                let mut out = Vec::new();
+                self.start_pip_when_possible(&mut out);
+            }
+        } else {
+            self.pip_wanted = None;
+            if unsafe { c.isPictureInPictureActive() } {
+                unsafe { c.stopPictureInPicture() };
+            }
+        }
+        Ok(())
+    }
+
+    fn pip_active(&self) -> bool {
+        self.pip.as_ref().is_some_and(|(c, _)| unsafe { c.isPictureInPictureActive() })
+    }
+
 }
 
 impl Drop for AvPlayer {

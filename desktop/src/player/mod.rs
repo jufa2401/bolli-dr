@@ -35,6 +35,17 @@ pub enum Seek {
 pub enum PlayerEvent {
     State(PlayState),
     Error(String),
+    Pip(PipEvent),
+}
+
+/// Picture in picture (macOS: AVPictureInPictureController)
+#[derive(Clone, Debug, PartialEq)]
+pub enum PipEvent {
+    Started,
+    Stopped,
+    /// The PiP window's "back to the app" button: the player has shown the app's window again
+    Restored,
+    Failed(String),
 }
 
 /// Where the video goes, in logical pixels from the window content's top left (the rest of the window is black
@@ -58,6 +69,8 @@ pub struct Stats {
     pub observed_bitrate: Option<f64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Frames per second of the video playing now (AVPlayerItemTrack.currentVideoFrameRate)
+    pub frame_rate: Option<f32>,
     /// The decoder in use, when the backend knows (GStreamer)
     pub decoder: Option<String>,
 }
@@ -67,6 +80,9 @@ impl Stats {
         let mut parts = Vec::new();
         if let (Some(w), Some(h)) = (self.width, self.height) {
             parts.push(format!("{w}x{h}"));
+        }
+        if let Some(f) = self.frame_rate {
+            parts.push(format!("{f:.0}fps"));
         }
         if let Some(d) = self.dropped_frames {
             parts.push(format!("dropped={d}"));
@@ -115,6 +131,13 @@ pub trait Player {
     fn set_video_rect(&mut self, rect: VideoRect);
     fn stats(&self) -> Stats;
     fn stop(&mut self);
+    /// Picture in picture on or off; it starts as soon as the OS allows (a `PipEvent` says how it went)
+    fn set_pip(&mut self, _on: bool) -> Result<(), String> {
+        Err("Billede i billede findes ikke her".into())
+    }
+    fn pip_active(&self) -> bool {
+        false
+    }
 }
 
 /// The OS's player, attached under `window`'s content
@@ -180,5 +203,7 @@ mod tests {
     fn stats_line() {
         let s = Stats { width: Some(1920), height: Some(1080), dropped_frames: Some(2), indicated_bitrate: Some(8_604_736.0), ..Default::default() };
         assert_eq!(s.line(), "1920x1080 dropped=2 variant=8.6Mbit/s");
+        let f = Stats { width: Some(1920), height: Some(1080), frame_rate: Some(50.0), ..Default::default() };
+        assert_eq!(f.line(), "1920x1080 50fps");
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::nav::Section;
 
-pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open PATH] [--play-path PATH] [--size WxH] [--jpg] [--stats] [--quit-after SECS]
+pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open PATH] [--play-path PATH] [--size WxH] [--fullscreen] [--pip] [--jpg] [--stats] [--quit-after SECS]
 
   --section NAME     open on Forside, Live, Kategorier, Born, Guide, Sog, Konto or Indstillinger
   --play CHANNEL     play a live channel full screen by title (dr1, dr2, ...) once the channels are here
@@ -10,6 +10,8 @@ pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open
   --play-path PATH   open PATH and play its title at once, logged in or not (measurements; the app itself asks
                      for the login first, as DR's apps do)
   --size WxH         window size in logical pixels (default 1280x720)
+  --fullscreen       put the window in macOS full screen at start
+  --pip              picture in picture as soon as the video plays
   --jpg              ask DR's image server for JPEG instead of WebP
   --stats            print player stats to stderr every 5 s
   --quit-after SECS  quit after SECS seconds (measurements)
@@ -25,6 +27,8 @@ pub struct Options {
     pub no_login_gate: bool,
     pub width: f32,
     pub height: f32,
+    pub fullscreen: bool,
+    pub pip: bool,
     pub jpg: bool,
     pub stats: bool,
     pub quit_after: Option<u64>,
@@ -41,6 +45,8 @@ impl Default for Options {
             no_login_gate: false,
             width: 1280.0,
             height: 720.0,
+            fullscreen: false,
+            pip: false,
             jpg: false,
             stats: false,
             quit_after: None,
@@ -80,6 +86,8 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
                 o.quit_after = Some(v.parse().map_err(|_| format!("--quit-after wants seconds, got {v}"))?);
             }
             "--jpg" => o.jpg = true,
+            "--fullscreen" => o.fullscreen = true,
+            "--pip" => o.pip = true,
             "--stats" => o.stats = true,
             "-h" | "--help" => o.help = true,
             // macOS hands a bundle launched from Finder a process serial number
@@ -108,6 +116,8 @@ mod tests {
         assert!(o.stats && o.jpg && !o.no_login_gate);
         assert_eq!(o.quit_after, Some(60));
         assert_eq!(p("").unwrap(), Options::default());
+        let f = p("--play dr1 --fullscreen --pip").unwrap();
+        assert!(f.fullscreen && f.pip);
         let m = p("--play-path /episode/y -psn_0_12345").unwrap();
         assert!(m.no_login_gate && m.play_path.as_deref() == Some("/episode/y"));
     }
