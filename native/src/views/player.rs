@@ -257,7 +257,8 @@ enum Prepared {
 /// archive: the variant for the quality, as live plays it. An MP4 as it is.
 fn prepare_stream(http: &dyn Http, stream: &Stream, max_height: u32) -> Prepared {
     match stream.kind {
-        StreamKind::Hls => match check_hls(http, &stream.url, max_height) {
+        // The master's check a prepared start made, when it is the same master at the same quality
+        StreamKind::Hls => match crate::prefetch::prepared().hls(&stream.url, max_height).unwrap_or_else(|| check_hls(http, &stream.url, max_height)) {
             Err(f) if !f.retryable => Prepared::Failed(f),
             // AES-128 (DR's "PlayReady" versions): the media server cannot decrypt fMP4, our proxy does
             Ok(Encryption::Aes128) => match crate::hlsproxy::url_for(&stream.url) {
@@ -364,6 +365,8 @@ struct StartMarks {
     begun_ms: u64,
     /// When the load command went to the media server
     command_ms: Option<u64>,
+    /// The start was prepared when it began (prefetch.rs `PreparedStart`)
+    prepared: bool,
 }
 
 impl StartMarks {
@@ -372,6 +375,7 @@ impl StartMarks {
     fn times(&self, now_ms: u64, picture: Option<u64>, loaded: Option<u64>, completed: Option<u64>) -> StartTimes {
         let command = self.command_ms.unwrap_or(self.begun_ms);
         StartTimes {
+            prepared: Some(self.prepared),
             fetch: self.lead_ms + command.saturating_sub(self.begun_ms),
             picture_after_command: picture.unwrap_or_else(|| now_ms.saturating_sub(command)),
             load: loaded,
@@ -479,7 +483,7 @@ impl VodPlayerView {
         self.countdown.stop();
         self.ended_handled = false;
         // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
-        self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None });
+        self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None, prepared: crate::prefetch::prepared().ready(&id) });
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
         self.seek.cancel();
         self.menu.close();
@@ -1207,18 +1211,20 @@ mod tests {
     fn the_start_line_counts_from_the_key_press() {
         // Pressed 30 ms before begin; the load command went 400 ms after begin; the media server's picture came
         // 1500 ms after the command
-        let marks = StartMarks { lead_ms: 30, begun_ms: 1000, command_ms: Some(1400) };
+        let marks = StartMarks { lead_ms: 30, begun_ms: 1000, command_ms: Some(1400), prepared: false };
         let t = marks.times(2900, Some(1500), Some(80), Some(900));
         assert_eq!((t.fetch, t.ok_to_picture()), (430, 1930));
         assert_eq!(
             crate::starttiming::start_line("Deadline", &t),
-            "start: Deadline ok->picture 1930 ms (fetch 430 ms, load 80 ms, loadCompleted 900 ms)"
+            "start: Deadline ok->picture 1930 ms (cold, fetch 430 ms, load 80 ms, loadCompleted 900 ms)"
         );
+        let t = StartMarks { prepared: true, ..marks }.times(2900, Some(1500), Some(80), Some(900));
+        assert!(crate::starttiming::start_line("Deadline", &t).contains("(prepared, fetch 430 ms,"));
         // No picture time from the media server: the view's clock stands in
         let t = marks.times(2900, None, None, None);
         assert_eq!((t.picture_after_command, t.load, t.load_completed), (1500, None, None));
         // Never sent: all of it is fetching
-        assert_eq!(StartMarks { lead_ms: 0, begun_ms: 5, command_ms: None }.times(5, None, None, None).fetch, 0);
+        assert_eq!(StartMarks { lead_ms: 0, begun_ms: 5, command_ms: None, prepared: false }.times(5, None, None, None).fetch, 0);
     }
 
     #[test]
@@ -1381,6 +1387,27 @@ mod tests {
         assert_eq!(Failure::only_dr().message, "Denne titel kan kun ses i DR's egen app.");
         // A lookup that fails is left to the media server (it reports its own error)
         assert_eq!(prepare_stream(&Fake(HashMap::new()), &hls("https://h/m.m3u8"), 1080), Prepared::Play("https://h/m.m3u8".into()));
+    }
+
+    #[test]
+    fn a_prepared_start_spares_the_playlist_check() {
+        // The playlists were checked when the focus rested on the tile: the start asks no one (an empty site)
+        let none = Fake(HashMap::new());
+        let store = crate::prefetch::prepared();
+        let crate::prefetch::Begin::Go(t) = store.begin("player-test", None) else { panic!("prepared") };
+        let drm = "https://h/prepared-drm.m3u8";
+        assert!(store.finish(t, Some((drm.into(), 1080, Err(Failure::only_dr())))));
+        assert!(store.ready("player-test"));
+        assert_eq!(prepare_stream(&none, &hls(drm), 1080), Prepared::Failed(Failure::only_dr()));
+        // Another quality was not checked: left to the media server as ever
+        assert_eq!(prepare_stream(&none, &hls(drm), 720), Prepared::Play(drm.into()));
+        let ok = "https://h/prepared-ok.m3u8";
+        let crate::prefetch::Begin::Go(t) = store.begin("player-test-2", None) else { panic!("prepared") };
+        assert!(store.finish(t, Some((ok.into(), 1080, Ok(Encryption::None)))));
+        assert_eq!(prepare_stream(&none, &hls(ok), 1080), Prepared::Play(ok.into()));
+        // A newer title replaced the first
+        assert!(!store.ready("player-test"));
+        assert_eq!(prepare_stream(&none, &hls(drm), 1080), Prepared::Play(drm.into()));
     }
 
     #[test]

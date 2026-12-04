@@ -131,6 +131,7 @@ pub struct Tuner {
 /// is the media server's own times from the command
 fn zap_times(lead_ms: u64, st: &Status) -> crate::starttiming::StartTimes {
     crate::starttiming::StartTimes {
+        prepared: None,
         fetch: lead_ms,
         picture_after_command: st.picture_ms.unwrap_or(0),
         load: st.loaded_ms,

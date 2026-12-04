@@ -158,9 +158,9 @@ pub enum Action {
     Play(Box<dyn View>),
     /// The login on top of the current screen (one at a time), and on to `then` once logged in (main.ts `openAccount`)
     Login(Option<AfterLogin>),
-    /// The focus is on this tile (None: on nothing that opens a page): once it rests, what it opens is fetched ahead
-    /// (catalog.ts `prefetchSoon`)
-    Prefetch(Option<Item>),
+    /// The focus is on this tile of this list of the user's (None: on nothing that opens a page): once it rests,
+    /// what it opens is fetched ahead (catalog.ts `prefetchSoon`), and a tile that OK plays has its start prepared
+    Prefetch(Option<Item>, Option<crate::api::catalog::UserList>),
     /// OK held on a tile: its text and actions in the panel (actions.ts `holdKey`)
     Hold(crate::views::live_panel::PanelContent<crate::views::holdpanel::HoldAction>),
 }
