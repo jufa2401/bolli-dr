@@ -5,16 +5,18 @@
 #   desktop/scripts/remote-build.sh test      # mirror the sources, cargo test --release (nothing copied)
 #   desktop/scripts/remote-build.sh both      # test, then build and copy
 #
-# Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $BOLLI_BUILD_HOST:~/bolli-build/,
+# Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $BOLLI_BUILD_HOST:~/$DIR/,
 # so ../native/core resolves as in the repo; 2. refuse to build when the host has less than $BOLLI_MIN_FREE_GB
 # free; 3. build there under nice; 4. scp target/release/bolli-desktop back to desktop/target/release/ here (and
 # Cargo.lock, which the build may have updated).
-# Nothing is launched on the build host. Its ~/bolli-build/desktop/target is kept for incremental builds.
+# Nothing is launched on the build host. Its ~/$DIR/desktop/target is kept for incremental builds.
 set -euo pipefail
 
 HOST="${BOLLI_BUILD_HOST:-jufalicious}"
 MIN_FREE_GB="${BOLLI_MIN_FREE_GB:-6}"
 JOBS="${BOLLI_BUILD_JOBS:-6}"
+# One build directory per worktree when several builds run at once (BOLLI_BUILD_DIR=bolli-build-pip)
+DIR="${BOLLI_BUILD_DIR:-bolli-build}"
 MODE="${1:-build}"
 
 case "$MODE" in
@@ -29,10 +31,10 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd "$script_dir/.." && pwd)"
 repo_dir="$(cd "$desktop_dir/.." && pwd)"
 
-echo "remote-build: mirroring sources to $HOST:~/bolli-build/"
-ssh -o BatchMode=yes "$HOST" 'mkdir -p ~/bolli-build'
+echo "remote-build: mirroring sources to $HOST:~/$DIR/"
+ssh -o BatchMode=yes "$HOST" "mkdir -p ~/$DIR"
 rsync -a --delete --exclude target --exclude .git --exclude dist \
-    "$repo_dir/desktop" "$repo_dir/native" "$HOST:bolli-build/"
+    "$repo_dir/desktop" "$repo_dir/native" "$HOST:$DIR/"
 
 free_gb="$(ssh -o BatchMode=yes "$HOST" "df -g /System/Volumes/Data | awk 'NR==2{print \$4}'")"
 echo "remote-build: $HOST has ${free_gb} GB free"
@@ -44,7 +46,7 @@ fi
 remote() {
     # $1: the cargo subcommand line (release only)
     ssh -o BatchMode=yes "$HOST" \
-        "cd ~/bolli-build/desktop && PATH=\$HOME/.cargo/bin:\$PATH CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
+        "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
 }
 
 if [[ "$MODE" == test || "$MODE" == both ]]; then
