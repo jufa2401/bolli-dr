@@ -238,6 +238,8 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
 - TV: `~/bin/tv` (install, launch, close, keys, shot, run, sh). Log: `/tmp/bolli-native.log` on the TV.
   Screenshots don't show the video plane.
 - Don't leave the TV in a different state: note the foreground app first, restore it after.
+- One-command TV smoke test (only when Justin asks for a TV test): `bun scripts/tv-smoke.ts` (`--dry-run` first); which items it
+  covers and what needs eyes: `docs/tv-test.md`. Unit tests with a fake `tv`: `bun test scripts`.
 - Unit-test pure logic (`cargo test --release`), commit per feature on `jf/native`, push.
 - Crates instead of hand-rolled code (`jf/native-crates`): `jiff` (Danish time/DST and ISO parsing; only Europe/Copenhagen
   is compiled in, `jiff::tz::get!` with feature `static`, no tzdb on the TV needed; the whole bundle, feature
