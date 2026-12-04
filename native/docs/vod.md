@@ -88,6 +88,13 @@ coalesced (only the last load; consecutive seeks collapse). The live path (`Cmd:
 - Keys: `SeekKeys` (`press`, `settle`; ±10 s, ±30 s on quick repeats, clamped), `time_line(position_ms, duration_ms)`,
   `clock`, `countdown_line`, `next_label`, constants (`NEXT_COUNTDOWN_S`, `LEFT_MS`, `STALL_S`, ...).
 
+## Held paused after Back (`vodhold.rs`)
+
+Back from a title whose picture ran: `Cmd::Pause` instead of `Cmd::Stop`, and `vodhold::global()` remembers the id and position for
+`LEFT_MS` (60 s). `begin` of the same title without a start position takes the hold and, once the playback info is in, sends
+`Cmd::Resume` (no load; no resume toast); if the media server does not show it playing within 3 s it is loaded afresh at the held
+position. `MediaHandle::send` / `Media::send` end the hold on any `Play`/`PlayVod`/`Stop`; `App::update` stops it after the minute.
+
 ## Unverified on the TV (media server)
 
 No real VOD run happened on the TV (stopped by the user). A media-server load needs a persistent client with the

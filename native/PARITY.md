@@ -35,26 +35,39 @@ land on the TV, with the commit that did it.
   green = Mit indhold (`/mit-indhold` key page; logged out: the login on top, then on to Mit indhold, `Action::Login` /
   `AfterLogin::MitIndhold`, d7a140c), yellow = Søg, 8/9 = Dokumentar / Nyheder key pages) (d2d1421, ada262e, d7a140c; built,
   pending TV test). Indstillinger › Fjernbetjening › "Vis fjernbetjeningen" opens the key help (`Action::KeyHelp`, d7a140c).
-  Not yet: the GUIDE and LIST scancodes (unmeasured: add arms to `Key::from_sdl` once `tv keys` shows them, until then the help
-  opens from Indstillinger only and LIST does nothing), a held OK (needs key-up events), the info panel (`panel_open` is always
-  false in `route_ctx`)
+  GUIDE / LIST / held OK / info panel (gaps branch, built, pending TV test): `Key::from_sdl` is table-driven (`misc/sdlkeys.rs`:
+  measured CX keys, LG-private codes incl. the Magic Remote CH rocker 480/481, and the web app's codes 458 GUIDE / 1056 LIST as
+  *unmeasured candidates*; every unknown key is logged once at info level as `unknown key: scancode N keycode 0x..`, and
+  `<data dir>/keys.conf` (`list=N` / `guide=N`) binds the real ones without a rebuild); KEYUP events and the auto-repeat flag feed
+  `KeyInput` through `keys::KeyPump` (OK held 500 ms = `Key::Hold` on the Google TV remote setting, a lost key-up is let go after
+  1.5 s); the held-OK panel is `views/holdpanel.rs` (Åbn / Afspil, Tilføj til Min liste, Fjern fra ...) over the generic
+  `InfoPanel<A>`, routed at the shell (`panel_open` in `route_ctx`), on Forside/pages, grids, detail and Søg (fb7dc02, fea34bd)
 - [x] Toasts (`misc::toasts::Toast`, single slot 3.5 s, frosted look as `#toast`; `ctx.toast` / `Action::Toast`) and network-down handling
   (`shell.rs` system thread subscribes `com.palm.connectionmanager/getStatus` + 2 s recheck while offline; "Ingen
   internetforbindelse" screen over the app, Back leaves; online again refetches the channels) (d2d1421; pending TV test: whether the
-  app's bus name may call the connection manager, see the `net:` log lines). Not yet: `StatusBoard` retry on network back (views keep
-  their own `LoadStatus`; only the channel list is refetched), `visible()` recheck on app unhide
+  app's bus name may call the connection manager, see the `net:` log lines). Network back (fb7dc02; built, pending TV test): the
+  channel list and the live schedules are fetched again, every screen that failed to load retries (`View::network_back`, default
+  = `retry`; the Live/Guide previews start again and a channel given up on retunes, a failed on-demand title retries)
 - [x] Screensaver (`core/screensaver.ts`): `shell.rs` registers `registerScreenSaverRequest` under a unique client name and answers
   each request `ack = !watching` (watching = media status "spiller"), cancels on exit (d2d1421; pending TV test: `screensaver:` log lines)
 - [x] Red = `freshStart` (`App::fresh_start`: every screen built afresh, the live stream stopped and the hub started anew, Forside
   with the focus in the menu, the login stays) (d2d1421, ada262e; built, pending TV test)
-- [ ] Hide/unhide app (a relaunch while running does the fresh start; the app lets go of its pictures while a player is up)
+- [x] Hide/unhide app (fb7dc02; built, pending TV test, research in `docs/lifecycle-keys.md`): LG's SDL application events
+  (`SDL_APP_WILL/DIDENTERBACKGROUND/FOREGROUND`, window hidden/shown) become `Edge`s (`lifecycle.rs`); hidden: the key help closes, a
+  live channel stops, an on-demand title is paused, nothing is drawn, OK's release is forgotten; back: the live picture starts again
+  at the live edge, the tick catches up; hidden an hour with nothing playing: the screens are built afresh (`FRESH_MS`). A
+  relaunch while running is a return to the foreground (LG's SDL raises the window and never hands the parameters on). Behind a
+  full-screen player for 10 s the app lets go of the pictures not in sight on the screen Back returns to (`Images::release_before`)
 
 ### Pages (`dr/views/page.ts`, `grid.ts`, `api/catalog.ts`, `api/cache.ts`)
 - [x] Front page `/` and any page path (`/page?path=`), rows of lists, 5-min cache (8e6e472, e368c6f; pending TV test).
-  The login's rows (Se videre, Min liste, recommendations) are in the Account section below. Not yet: the page kept for the next
-  start (saved Forside state; the store exists now), `prefetchSoon` (detail pages)
+  The login's rows (Se videre, Min liste, recommendations) are in the Account section below. Forside is kept for the next start
+  (`api/kept.rs`, `PageView::keeping`: saved 3 s after the page was last idle with the tiles of its first 8 rows, drawn at once
+  at the next start, DR's page then freshens it; other rows than the stored page: rebuilt while hidden) (7c5ead9). `prefetchSoon`:
+  the focused tile's detail / link / list page is fetched once the focus has rested 400 ms (`prefetch.rs`), with its backdrop
+  when `MemAvailable` is at least 160 MB, and Afspil's playback info and HLS playlists (a58b8ab); built, pending TV test
 - [x] Grid view for a whole list (paged `/lists/<id>`) (e368c6f; pending TV test)
-- [ ] Category pages (`/kategorier`, and the web app's Børn section; keys 8/9 already open Dokumentar / Nyheder as pages)
+- [x] Category pages: the Kategorier (`/kategorier`) and Børn (`/ramasjang`) sections, between Live and Guide in the menu, rebuilt on login change; keys 8/9 open Dokumentar / Nyheder as pages (873ce4f; built, pending TV test)
 - [x] Seasons/series/episode pages (`/saeson/...`, `/episode/...`, `/program/...`): the detail view below (03cfd65; pending TV test)
 
 ### Detail + VOD (`views/detail.ts`, `player/vod-player.ts`, `api/playback.ts`, `player/choices.ts`)
@@ -62,8 +75,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
 - [x] Detail view: backdrop, title, meta line, description, Afspil / "Afspil afsnit N", zones with Up/Down (`views/detail.rs`,
   03cfd65; pending TV test). The web app has one button; resuming is automatic (toast "Fortsætter fra ..."), "Start forfra" is in
   the player menu. Logged out, Afspil opens the
-  login on top instead (`Action::Play`, as `playItem`; d7a140c). Not yet: the held-OK panel (`ui/actions.ts`; Google TV's remote
-  only). LIST = add to Min liste: see the Account section
+  login on top instead (`Action::Play`, as `playItem`; d7a140c). The held-OK panel: see the key routing above. LIST = add to Min liste: see the Account section
 - [x] Episode list / seasons: the season's episodes as a row starting at the open episode, season tabs (fetched once the focus
   rests, 300 ms), progress bars from the resume store, the page's own rows (03cfd65; pending TV test)
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
@@ -78,6 +90,9 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
 - [x] Subtitles (WebVTT) on the overlay: `SubtitleTrack::text_at_ms`, each line on a dark box, raised above the bar while it shows
   (`ui/subs.rs`; pending TV test)
+- [x] Hold paused for 60 s after Back (`vodhold.rs`, `LEFT_MS`; 8d6c45d; built, pending TV test): Back from a title whose picture ran
+  pauses it on the media server instead of stopping it; playing it again within the minute sends `Cmd::Resume` (no resume toast); a
+  load of anything else, a stop or the minute ends the hold; if the TV let the pipeline go, it is loaded afresh at that position
 - [x] Resume position (30 s / last minute rules), watched at the end or within the last minute (`playstate.rs`: `StoreResume`, the 300
   latest titles in the store's `resume` key, filled from DR's `/account/profile/watched` when logged in) (3b3edaa; pending TV test)
 - [x] Next episode: DR's `/items/<id>/next` (works logged out), else the next in the season; end card with a 10 s countdown, OK
@@ -97,7 +112,8 @@ Built on the host only (no TV access): every item is "built, pending TV test", s
   box)`, that the video scales into the box)
 - [x] Full-screen live player: info bar on zap/OK/Up, CH+/CH− (skips off-air), number keys 1-4, menu (subtitles, DR1syn,
   Se fra start, Gå til programsiden), fallback ladder, "Kanalen kan ikke afspilles lige nu" (`views/live_player.rs`, 2e23ba9;
-  pending TV test). Not ported: the stall watch, `noteZap` timing, hide/unhide around players
+  pending TV test). The stall watch (frozen 4 s: reload at the live edge, again within 60 s: the next stream; never when the media
+  server reports no moving position) and `noteZap` timing (`zap DR1: 1234 ms` in the log): `livewatch.rs`, b38c39d; hide/unhide: see Core
 - [x] Start over / restart programme on live channels: `StartOver` → the VOD player at 0 (`VodPlayerView::starting_at`, 2e23ba9;
   pending TV test; logged out the login opens first, `Action::Play`, d7a140c)
 - [x] Programme ended → refresh, clock: `LiveHub` tick (30 s +1 s), 5-minute and programme-ended refresh, `live` key saved/restored
@@ -123,7 +139,7 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
   "Se alle" for the user's lists), rebuilt on `LoginChanged`; rows refetch on `RefreshPersonal` (3b3edaa, 749ff9a; pending TV test)
 - [x] Min liste: a "Tilføj til Min liste" button next to Afspil on the detail page, and LIST on a tile (detail, page, grid), 0 twice on a
   "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
-  Not yet: LIST's SDL scancode is unmeasured (`Key::List` is never produced; run `tv keys` and add it to `Key::from_sdl`), the held-OK panel
+  LIST's SDL scancode is unmeasured (candidate 1056 in the table, see Core; `keys.conf` binds the real one)
 - [x] Persistence at start: `session::init()` opens the store (`$BOLLI_DATA_DIR` / `$HOME/.local/share/bolli-dr-native`; TV persistence
   across restart and reboot unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
@@ -135,22 +151,25 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 
 ## Remaining gaps (what the web app does that the native app does not, yet)
 
-Everything ticked above is built and unit-tested on the host (486 tests, 3 more run against DR with `--ignored`) and cross-builds for armv7; none of it has run on the TV
-since 0.5.1 (no TV access while building). Not ported:
+Everything ticked above is built and unit-tested on the host (537 tests, 3 more run against DR with `--ignored`) and cross-builds for armv7; none of it has run on the TV
+since 0.5.1 (no TV access while building). The `jf/native-gaps` branch closed the parity gaps of 0.6.0 (all "built, pending TV test"):
+hide/unhide + relaunch, Kategorier/Børn, saved Forside, prefetch, held OK + info panel, hold-paused-60s, live stall watch + zap
+timing, network-back retry, LIST/GUIDE key table. What is left:
 
-- **App**: hide/unhide + `freshStart` on relaunch (red does the fresh start; a relaunch while running does not), the app letting go of
-  its pictures under a player, `visible()` recheck on unhide, `StatusBoard` retry on network back, the Kategorier and Børn sections
-  (`/kategorier`), the Forside kept for the next start (saved state), `prefetchSoon` for detail pages.
-- **Keys (unmeasured on the TV)**: LIST, GUIDE (`tv keys` on the CX remote; until then the key help opens from Indstillinger and LIST
-  does nothing), the info panel and the held OK (Google TV's remote needs key-up events: `sdl::KEYUP` is unused so far).
-- **Live**: the stall watch (frozen picture reloaded at the live edge), `noteZap` timing, hold-paused-60s after Back, the key-help
-  place names for the Live section when it shows the guide. Live-siden rebuilds the Live section without keeping its focused channel.
-- **Detail / VOD**: the held-OK panel, hold-paused-60s after Back.
+- **Needs a TV to settle** (each has a log line to read): the SDL scancodes of LIST and GUIDE (`unknown key:` lines; the table's
+  458 / 1056 are guesses; bind the real ones in `keys.conf`), whether LG's SDL sends `SDL_APP_*` events when the app is hidden (`sdl event
+  0x103..` and `app hidden/shown` lines; the webOS 4 Home ribbon does not background an app at all) and whether window-event sub-events sit
+  at byte 12 on LG's layout, whether the media server reports `currentTime` for live (else the stall watch stays silent) and keeps a paused
+  title loaded for a minute (`vod ...: continues at ... ms without loading` or `the held title is gone`), the auto-repeat of a held OK
+  (Google TV setting), the `prefetch:`/`pictures let go` memory lines.
+- **Not ported**: the next episode held paused during the end countdown (the media server has one pipeline), the Live section's key-help
+  place names when it shows the guide, the focused channel kept when Live-siden rebuilds the Live section, a relaunch's launch
+  parameters (only a hook on a pointer slot of LG's SDL reads them; absent on webOS 4-6), freshened rows of the kept Forside go in at
+  once (the web app waits until they are out of sight).
 - **Unverified on the TV**: the exported video window into the Live box, DR's fMP4 / AES-128 via the proxy on the media server, the
   connection-manager and screensaver Luna calls under this app's bus name, persistence of the store across restart / reboot, the
   login on a real DR account, WebP artwork.
-- **Warnings left** (not from the merges): `player.rs` (the dead NDL fallback) and `sdl.rs` (`KEYUP`, `get_ticks`,
-  `get_renderer_output_size`).
+- **Warnings left** (not from this branch): `player.rs` (the dead NDL fallback) and `sdl.rs` (`get_ticks`, `get_renderer_output_size`).
 
 ## UI API (how a phase plugs in a screen)
 
@@ -192,7 +211,9 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
   (`PlayerMenu<T>`: groups, check marks, scrolls when long; pick returns your id), `ui/osd.rs` (`OsdTimer`, `OsdContent`,
   `osd::draw`, bottom-anchored `layout`), `ui/subs.rs` (cue text on boxes, raise above the bar). Detail: `DetailView::new(path)`
   (`View::path()` lets the shell skip opening a page already in front); player: `VodPlayerView::new(item, playlist)`.
-  `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation.
+  `RowView::set_focus(ctx, i)` focuses a tile without the scroll animation. More view hooks: `network_back` (default `retry`),
+  `foreground` (the app is back in front), `left_by_back` (Back popped it); more actions: `Action::Prefetch(Option<Item>)` (focus on a
+  tile) and `Action::Hold(PanelContent<HoldAction>)` (the held-OK panel).
 - **Play state**: `playstate.rs`: the user's wishes (= the saved settings, `wishes()` / `change_wishes`; `live_wishes()` for the live
   player), the resume store (`StoreResume`, in the store), the playback cache, `report_to_dr`, `sync_watched`.
 - **Account**: `session.rs` (`session::init()` at start; `get()`, `logged_in()`, `settings()`, `store()`, `LoginSession`), `views/account.rs`

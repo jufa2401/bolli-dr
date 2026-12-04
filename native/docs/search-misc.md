@@ -61,8 +61,8 @@ wrap, Up/Down land on the key under the same spot. `press() -> OskAction` (`Inse
 ## `misc/keymap.rs`: keys, routing, colour keys
 
 - `Key` (Left/Right/Up/Down/Ok/Back/ChUp/ChDown/Red/Green/Yellow/Blue/Digit(n)/List/Guide/Hold/Voice);
-  `Key::from_sdl(scancode)` (the CX codes measured in `main.rs`; **LIST and GUIDE scancodes are not measured yet**: add
-  them once `tv keys` shows them) and `Key::from_web_code` (the web app's codes).
+  `Key::from_sdl(scancode)` (the table in `misc/sdlkeys.rs`: measured keys, LG-private codes, LIST/GUIDE candidates, `keys.conf`;
+  see docs/lifecycle-keys.md) and `Key::from_web_code` (the web app's codes).
 - `KeyInput`: raw down/up → keys to dispatch. 80 ms repeat filter; with `set_hold_ok(true)` (Google TV remote) OK acts
   on release and `tick(now)` yields `Key::Hold` after 500 ms. A `Hold` nobody uses should be dispatched as `Ok`.
 - `RemoteKind::resolve(saved, android)` (`"gtv"`/`"lg"`, default LG on a TV), `colour_keys_enabled(saved)` (default on).
@@ -93,7 +93,7 @@ exit. `watching(&VideoState)` = playing, healthy, enough data. (`KeepOn` is the 
 
 `Network`: `told(reply, now)` for the `com.palm.connectionmanager/getStatus` subscription, `poll(now)`/`answered(..)` for the
 2 s recheck while offline, `visible(now)` when the app returns to the front. Each `Some(online)` is a change to broadcast
-(e.g. to `StatusBoard::on_network`). `take_note()` gives deduplicated log lines.
+(e.g. to `StatusBoard::on_network` (the app's screens keep their own `LoadStatus`; `View::network_back` retries them all)). `take_note()` gives deduplicated log lines.
 
 ## `misc/toasts.rs`
 

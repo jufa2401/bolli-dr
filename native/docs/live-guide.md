@@ -109,15 +109,17 @@ Files: `views/livehub.rs` (shared data + stream), `views/live.rs` (Live section)
   player is in front (`hub.player_open`); `hub.handoff` (set before pushing the player) lets the preview's stream go
   on into the player. Back from the player the Live/Guide screen is on that channel (`hub.watched`) and its preview
   continues at once.
-- **Keys** (`livehub::live_key`: `ui::Key` to `live::Key`): Up/Down/Left/Right/OK/Back/Blue/CH+/CH−. TODO(TV):
-  `live::Key::Hold` (OK held, Google TV remote), LIST and GUIDE have no scancode measured.
+- **Keys** (`livehub::live_key`: `ui::Key` to `live::Key`): Up/Down/Left/Right/OK/Back/Blue/Hold/CH+/CH−. LIST and GUIDE are the shell's
+  (scancodes: `misc/sdlkeys.rs`).
 - **Number keys** 1-4 (shell): `open_live(Some(i))` pushes `LivePlayerView` over whatever is in front (a player in front
   is popped first); in the player they zap directly; 5 goes to the Live section. `Action::Open` on a channel tile and
   `Action::Zap(i)` do the same.
 - **Actions** (`livehub::perform`): `WatchLive` pushes the player, `PlayOnDemand` / `StartOver` push `VodPlayerView`
   (`starting_at(0)` for "Se fra start"). Logged out, the login opens first (`Action::Play`, as the web app's `playItem` / `startOver`).
-- Not ported: the stall watch (a frozen picture reloaded at the live edge; the media server reports no live position),
-  `noteZap` timing, hide/unhide app around players, the key-help place names.
+- Ported in the gaps branch: the stall watch (`livewatch::StillWatch` in `Tuner::on_status`: frozen 4 s = reload at the live edge, again
+  within 60 s = the next stream; the media server's `currentTime` is read for live too, a stream with a position that never moves is never
+  a stall), `noteZap` timing (`zap DR1: 1234 ms (n, median)` in the log, `Tuner.perf`), hide/unhide (`lifecycle.rs`, docs/lifecycle-keys.md).
+  Not ported: the key-help place names.
 
 ## Left for later phases
 Done in the merge (0.6.0): `livePage` (Indstillinger › Live-siden makes the "live" section the channel list or the guide,

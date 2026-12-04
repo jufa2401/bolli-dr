@@ -88,7 +88,7 @@ impl Lifecycle {
         self.hidden_since.is_some()
     }
 
-    /// `visibilitychange`. `live_playing`: the full-screen live player is up; `vod_playing`: an on-demand player is.
+    /// `visibilitychange`. `vod_playing`: an on-demand player is in front (it is paused, not stopped).
     /// Nothing happens for an edge the app is in already (WILL and DID both arrive).
     pub fn on_edge(&mut self, edge: Edge, now_ms: u64, vod_playing: bool) -> Visibility {
         match (edge, self.hidden_since) {
