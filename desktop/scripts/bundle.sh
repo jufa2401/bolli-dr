@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
 # Packs the release binary as "Bolli DR.app" with cargo-packager (config: [package.metadata.packager] in
-# desktop/Cargo.toml), signed with the stable "Bolli DR Local Signing" identity, and zips it to
+# desktop/Cargo.toml), signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), and zips it to
 # desktop/dist/Bolli-DR-macos.zip.
 #
 #   desktop/scripts/bundle.sh

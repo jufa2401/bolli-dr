@@ -13,7 +13,7 @@ path = "src/main.rs"
 [workspace]
 
 # cargo-packager (`cargo install cargo-packager --locked`): packs the prebuilt release binary, compiles nothing.
-# macOS: `scripts/bundle.sh` (dist/Bolli DR.app signed with the stable "Bolli DR Local Signing" identity, zipped).
+# macOS: `scripts/bundle.sh` (dist/Bolli DR.app signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), zipped).
 # Linux: `cargo packager --release --formats deb,appimage` (TODO(linux): configured, never built). The version is
 # this file's [package] version.
 [package.metadata.packager]
