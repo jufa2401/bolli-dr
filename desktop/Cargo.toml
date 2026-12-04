@@ -62,18 +62,18 @@ linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdepl
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
 # proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves.
-bolli-core = { path = "../native/core", default-features = false }
+bolli-core = { path = "../native/core", default-features = false, features = ["safe-storage"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
 dirs = "6"
-# DR's login tokens in the OS keychain: the Secret Service on Linux (zbus, no libdbus). Built on macOS too (login
-# keychain) but not used there yet: see src/secrets.rs
+# The OS keychain (login keychain on macOS, the Secret Service on Linux over zbus, no libdbus): holds the key that
+# seals DR's login in store.json (src/secrets.rs)
 keyring = "4.2"
 
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests
-bolli-core = { path = "../native/core", default-features = false, features = ["test-util"] }
+bolli-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

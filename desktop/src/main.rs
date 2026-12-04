@@ -101,11 +101,18 @@ fn main() {
     }
     log_to_file_when_opened_from_finder();
     bolli_core::set_log_hook(log_line);
-    // DR's login in the OS keychain on Linux (the Secret Service; a login still in store.json moves there once; no
-    // keychain: the file). macOS keeps it in store.json (0600): a self-signed app has no Team ID, so the Keychain ties
-    // an item to the build's cdhash (partition list) and every update would ask for the login keychain password.
-    // `secrets::for_this_os` is where macOS joins once the app is signed with a Team ID identity (README).
-    bolli_core::session::init_with_secrets(&data_dir(), secrets::for_this_os(APP_ID));
+    // DR's login sealed in store.json (AES-256-GCM) under a key the OS keychain holds (`secrets`, README "Login"); no
+    // key: the login stays in the 0600 file in plaintext
+    bolli_core::session::init_with_keychain(&data_dir(), secrets::for_this_os(APP_ID));
+    if opts.check_login_store {
+        std::process::exit(match secrets::check_login_store(&data_dir(), APP_ID) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("bolli-desktop: login store check failed: {e}");
+                1
+            }
+        });
+    }
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
     bolli_core::api::catalog::set_webp(!opts.jpg);
 

@@ -1,22 +1,25 @@
-//! The OS keychain for DR's login tokens (bolli-core's `SecretStore`) through the `keyring` crate: the Secret Service
-//! on Linux (GNOME Keyring, KWallet), the login keychain on macOS (generic password, service `org.bolli.dr.desktop`,
-//! account `session`). Without one the core keeps the login in `store.json` and logs why.
+//! The OS keychain (bolli-core's `SecretStore`) through the `keyring` crate: the login keychain on macOS (generic
+//! passwords, service `org.bolli.dr.desktop`), the Secret Service on Linux (GNOME Keyring, KWallet).
 //!
-//! Used on Linux only for now. On macOS it works (checked: the login moved into the Keychain and out of the file),
-//! but every *update* then asks "Bolli DR wants to access key org.bolli.dr.desktop in your keychain" with the login
-//! keychain's password: an item's partition list names the code that made it, by Team ID when the signature has one,
-//! else by the build's cdhash. The self-signed "Bolli DR Local Signing" identity keeps the designated requirement
-//! stable but has no Team ID, so the partition is `cdhash:…` and changes every build. Signed with an Apple-issued
-//! identity (Apple Development / Developer ID: `teamid:…`), macOS can join `for_this_os`.
+//! It holds one item, account `safe-storage-key`: the random 256-bit key that seals DR's login in store.json
+//! (bolli-core `api::safe_storage`, Chrome's "Safe Storage" pattern). The app makes it once and then only reads it.
+//! On macOS that is all a later build may do: an update (same Team ID, another cdhash) reads an earlier build's item
+//! without a prompt, but changing or deleting it fails with errSecInvalidOwnerEdit ("Ugyldigt forsøg på at skifte
+//! ejer af dette emne", checked on the mini), so the login itself, renewed hourly and removed at logout, cannot live
+//! there. Builds before 0.5.2 kept the login in an item `session` (Linux; macOS experiments): it is moved into the
+//! file once and deleted if the keychain allows (bolli-core `Store::use_sealer`).
 
+use std::path::Path;
 use std::sync::Arc;
 
-use bolli_core::api::store::SecretStore;
+use bolli_core::api::safe_storage;
+use bolli_core::api::store::{SecretStore, Store, keys};
 use keyring::{Entry, Error};
+use serde_json::Value;
 
-/// The secret store the app uses on this OS (None: the login stays in store.json)
+/// The keychain the app uses on this OS (None: the login stays in store.json in plaintext)
 pub fn for_this_os(service: &str) -> Option<Arc<dyn SecretStore>> {
-    // macOS: the app is signed with an Apple-issued identity (Team ID), so the Keychain item's access survives updates
+    // TODO(linux): the Secret Service side has not run yet (no Linux machine to try it on)
     if cfg!(any(target_os = "linux", target_os = "macos")) { Some(Arc::new(Keychain::new(service))) } else { None }
 }
 
@@ -36,7 +39,6 @@ impl Keychain {
 
 impl SecretStore for Keychain {
     fn name(&self) -> String {
-        // TODO(linux): Secret Service not tried yet (no Linux machine to run it on)
         if cfg!(target_os = "macos") { "the macOS Keychain".into() } else { "the Secret Service".into() }
     }
 
@@ -58,4 +60,49 @@ impl SecretStore for Keychain {
             Err(e) => Err(e.to_string()),
         }
     }
+}
+
+/// `--check-login-store`: what a token renewal, Log ud and a new login do to the saved login, on the real store and
+/// keychain (the started app's: `session::init_with_keychain` has run), each step read back by a fresh store as the
+/// next start would. Ends with the login it began with (none: none). Prints the steps, never the tokens.
+pub fn check_login_store(data_dir: &Path, service: &str) -> Result<(), String> {
+    let path = data_dir.join("store.json");
+    let store = bolli_core::session::store();
+    let sealer = store.sealer_name().ok_or("the login is not sealed (no Safe Storage key: see the log)")?;
+    println!("sealed: {sealer}");
+    let next_start = || -> Result<Option<Value>, String> {
+        let fresh = Store::open(&path);
+        safe_storage::use_in(&fresh, Arc::new(Keychain::new(service)))?;
+        let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+        if raw.contains("\"bolli.v1.session\"") {
+            return Err("a plaintext login is in store.json".into());
+        }
+        Ok(fresh.load_value(keys::SESSION))
+    };
+    let start = store.load_value(keys::SESSION);
+    println!("start: {}", if start.is_some() { "a saved login, opened" } else { "no saved login (a stand-in one is used)" });
+    let base = start.clone().unwrap_or_else(|| serde_json::json!({"refreshToken": "check", "profileId": "check", "name": "check"}));
+    let mut renewed = base.clone();
+    let token = renewed.get("refreshToken").and_then(Value::as_str).unwrap_or_default().to_string();
+    renewed.as_object_mut().ok_or("the saved login is not an object")?.insert("refreshToken".into(), format!("{token}-renewed").into());
+    store.save(keys::SESSION, &renewed);
+    if next_start()? != Some(renewed) {
+        return Err("renewal: the next start does not see the renewed login".into());
+    }
+    println!("renewal: sealed, read back by a fresh store");
+    store.remove(keys::SESSION);
+    if next_start()?.is_some() {
+        return Err("logout: the next start still sees a login".into());
+    }
+    println!("logout: removed, a fresh store sees no login");
+    store.save(keys::SESSION, &base);
+    if next_start()? != Some(base) {
+        return Err("login: the next start does not see the new login".into());
+    }
+    println!("login: sealed, read back by a fresh store");
+    if start.is_none() {
+        store.remove(keys::SESSION);
+    }
+    println!("ok");
+    Ok(())
 }

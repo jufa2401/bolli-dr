@@ -3,6 +3,7 @@
 use crate::nav::Section;
 
 pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open PATH] [--play-path PATH] [--size WxH] [--fullscreen] [--pip] [--jpg] [--stats] [--quit-after SECS]
+                     [--check-login-store]
 
   --section NAME     open on Forside, Live, Kategorier, Born, Guide, Sog, Konto or Indstillinger
   --play CHANNEL     play a live channel full screen by title (dr1, dr2, ...) once the channels are here
@@ -15,6 +16,8 @@ pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open
   --jpg              ask DR's image server for JPEG instead of WebP
   --stats            print player stats to stderr every 5 s
   --quit-after SECS  quit after SECS seconds (measurements)
+  --check-login-store  no window: renew, log out and log in again on the saved login in the real store (as a token
+                     renewal, Log ud and a new login do), ending with the login it started with; prints each step
 ";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -32,6 +35,7 @@ pub struct Options {
     pub jpg: bool,
     pub stats: bool,
     pub quit_after: Option<u64>,
+    pub check_login_store: bool,
     pub help: bool,
 }
 
@@ -50,6 +54,7 @@ impl Default for Options {
             jpg: false,
             stats: false,
             quit_after: None,
+            check_login_store: false,
             help: false,
         }
     }
@@ -89,6 +94,7 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Options, String> 
             "--fullscreen" => o.fullscreen = true,
             "--pip" => o.pip = true,
             "--stats" => o.stats = true,
+            "--check-login-store" => o.check_login_store = true,
             "-h" | "--help" => o.help = true,
             // macOS hands a bundle launched from Finder a process serial number
             s if s.starts_with("-psn_") => {}
@@ -118,6 +124,7 @@ mod tests {
         assert_eq!(p("").unwrap(), Options::default());
         let f = p("--play dr1 --fullscreen --pip").unwrap();
         assert!(f.fullscreen && f.pip);
+        assert!(p("--check-login-store").unwrap().check_login_store);
         let m = p("--play-path /episode/y -psn_0_12345").unwrap();
         assert!(m.no_login_gate && m.play_path.as_deref() == Some("/episode/y"));
     }
