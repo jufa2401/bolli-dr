@@ -5,6 +5,8 @@
 //   SHOT_PID=1234 /tmp/shot ...  # only the window of that process (when several bolli-desktop run)
 //   /tmp/shot window            # prints "id x y w h" of bolli-desktop's window
 //   /tmp/shot capture OUT.png   # the window, as a PNG
+//   /tmp/shot scroll X Y DY     # the wheel at X,Y: DY px (negative: rows further down come into view)
+//   /tmp/shot key NAME          # a key for the frontmost app: i escape return space left right up down
 //   /tmp/shot click X Y [right|long]   # a click at X,Y inside the window (logical px from its top left);
 //                                      # right: the right button, long: the left button held 0.8 s
 import AppKit
@@ -14,10 +16,21 @@ import Foundation
 let wantedPid = ProcessInfo.processInfo.environment["SHOT_PID"].flatMap { Int($0) }
 
 func windowInfo() -> (id: CGWindowID, rect: CGRect)? {
-    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return nil }
+    // On screen first; a window on another Space (another app is full screen) is only in the whole list
+    for options in [CGWindowListOption.optionOnScreenOnly, CGWindowListOption.optionAll] {
+        if let found = firstWindow(options) { return found }
+    }
+    return nil
+}
+
+func firstWindow(_ options: CGWindowListOption) -> (id: CGWindowID, rect: CGRect)? {
+    guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { return nil }
     for w in list {
-        guard let owner = w[kCGWindowOwnerName as String] as? String, owner == "bolli-desktop" || owner == "Bolli DR" else { continue }
-        if let pid = wantedPid, (w[kCGWindowOwnerPID as String] as? Int) != pid { continue }
+        if let pid = wantedPid {
+            if (w[kCGWindowOwnerPID as String] as? Int) != pid { continue }
+        } else {
+            guard let owner = w[kCGWindowOwnerName as String] as? String, owner == "bolli-desktop" || owner == "Bolli DR" else { continue }
+        }
         guard let b = w[kCGWindowBounds as String] as? [String: CGFloat], let id = w[kCGWindowNumber as String] as? Int else { continue }
         let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
         if rect.width > 300 { return (CGWindowID(id), rect) }
@@ -61,6 +74,18 @@ case "click" where args.count >= 4:
         post(.leftMouseDown, at, .left)
         usleep(60_000)
         post(.leftMouseUp, at, .left)
+    }
+case "scroll" where args.count >= 5:
+    let at = CGPoint(x: win.rect.minX + (Double(args[2]) ?? 0), y: win.rect.minY + (Double(args[3]) ?? 0))
+    post(.mouseMoved, at, .left)
+    usleep(200_000)
+    CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(args[4]) ?? 0, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+case "key" where args.count >= 3:
+    let codes: [String: CGKeyCode] = ["i": 34, "escape": 53, "return": 36, "space": 49, "left": 123, "right": 124, "down": 125, "up": 126]
+    guard let code = codes[args[2]] else { print("unknown key"); exit(2) }
+    for down in [true, false] {
+        CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)?.post(tap: .cghidEventTap)
+        usleep(60_000)
     }
 default:
     print("unknown command")

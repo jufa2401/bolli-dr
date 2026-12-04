@@ -62,6 +62,10 @@ pub struct Video {
 impl Video {
     /// Plays `url` from `start` seconds (anew even when it is the same address)
     pub fn play(&mut self, url: &str, start: f64) -> Result<(), String> {
+        // BOLLI_NO_VIDEO=1: no stream is ever started (screenshots and checks that must not decode video)
+        if std::env::var_os("BOLLI_NO_VIDEO").is_some() {
+            return Err("video is off (BOLLI_NO_VIDEO)".into());
+        }
         let p = self.player.as_mut().ok_or("ingen videoafspiller")?;
         eprintln!("bolli-desktop: load {url} at {start:.0}s");
         p.load_at(url, start)?;

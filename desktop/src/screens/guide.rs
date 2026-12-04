@@ -318,6 +318,8 @@ impl Screen for GuideScreen {
             // The next and the previous channel on air take the focus, and the box follows
             Remote::NextTrack | Remote::PreviousTrack => match zap_target(env.live, self.row, if cmd == Remote::NextTrack { 1 } else { -1 }, env.now_ms) {
                 Some(j) => {
+                    // A zap lands on what is on now (the box plays it), not on the time column the focus was in
+                    self.anchor = env.now_ms;
                     self.focus_row(env.live, j);
                     self.scroll.scroll_to_item(self.row);
                     self.rest(env.mono_ms, PREVIEW_MS as u64);
@@ -424,9 +426,12 @@ impl Screen for GuideScreen {
         let still = if running {
             None
         } else {
-            let url = focused_programme.as_ref().and_then(|(p, _)| live.state.channels.get(self.row).map(|c| bolli_core::live::state::preview_image(c, Some(p))));
+            // The programme's picture, else the channel's own
+            let url = live.state.channels.get(self.row).map(|c| bolli_core::live::state::preview_image(c, focused_programme.as_ref().map(|(p, _)| p)));
             url.and_then(|u| ui.image(&u))
         };
+        // A row with nothing in the window: the channel's name (and what DR says when it is off air)
+        let channel_only = live.state.channels.get(self.row).map(|c| (c.title.clone(), c.off_air.clone()));
         let boxed = ui
             .hit("guide-box", HIT_BOX, 0)
             .flex_none()
@@ -436,6 +441,7 @@ impl Screen for GuideScreen {
             .overflow_hidden()
             .when(!running, |d| d.bg(theme::tile_bg()))
             .when_some(still, |d, s| d.child(img(s).size_full().object_fit(ObjectFit::Cover)));
+        let nothing = focused_programme.is_none();
         let info = focused_programme.map(|(p, channel)| {
             let on = p.start <= ui.now_ms && ui.now_ms < p.end;
             div()
@@ -448,6 +454,18 @@ impl Screen for GuideScreen {
                 .child(div().text_size(px(26.0)).font_weight(FontWeight::BOLD).line_clamp(2).child(p.title.clone()))
                 .child(div().text_size(px(15.0)).line_height(px(22.0)).text_color(theme::white(0.8)).line_clamp(4).child(p.description.clone()))
                 .child(div().pt(px(4.0)).text_size(px(13.0)).text_color(theme::white(0.4)).child("i eller højreklik: hele teksten"))
+        });
+        let info = info.or_else(|| {
+            channel_only.filter(|_| nothing).map(|(title, off_air)| {
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.0))
+                    .child(div().text_size(px(26.0)).font_weight(FontWeight::BOLD).child(title))
+                    .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(if off_air.is_empty() { "Ingen udsendelse i guiden".to_string() } else { off_air }))
+            })
         });
         div()
             .size_full()
@@ -603,6 +621,7 @@ mod tests {
             _ => panic!("the programme's panel"),
         }
         // Next track: DR2 takes the focus (DRTV Ekstra is off air); previous: DR1 again
+        s.anchor = T0 + 40 * MIN;
         assert!(s.remote(Remote::NextTrack, &mut env));
         assert_eq!(s.row, 1);
         assert!(s.remote(Remote::PreviousTrack, &mut env));

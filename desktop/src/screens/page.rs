@@ -166,7 +166,9 @@ impl PageScreen {
 
     fn keep_now(&mut self) {
         let (Some(key), Some(k)) = (self.keep, self.snapshot(kept::who())) else { return };
+        let stored = k.items.iter().flatten().map(|i| i.len()).sum::<usize>();
         session::store().save(key, &k.to_json());
+        eprintln!("bolli-desktop: page {}: kept for the next start ({} rows, {stored} tiles)", self.path, k.page.rows.len());
     }
 
     fn scroll_to_focus(&mut self) {
