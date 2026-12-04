@@ -580,6 +580,9 @@ pub fn url_for(master: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
+mod props;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use cbc::cipher::BlockEncryptMut;
