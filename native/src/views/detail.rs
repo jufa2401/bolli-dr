@@ -9,9 +9,9 @@
 //! login here), a held OK's panel.
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
-use crate::session::LoginSession;
 use crate::jobs::Pending;
 use crate::playstate;
+use crate::prefetch::{self, Begin};
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, white};
 use crate::ui::row::RowView;
@@ -430,21 +430,19 @@ impl DetailView {
             Zone::Episodes => self.episodes.as_ref().and_then(|e| e.focused().cloned()),
             _ => None,
         };
-        if let Some(item) = target {
-            if !self.prepare_job.waiting() && !item.id.is_empty() {
-                self.prepare_job = ctx.jobs.run(move |net| {
-                    // The playback info (cached 2 min) and, for an HLS title, its playlists and key: the connection to
-                    // DR's CDN is open and the DRM check done when Afspil is pressed (vod-player.ts `prepareStart`)
-                    if let Ok(pb) = playstate::playback_cache().get(net, &LoginSession, &item.id) {
-                        let wishes = playstate::wishes();
-                        if let Ok(choice) = crate::api::playback::choose(&pb, &wishes) {
-                            if let Some(s) = choice.streams.first().filter(|s| s.kind == crate::api::playback::StreamKind::Hls) {
-                                let _ = crate::api::playback::check_hls(net, &s.url, wishes.quality.max_height());
-                            }
-                        }
-                    }
-                    Ok(())
-                });
+        if let Some(item) = target.filter(|i| !i.id.is_empty()) {
+            // The same one prepared start as a tile's (prefetch.rs): the playback info (cached 2 min) and, for an HLS
+            // title, its playlists and key: the connection to DR's CDN is open and the DRM check done when Afspil is
+            // pressed (vod-player.ts `prepareStart`). The newest wins
+            match prefetch::prepared().begin(&item.id, prefetch::memory_available_kb()) {
+                Begin::Go(ticket) => {
+                    self.prepare_job = ctx.jobs.run(move |net| {
+                        prefetch::prepare_start_now(net, ticket, &item.id);
+                        Ok(())
+                    });
+                }
+                Begin::Have => {}
+                Begin::NoMemory(kb) => crate::log(&format!("prefetch: no start prepared ({kb:?} kB available)")),
             }
         }
     }
@@ -603,7 +601,7 @@ impl View for DetailView {
             Key::Up | Key::Down => {
                 let moved = self.move_to(ctx, if key == Key::Up { -1 } else { 1 });
                 if moved {
-                    ctx.act(Action::Prefetch(self.prefetch_target()));
+                    ctx.act(Action::Prefetch(self.prefetch_target(), None));
                 }
                 moved
             }
@@ -624,7 +622,7 @@ impl View for DetailView {
                     }
                 }
                 ctx.animate(Duration::from_millis(100));
-                ctx.act(Action::Prefetch(self.prefetch_target()));
+                ctx.act(Action::Prefetch(self.prefetch_target(), None));
                 true
             }
             Key::Ok => {

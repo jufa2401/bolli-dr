@@ -1,8 +1,11 @@
 //! How long a playback takes to start, from the key press to the first picture, as one log line per start (the TV
 //! app logs it; the numbers are for measuring on the TV later):
 //!
-//! `start: <title> ok->picture <ms> ms (fetch <ms> ms, load <ms> ms, loadCompleted <ms> ms)`
+//! `start: <title> ok->picture <ms> ms (prepared, fetch <ms> ms, load <ms> ms, loadCompleted <ms> ms)`
 //!
+//! - `prepared` / `cold` (on demand only; a live zap has neither): whether the start had been prepared when the key
+//!   was pressed (the focus rested on the tile or on Afspil: prefetch.rs `PreparedStart`) or paid the playback info
+//!   and playlists itself
 //! - `ok->picture`: the key press to the media server's first decoded picture
 //! - `fetch`: the key press to the load command handed to the media server (on demand: the playback info, the stream
 //!   choice and the playlist check; live: only the hand-over, the streams are known)
@@ -38,6 +41,8 @@ fn lead_of(age_ms: Option<u64>) -> u64 {
 /// What one start is made of (ms)
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct StartTimes {
+    /// Some: an on-demand start, and whether it was prepared before the key press (None: live, nothing to prepare)
+    pub prepared: Option<bool>,
     /// The key press to the command handed to the media server
     pub fetch: u64,
     /// The command to the media server's picture
@@ -56,9 +61,25 @@ fn part(v: Option<u64>) -> String {
     v.map(|v| format!("{v} ms")).unwrap_or_else(|| "n/a".to_string())
 }
 
+/// `prepared, ` / `cold, ` / nothing
+fn prep_label(prepared: Option<bool>) -> &'static str {
+    match prepared {
+        Some(true) => "prepared, ",
+        Some(false) => "cold, ",
+        None => "",
+    }
+}
+
 /// The log line (without the log's own time stamp)
 pub fn start_line(title: &str, t: &StartTimes) -> String {
-    format!("start: {title} ok->picture {} ms (fetch {} ms, load {}, loadCompleted {})", t.ok_to_picture(), t.fetch, part(t.load), part(t.load_completed))
+    format!(
+        "start: {title} ok->picture {} ms ({}fetch {} ms, load {}, loadCompleted {})",
+        t.ok_to_picture(),
+        prep_label(t.prepared),
+        t.fetch,
+        part(t.load),
+        part(t.load_completed)
+    )
 }
 
 /// The line for a title that was held loaded and continued: it has no load of its own
@@ -72,14 +93,22 @@ mod tests {
 
     #[test]
     fn the_line_has_the_asked_shape() {
-        let t = StartTimes { fetch: 420, picture_after_command: 1830, load: Some(95), load_completed: Some(1410) };
+        let t = StartTimes { prepared: None, fetch: 420, picture_after_command: 1830, load: Some(95), load_completed: Some(1410) };
         assert_eq!(t.ok_to_picture(), 2250);
         assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 2250 ms (fetch 420 ms, load 95 ms, loadCompleted 1410 ms)");
     }
 
     #[test]
+    fn an_on_demand_start_says_prepared_or_cold() {
+        let t = StartTimes { prepared: Some(true), fetch: 40, picture_after_command: 900, load: Some(60), load_completed: Some(700) };
+        assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)");
+        let t = StartTimes { prepared: Some(false), fetch: 650, ..t };
+        assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 1550 ms (cold, fetch 650 ms, load 60 ms, loadCompleted 700 ms)");
+    }
+
+    #[test]
     fn what_the_media_server_did_not_say_is_n_a() {
-        let t = StartTimes { fetch: 10, picture_after_command: 5, load: None, load_completed: None };
+        let t = StartTimes { prepared: None, fetch: 10, picture_after_command: 5, load: None, load_completed: None };
         assert_eq!(start_line("DR1", &t), "start: DR1 ok->picture 15 ms (fetch 10 ms, load n/a, loadCompleted n/a)");
         assert_eq!(held_line("Matador", 120), "start: Matador ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)");
     }

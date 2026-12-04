@@ -7,7 +7,7 @@ import { join, resolve } from "node:path";
 import { FakeTv, initialState, type FakeOpts } from "./fake-tv";
 import {
   APP_ID, buildPlan, classify, defaultOutDir, describeAction, describePlan, evaluate, KEYS, keyExpects,
-  PARITY_ITEMS, parseArgs, parseForeground, parseSince, renderTable, Runner, satisfied, type Report,
+  PARITY_ITEMS, parseArgs, parseForeground, parseSince, parseStart, renderTable, Runner, satisfied, type Report,
 } from "./tv-smoke";
 
 const HERE = import.meta.dir;
@@ -45,7 +45,14 @@ describe("pure helpers", () => {
     expect(() => parseSince("sh: not found")).toThrow("unreadable log reply");
   });
 
-  test("a title is encrypted when its address says so", () => {
+  test("the start line: prepared or cold on demand, no label for a live zap or a held title", () => {
+  expect(parseStart("  4.0 start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)")).toEqual({ title: "Deadline", label: "prepared", okToPicture: 940, fetch: 40 });
+  expect(parseStart("  4.0 start: Matador: Del 2 ok->picture 1550 ms (cold, fetch 650 ms, load n/a, loadCompleted n/a)")).toEqual({ title: "Matador: Del 2", label: "cold", okToPicture: 1550, fetch: 650 });
+  expect(parseStart("  4.0 start: DR1 ok->picture 925 ms (fetch 25 ms, load 80 ms, loadCompleted 20 ms)")).toBeNull();
+  expect(parseStart("  4.0 start: Matador ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)")).toBeNull();
+});
+
+test("a title is encrypted when its address says so", () => {
     expect(classify("https://x/encrypted/y/master.m3u8")).toBe("encrypted");
     expect(classify("https://x/y/master.m3u8")).toBe("clear");
   });
@@ -116,14 +123,26 @@ describe("the plan", () => {
     // Back at Forside's top exits the app: a step that ends with BACK must be followed by a step that starts with RED
     // or by a step that needs a player or detail page
     for (const [i, s] of plan.entries()) {
-      const last = s.actions.filter((a) => "keys" in a).at(-1);
-      if (!last || !("keys" in last) || last.keys.at(-1) !== "BACK") continue;
-      const next = plan[i + 1];
-      const first = next?.actions.find((a) => "keys" in a);
-      // BACK after BACK: the first closed a menu of the player that is still open
-      const safe = !next || next.needsVod || next.hunt || (first && "keys" in first && ["RED", "BACK"].includes(first.keys[0]));
-      expect(safe, `${s.id} ends with BACK`).toBeTruthy();
+      for (const actions of [s.actions, ...(s.onePress ? [s.onePress] : [])]) {
+        const last = actions.filter((a) => "keys" in a).at(-1);
+        if (!last || !("keys" in last) || last.keys.at(-1) !== "BACK") continue;
+        const next = plan[i + 1];
+        const first = next?.actions.find((a) => "keys" in a);
+        // BACK after BACK: the first closed a menu of the player that is still open
+        const safe = !next || next.needsVod || next.hunt || (first && "keys" in first && ["RED", "BACK"].includes(first.keys[0]));
+        expect(safe, `${s.id} ends with BACK`).toBeTruthy();
+      }
     }
+  });
+  test("a step that backs out of a player and its detail page has a variant for a title one press of OK started (Back at Forside exits the app)", () => {
+    const backs = (a: (typeof plan)[number]["actions"]) => a.flatMap((x) => ("keys" in x ? x.keys : [])).filter((k) => k === "BACK").length;
+    const leaving = plan.filter((s) => backs(s.actions) === 2 && s.needsVod && s.after?.vodUp === false);
+    expect(leaving.map((s) => s.id)).toEqual(["vod-leave", "vod-leave-2", "vod-leave-3", "vod-leave-4"]);
+    for (const s of leaving) expect(backs(s.onePress ?? []), s.id).toBe(1);
+  });
+  test("the hunts: first any, then the other kind, the other way to start, and one straight after the move", () => {
+    const hunts = plan.filter((s) => s.hunt).map((s) => [s.id, s.hunt!.want, !!s.hunt!.quick]);
+    expect(hunts).toEqual([["title-first", "any", false], ["title-second", "other", false], ["title-path", "path", false], ["title-quick", "any", true]]);
   });
   test("the dry run lists every step and says it does not touch the TV", () => {
     const text = describePlan(plan, { maxTitles: 8, env: {} });
@@ -167,14 +186,59 @@ describe("a full run against the fake TV", () => {
     expect(fake.s.running).toBe(false);
     expect(report.teardown?.errors).toEqual([]);
     expect(report.teardown?.restored).toContain(`${ORIGINAL} is in front`);
-    expect(report.appVersion).toBe("0.7.2");
+    expect(report.appVersion).toBe("0.7.4");
   });
 
-  test("the title hunt skips a tile that is no title, then finds a clear and an encrypted one", async () => {
+  test("the title hunt skips a tile that is no title, then finds a clear and an encrypted one (OK on the tile plays them)", async () => {
     const { report } = await run();
-    expect(byId(report, "title-first").notes[0]).toContain("clear title 1001 (1 tiles skipped: tile 1: no detail page)");
+    expect(byId(report, "title-first").notes[0]).toContain("clear title 1001 (1 tiles skipped: tile 1: OK started nothing and opened no detail page)");
+    expect(byId(report, "title-first").notes[0]).toContain("one press of OK on the tile, prepared, ok->picture 940 ms");
     expect(byId(report, "title-second").notes[0]).toContain("encrypted title 1002");
     expect(byId(report, "title-second").problems).toEqual([]);
+  });
+
+  test("both ways to start are covered: a series opens its page first, a single title plays from the tile", async () => {
+    const { report } = await run();
+    // title-first / title-second: one press; title-path: the series' detail page and Afspil
+    expect(byId(report, "title-path").status).toBe("PASS");
+    expect(byId(report, "title-path").notes[0]).toContain("clear title 1003");
+    expect(byId(report, "title-path").notes[0]).toContain("the detail page's Afspil");
+    // and the Backs after each leave the right number of screens: the app is still running at the end
+    for (const id of ["vod-leave", "vod-leave-2", "vod-leave-3", "vod-leave-4"]) expect(byId(report, id).status, id).toBe("PASS");
+    expect(byId(report, "live-section").status).toBe("PASS");
+  });
+
+  test("every start line says prepared or cold: rested on the tile it is prepared, straight after the move it is cold", async () => {
+    const { report, outDir } = await run();
+    expect(byId(report, "title-quick").notes[0]).toContain("one press of OK on the tile, cold, ok->picture 1650 ms");
+    expect(byId(report, "title-quick").status).toBe("PASS");
+    const md = readFileSync(join(outDir, "report.md"), "utf8");
+    expect(md).toContain("## Start timing");
+    expect(md).toContain("| `title-first` | OK on the tile | rested | prepared | 940 ms | 40 ms |");
+    expect(md).toContain("| `title-quick` | OK on the tile | just moved | cold | 1650 ms | 750 ms |");
+    expect(md).toContain("prepared: 940 ms on average over 3; cold: 1650 ms on average over 1");
+    expect(report.starts.map((t) => [t.step, t.path, t.label])).toEqual([
+      ["title-first", "one-press", "prepared"], ["title-second", "one-press", "prepared"], ["title-path", "detail", "prepared"], ["title-quick", "one-press", "cold"],
+    ]);
+  });
+
+  test("the app preparing nothing: the start says cold and the step warns that it should have been prepared", async () => {
+    const { report } = await run({ noPrepare: true });
+    const s = byId(report, "title-first");
+    expect(s.status).toBe("WARN");
+    expect(s.warnings.join("\n")).toContain("the start was prepared when OK was pressed");
+    expect(s.warnings.join("\n")).toContain("its start was prepared");
+    expect(s.notes[0]).toContain("cold, ok->picture 1650 ms");
+    expect(byId(report, "live-section").status).toBe("PASS");
+  });
+
+  test("Indstillinger says open the page: every title goes through the detail page, and the plan still works", async () => {
+    const { report } = await run({ openPage: true });
+    const bad = report.steps.filter((s) => s.status !== "PASS").map((s) => `${s.id} ${s.status}`);
+    expect(bad).toEqual(["title-path SKIP", "vod-leave-3 SKIP", "hold-ok SKIP"]);
+    expect(byId(report, "title-first").notes[0]).toContain("the detail page's Afspil, prepared");
+    expect(byId(report, "title-path").warnings[0]).toContain("no single title that plays at once");
+    expect(byId(report, "title-quick").status).toBe("PASS");
   });
 
   test("hold-OK runs when a way to hold is given", async () => {
@@ -388,7 +452,7 @@ describe("the command line", () => {
     const [text, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
     expect(text).toContain("report:");
     expect(code).toBe(0);
-    expect(readFileSync(join(out, "report.md"), "utf8")).toMatch(/Result: 3\d pass, 0 warn, 0 fail, 0 skipped/);
+    expect(readFileSync(join(out, "report.md"), "utf8")).toMatch(/Result: \d\d pass, 0 warn, 0 fail, 0 skipped/);
     expect(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).fg).toBe(ORIGINAL);
   }, 120_000);
 });

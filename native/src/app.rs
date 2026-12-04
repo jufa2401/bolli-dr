@@ -14,7 +14,7 @@ use crate::lifecycle::{self, Behind, Edge, ImageRelease, Lifecycle, Visibility};
 use crate::media::{Cmd, Media};
 use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
 use crate::net::Net;
-use crate::prefetch::{self, PrefetchSoon, Target};
+use crate::prefetch::{self, Begin, PrefetchSoon, StartRest, Target};
 use crate::shell::{self, Shell};
 use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
 use crate::ui::gfx::{Gfx, rect, rgba};
@@ -129,6 +129,10 @@ pub struct App {
     /// The tile the focus rests on: its page is fetched ahead (catalog.ts `prefetchSoon`), and its backdrop picture
     prefetch: PrefetchSoon,
     ahead: Pending<Option<String>>,
+    /// The tile OK would play, once the focus has rested on it: its start is prepared (prefetch.rs `PreparedStart`: one
+    /// kept, the newest wins), so the press pays neither the playback info nor the playlists
+    start_rest: StartRest,
+    start_job: Pending<()>,
     /// OK held on a tile: its text and actions (main.ts `panel`), and the list actions its buttons do
     panel: InfoPanel<HoldAction>,
     hold_actions: ListActions,
@@ -183,6 +187,8 @@ impl App {
             base: Instant::now(),
             prefetch: PrefetchSoon::default(),
             ahead: Pending::none(),
+            start_rest: StartRest::default(),
+            start_job: Pending::none(),
             panel: InfoPanel::default(),
             hold_actions: ListActions::default(),
             events: services.account.subscribe(),
@@ -276,6 +282,7 @@ impl App {
     /// shows, so a player starting in show() is not stopped by it
     fn push(&mut self, env: &mut Env, view: Box<dyn View>) {
         self.prefetch.soon(None, 0);
+        self.start_rest.soon(None, 0);
         self.leave_menu(env);
         {
             let live = &self.live;
@@ -821,9 +828,11 @@ impl App {
                     Action::Play(v) => self.play(env, v),
                     Action::Login(then) => self.open_account(env, then),
                     Action::Hold(content) => self.panel.open(content),
-                    Action::Prefetch(item) => {
+                    Action::Prefetch(item, list) => {
                         let now = self.now_ms();
                         self.prefetch.soon(item.as_ref(), now);
+                        let play = item.as_ref().and_then(|i| prefetch::start_target(i, list, session::settings().ok_plays()));
+                        self.start_rest.soon(play, now);
                     }
                     Action::Setting(effect) => match effect {
                         // The Live section is built again as Indstillinger says (the guide or the channel list)
@@ -857,6 +866,7 @@ impl App {
     fn login_changed(&mut self, env: &mut Env) {
         crate::api::cache::cache().clear();
         playstate::playback_cache().clear();
+        prefetch::prepared().clear();
         crate::views::search::searcher().clear();
         if session::logged_in() {
             let _ = env.jobs.run(|_| playstate::sync_watched());
@@ -923,6 +933,23 @@ impl App {
                 });
             }
         }
+        if let Some(item) = self.start_rest.poll(now) {
+            // The playback info and the HLS playlists of what OK plays (within the memory gate); the newest wins, an
+            // older worker that is still running finds it is no longer wanted
+            match prefetch::prepared().begin(&item.id, prefetch::memory_available_kb()) {
+                Begin::Go(ticket) => {
+                    let id = item.id.clone();
+                    self.start_job = env.jobs.run(move |net: &Net| {
+                        let _ = prefetch::prepare_start_now(net, ticket, &id);
+                        Ok(())
+                    });
+                    crate::log(&format!("prefetch: preparing the start of {}", item.title));
+                }
+                Begin::Have => {}
+                Begin::NoMemory(kb) => crate::log(&format!("prefetch: no start prepared ({kb:?} kB available)")),
+            }
+        }
+        let _ = self.start_job.poll();
         if let Some(Ok(Some(url))) = self.ahead.poll() {
             let available = prefetch::memory_available_kb();
             if prefetch::memory_ok(available) {

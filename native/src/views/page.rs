@@ -399,6 +399,11 @@ impl PageView {
         self.layout();
     }
 
+    /// The user's list the focused tile is in (Se videre, Min liste), if any
+    fn focused_list(&self) -> Option<UserList> {
+        self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0).and_then(|r| r.data.list)
+    }
+
     fn focused_item(&self) -> Option<Item> {
         if self.focus == -1 {
             self.hero.as_ref().map(|h| h.items[h.index].clone())
@@ -411,7 +416,7 @@ impl PageView {
 impl View for PageView {
     fn show(&mut self, ctx: &mut Ctx) {
         self.shown = true;
-        ctx.act(Action::Prefetch(self.focused_item()));
+        ctx.act(Action::Prefetch(self.focused_item(), self.focused_list()));
         if !self.pending.waiting() && self.rows.is_empty() && self.hero.is_none() && !self.status.failed {
             self.load(ctx);
             // The page of the last start at once; DR's replaces it when it comes
@@ -547,8 +552,7 @@ impl View for PageView {
             }
             Key::Ok => {
                 if let Some(item) = self.focused_item() {
-                    let list = self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0).and_then(|r| r.data.list);
-                    ctx.act(Action::OpenIn(item, list));
+                    ctx.act(Action::OpenIn(item, self.focused_list()));
                 }
                 true
             }
@@ -568,7 +572,7 @@ impl View for PageView {
         };
         // The focus moved: what the tile opens is fetched once it rests (page.ts `prefetchSoon`)
         if used && matches!(key, Key::Up | Key::Down | Key::Left | Key::Right) {
-            ctx.act(Action::Prefetch(self.focused_item()));
+            ctx.act(Action::Prefetch(self.focused_item(), self.focused_list()));
         }
         used
     }

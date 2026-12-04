@@ -285,7 +285,7 @@ impl View for SearchView {
             KeyOutcome::RowMoved => {
                 if let Focus::Results(i) = self.model.focus() {
                     self.rows[i].move_by(ctx, if key == Key::Left { -1 } else { 1 });
-                    ctx.act(Action::Prefetch(self.rows[i].focused().cloned()));
+                    ctx.act(Action::Prefetch(self.rows[i].focused().cloned(), None));
                 }
             }
             KeyOutcome::Open(r) => ctx.act(Action::Open(item_of_result(&r))),

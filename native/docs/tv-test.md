@@ -60,7 +60,7 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 
 | Tag | PARITY line | How | Steps |
 |---|---|---|---|
-| `view-stack` | 26 | Log (keys, Back pops, detail/player push) + eyes | `forside-rows`, `se-alle`, `title-first`, `vod-back-hold`, `vod-leave`, `vod-leave-2`, `live-back` |
+| `view-stack` | 26 | Log (keys, Back pops, detail/player push) + eyes | `forside-rows`, `se-alle`, `title-first`, `title-path`, `vod-back-hold`, `vod-leave`, `vod-leave-2`, `vod-leave-3`, `vod-leave-4`, `live-back` |
 | `theme` | 27 | Eyes | `forside-rows` |
 | `images` | 28 | Eyes (artwork on tiles within two screens) | `forside-rows` |
 | `menu` | 29 | Eyes; sections switch (page lines for Kategorier, Børn) | `launch`, `live-section`, `categories`, `guide` |
@@ -73,10 +73,10 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `grid` | 69 | Log: no `grid ...:` error (success logs nothing) + eyes | `se-alle` |
 | `categories` | 70 | Log: `page /kategorier`, `page /ramasjang`, two key pages (8, 9) + eyes | `categories`, `number-pages` |
 | `series-pages` | 71 | Eyes, if the title found is a series (detail screenshot) | `title-first` |
-| `detail` | 75 | Log: `detail <path>: N episodes` + eyes | `title-first`, `title-second` |
+| `detail` | 75 | Log: `detail <path>: N episodes` + eyes (when the title opens its page: a series, or the setting says so) | `title-first`, `title-second`, `title-path` |
 | `episodes` | 79 | Eyes, if the title found is a series | `title-first` |
-| `vod` | 81 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (...)` | `title-first`, `title-second` |
-| `aes-proxy` | 84 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` (whichever is encrypted), `title-second-seek` |
+| `vod` | 81 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
+| `aes-proxy` | 84 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
 | `osd` | 85 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
 | `seek` | 87 | Log: `seek`, `pause`, `play` accepted by the media server (10 s steps; the ±30 s quick-press rule is Hand: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
 | `player-menu` | 89 | Eyes | `vod-menu-subtitles`, `live-menu` |
@@ -97,9 +97,30 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `min-liste` | 140 | Hand (LIST / 0 change the account) | none |
 | `settings` | 147 | Eyes (nothing is changed) | `indstillinger` |
 
-**0.7.2: OK plays.** The hunt (`title-first`, `title-second`) presses OK on Forside tiles and expects a detail page; a single title
-(episode, programme, film) now starts playing instead, which the hunt counts as "no detail page" and moves on to the next tile. Set
-Indstillinger › OK på et afsnit › Åbn programsiden on the TV first for the old flow, or hunt for series only.
+**One-press play and the title hunt (0.7.2, 0.7.4).** Since 0.7.2 OK on a single title (episode, film) or on anything in Se
+videre starts it at once; a series still opens its detail page first, and so does every title when Indstillinger › OK på et afsnit
+says Åbn programsiden. The runner never changes that setting (it is the user's; a run that dies would leave it changed). Instead the
+hunt takes a tile as it finds it, from the focused Forside row: the focus moves to the tile and rests 2.5 s (`REST_MS`), OK is
+pressed, and then
+
+- a `vod <id>:` line: one press played it (**one-press**); the leave steps press Back once (Forside is under the player, and
+  Back at its top exits the app);
+- a `detail <path>: N episodes` line: the page opened, OK on Afspil plays it (**detail**); the leave steps press Back twice;
+- neither (a "Se alle" grid, a link): Back, next tile.
+
+`title-first` takes the first title that plays by either way, `title-second` one of the other kind (encrypted vs clear),
+`title-path` one started the way no title was yet (skipped when both were seen, or when the row has none of the missing kind: then
+use a row with series, or flip the setting by hand and run again), and `title-quick` presses OK in the same `tv keys` call as the
+move (SSAP keys are 700 ms apart: the focus has barely rested) to get a start that is not prepared.
+
+**0.7.4: prepared starts.** When the focus rests 400 ms on a tile that OK plays (and on Afspil / an episode of the detail page), the
+app fetches the playback info and warms the HLS master and variant playlists in the background, within the memory gate
+(`prefetch.rs`; `prefetch: preparing the start of <title>` in the log; one prepared start is kept, the newest wins). The start
+line says what the press found: `start: <title> ok->picture N ms (prepared, fetch N ms, ...)` or `(cold, fetch ...)`. Every hunt
+step fails when the line is missing; on a one-press start after the focus rested a `cold` line, or no `prefetch: preparing` line,
+is a warning. `report.md` ends with a **Start timing** table of every start the hunts made and the average of `prepared` against
+`cold`: the point of preparing is that `fetch` (key press to the load command) shrinks by the playback info's round trip and the
+playlist checks. One run is a handful of samples, not a measurement: DR's CDN varies by as much as the difference.
 
 ## Checklist for Justin's eyes and hands
 
@@ -111,7 +132,7 @@ Open `report.md`, then go through the screenshots listed under "Look at". Then, 
 - [ ] Live: preview inside the box scales correctly (not full screen behind the list); zap speed feels like the logged `zap DRn: N ms`.
 - [ ] Konto: scan the QR with the phone, finish the login; profile name appears; Log ud (second OK within 4 s).
 - [ ] Logged in: Forside gets Se videre / Min liste rows; add a title with LIST, remove with 0 twice; position of a title left after > 30 s is in Se videre and "Fortsætter fra ..." shows on replay.
-- [ ] OK on an episode / film / any tile in Se videre plays at once; on a series it opens the page; held OK on such a tile has Afspil and Åbn programside; the player's menu "Gå til programsiden" opens the page; Indstillinger › OK på et afsnit › Åbn programsiden gives the page first. Each start logs `start: ... ok->picture N ms (...)`.
+- [ ] OK on an episode / film / any tile in Se videre plays at once; on a series it opens the page; held OK on such a tile has Afspil and Åbn programside; the player's menu "Gå til programsiden" opens the page; Indstillinger › OK på et afsnit › Åbn programsiden gives the page first. Each start logs `start: ... ok->picture N ms (prepared|cold, fetch ...)`; after the focus rested on the tile for a second it says `prepared` and `fetch` is a fraction of a `cold` start's.
 - [ ] Quick Right Right (< 300 ms apart) seeks ±30 s; held OK opens the panel (Åbn / Afspil / Tilføj til Min liste) when `TV_SMOKE_HOLD_OK` is not set.
 - [ ] Next episode: the end card counts 10 s and plays the next one.
 - [ ] Network down (pull the cable or turn Wi-Fi off): "Ingen internetforbindelse" screen, and everything reloads when it is back.

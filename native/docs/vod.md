@@ -117,8 +117,10 @@ app does not show the row.
 
 **Start-up timing.** One log line per playback start (a title, an episode after another, a retry, a live zap):
 
-    start: <title> ok->picture N ms (fetch N ms, load N ms, loadCompleted N ms)
+    start: <title> ok->picture N ms (prepared, fetch N ms, load N ms, loadCompleted N ms)
 
+- `prepared` / `cold` (VOD only; 0.7.4): whether `PreparedStart::ready(id)` was true when the start began, see below. A live zap and a
+  held title have no label
 - `ok->picture`: the key press (`starttiming::mark_key`, every key) to the media server's first decoded picture
 - `fetch`: the key press to the load command handed to the media server. VOD: playback info, stream choice and the HLS check;
   live: only the hand-over
@@ -129,6 +131,23 @@ app does not show the row.
 not added. A key older than 2 s does not count (an episode that follows another, a channel at start-up): the start counts from
 itself. A title held loaded (Back, then Afspil within a minute) has no load of its own: `(fetch n/a, load n/a, loadCompleted n/a)`.
 Read it on the TV with `grep '^ *[0-9.]* start:' /tmp/bolli-native.log`. The older `zap DR1: N ms` line stays.
+
+**Prepared starts (0.7.4).** One press pays the playback-info round trip and the HLS playlist checks before the load command, unless
+they were done while the focus rested. `Action::Prefetch(item, list)` (every row, grid, search and detail row move) now feeds two
+timers in `App`: the page prefetch (`PrefetchSoon`) and `StartRest` (`core/src/prefetch.rs`), which holds the tile
+`prefetch::start_target(item, list, ok_plays)` says OK would play (`plays_on_ok` and the setting) and fires once the focus has rested
+`PREFETCH_MS` (400 ms). The detail page's own timer (`PREPARE_MS`, 500 ms, on Afspil and episodes) goes through the same code.
+`PreparedStart::begin(id, MemAvailable)` decides: `Go(ticket)`: a worker runs `prepare_start_now` (the playback info into the
+playback cache, and for an HLS title the master and the picked variant and audio playlists through `check_hls`, whose result is kept
+per master and quality); `Have`: that title is prepared or being prepared; `NoMemory`: below `MIN_AVAILABLE_KB` (160 MB, the
+backdrop gate), nothing is prepared (`prefetch: no start prepared (N kB available)`). One prepared start is kept: a newer `begin`
+replaces it, and a worker whose ticket is no longer the newest stops before the playlists and keeps nothing. A prepared start is
+good for 2 minutes (the playback cache's TTL) and is dropped on login/logout. `VodPlayerView::begin` marks the start `prepared` if
+the title's start is ready; `prepare_stream` skips `check_hls` when the prepared start has that master's check at the same quality
+(DRM / AES-128 decided there). The resume position needs no preparation: the player reads the resume store at the press, so a Se
+videre tile resumes where it stopped whether prepared or not (the position only shows in the `start_pos` of the load command).
+A press while the preparation is still running is `cold` (the player fetches as before; the playback cache serves it if the worker
+got there first). Log: `prefetch: preparing the start of <title>`.
 
 ## Unverified on the TV (media server)
 
