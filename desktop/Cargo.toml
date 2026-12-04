@@ -23,6 +23,8 @@ serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
 dirs = "6"
+# DR's login tokens in the OS keychain: macOS Keychain (login keychain), Secret Service on Linux (zbus, no libdbus)
+keyring = "4.2"
 
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests

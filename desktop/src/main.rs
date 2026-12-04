@@ -9,6 +9,7 @@ mod nav;
 mod panel;
 mod player;
 mod screens;
+mod secrets;
 mod theme;
 mod ui;
 
@@ -87,7 +88,8 @@ fn main() {
     }
     log_to_file_when_opened_from_finder();
     bolli_core::set_log_hook(log_line);
-    bolli_core::session::init(&data_dir());
+    // DR's login in the OS keychain (a login still in store.json moves there once; no keychain: the file)
+    bolli_core::session::init_with_secrets(&data_dir(), Some(std::sync::Arc::new(secrets::Keychain::new(APP_ID))));
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
     bolli_core::api::catalog::set_webp(!opts.jpg);
 
