@@ -19,6 +19,7 @@ mod hlsproxy;
 mod jobs;
 mod keys;
 mod lifecycle;
+mod livewatch;
 #[allow(dead_code)]
 mod live;
 mod luna;
