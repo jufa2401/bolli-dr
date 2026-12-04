@@ -18,6 +18,7 @@ pub mod livewatch;
 pub mod misc;
 pub mod net;
 pub mod osk;
+pub mod panel;
 pub mod playstate;
 pub mod prefetch;
 pub mod qr;

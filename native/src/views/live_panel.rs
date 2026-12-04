@@ -3,7 +3,7 @@
 //! live, Se fra start, Afspil, ...). Left/Right between the buttons, OK does one, Back or Blue close it; the screen
 //! under it waits (its keys come here first while it is open). The Live section and the Tv-guide each own one.
 
-use crate::live::actions::{MoreAbout, ProgrammeAction};
+use crate::live::actions::ProgrammeAction;
 
 use crate::ui::gfx::{Font, black, font, rect, rgba, white};
 use crate::ui::theme::*;
@@ -42,21 +42,7 @@ pub enum PanelKey<A = ProgrammeAction> {
     Press(A),
 }
 
-/// What a panel shows: a logo, "DR1  ·  13:05 – 13:45  ·  40 min", a title, a text and buttons that each do an `A`
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PanelContent<A> {
-    pub logo_url: String,
-    pub meta: String,
-    pub title: String,
-    pub text: String,
-    pub buttons: Vec<(String, A)>,
-}
-
-impl From<MoreAbout> for PanelContent<ProgrammeAction> {
-    fn from(m: MoreAbout) -> Self {
-        PanelContent { logo_url: m.logo_url, meta: m.meta, title: m.title, text: m.text, buttons: m.buttons.into_iter().map(|b| (b.label, b.action)).collect() }
-    }
-}
+pub use bolli_core::panel::PanelContent;
 
 /// The panel (src/ui/panel.ts): the Live screens' "MERE" panel (`A` = `ProgrammeAction`) and the shell's held-OK panel
 pub struct InfoPanel<A = ProgrammeAction> {
@@ -167,7 +153,7 @@ impl<A: Clone> InfoPanel<A> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::live::actions::{Button, ProgrammeAction};
+    use crate::live::actions::{Button, MoreAbout, ProgrammeAction};
 
     fn about(buttons: &[(&str, usize)]) -> MoreAbout {
         MoreAbout {
