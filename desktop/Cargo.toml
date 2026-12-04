@@ -1,6 +1,6 @@
 [package]
 name = "bolli-desktop"
-version = "0.5.1"
+version = "0.5.2"
 edition = "2024"
 publish = false
 description = "Bolli DR desktop app (GPUI) for macOS and Wayland Linux"
@@ -27,7 +27,9 @@ icons = ["icons/AppIcon.icns", "icons/*x*.png"]
 [package.metadata.packager.macos]
 minimum-system-version = "12.0"
 # From scripts/signing-setup.sh; bundle.sh unlocks its keychain and puts it on the search list while signing
-signing-identity = "Bolli DR Local Signing"
+# Justin's Apple Development identity (Team J4W88KZ6NY), imported into the same keychain: a Team ID lets Keychain
+# items survive app updates without a prompt (a self-signed identity binds them to one build). Renews 2027-04-14.
+signing-identity = "A2F9977D09E338D1E1E80E510F6BB63FC3793237"
 # Merged over cargo-packager's Info.plist (Danish first, the GPU switch)
 info-plist-path = "packaging/macos/Info.plist"
 

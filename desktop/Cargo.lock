@@ -691,7 +691,7 @@ dependencies = [
 
 [[package]]
 name = "bolli-desktop"
-version = "0.5.1"
+version = "0.5.2"
 dependencies = [
  "block2 0.6.2",
  "bolli-core",

@@ -16,7 +16,8 @@ use keyring::{Entry, Error};
 
 /// The secret store the app uses on this OS (None: the login stays in store.json)
 pub fn for_this_os(service: &str) -> Option<Arc<dyn SecretStore>> {
-    if cfg!(target_os = "linux") { Some(Arc::new(Keychain::new(service))) } else { None }
+    // macOS: the app is signed with an Apple-issued identity (Team ID), so the Keychain item's access survives updates
+    if cfg!(any(target_os = "linux", target_os = "macos")) { Some(Arc::new(Keychain::new(service))) } else { None }
 }
 
 pub struct Keychain {
