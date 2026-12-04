@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
-        assert_eq!(labels, vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "Tema", "Om Bolli DR"]);
+        assert_eq!(labels, vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Bolli DR"]);
         // The store is the in-memory one in tests
         assert_eq!(Row::MatchHz.current(), Some(0));
         Row::MatchHz.set("off");

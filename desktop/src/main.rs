@@ -133,11 +133,11 @@ fn main() {
     });
 }
 
-/// Opened from the Dock or Finder, stderr goes nowhere: the log is then written to
-/// `~/Library/Logs/Bolli DR/bolli-desktop.log` (the previous run's is kept as `.1.log`). From a terminal it stays there.
+/// Opened from the Dock or Finder, stderr is /dev/null: the log is then written to
+/// `~/Library/Logs/Bolli DR/bolli-desktop.log` (the previous run's is kept as `.1.log`). A terminal, a pipe or a file
+/// (scripts and tests capturing the log) keep it.
 fn log_to_file_when_opened_from_finder() {
-    // SAFETY: isatty only reads the descriptor's state
-    if unsafe { libc::isatty(libc::STDERR_FILENO) } == 1 {
+    if !stderr_is_dev_null() {
         return;
     }
     let Some(home) = std::env::var_os("HOME") else { return };
@@ -155,4 +155,16 @@ fn log_to_file_when_opened_from_finder() {
         libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO);
         libc::dup2(file.as_raw_fd(), libc::STDOUT_FILENO);
     }
+}
+
+/// Whether stderr is the null device (what launchd gives an app opened from the Dock or Finder)
+fn stderr_is_dev_null() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(null) = std::fs::metadata("/dev/null") else { return false };
+    // SAFETY: fstat fills a zeroed stat for an open descriptor and reads nothing else
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) } != 0 {
+        return false;
+    }
+    st.st_rdev as u64 == null.rdev() && (st.st_mode & libc::S_IFMT) == libc::S_IFCHR
 }
