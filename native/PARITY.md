@@ -155,7 +155,7 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
   opening the programme page first. Series, seasons, links, lists ("Se alle"), channels and events keep opening as before. Held OK
   on such a tile: Afspil, Åbn programside, Tilføj til Min liste, Fjern fra ... (`holdpanel::tile_open`); the player's menu
   "Gå til programsiden" still opens the page (`Action::OpenPage`). Indstillinger › "OK på et afsnit" (store key `okOnEpisode`):
-  "Afspil med det samme" (default) or "Åbn programsiden" (the web app's behaviour). Built, pending TV test. See `docs/vod.md`.
+  "Afspil med det samme" (default) or "Åbn programsiden" (the web app's behaviour). Built; by hand on the TV (docs/tv-test.md checklist, not in the smoke plan). See `docs/vod.md`.
 - [x] Start-up timing (0.7.2): one log line per playback start, VOD and live zaps, from the key press to the first picture:
   `start: <title> ok->picture N ms (fetch N ms, load N ms, loadCompleted N ms)` (`core/src/starttiming.rs`). Built, pending TV
   measurement. See `docs/vod.md`.
