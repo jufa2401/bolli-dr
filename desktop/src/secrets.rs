@@ -1,13 +1,23 @@
-//! The OS keychain for DR's login tokens (bolli-core's `SecretStore`): the macOS Keychain (the login keychain, a
-//! generic password with service `org.bolli.dr.desktop`, account `session`), the Secret Service on Linux (GNOME
-//! Keyring, KWallet), through the `keyring` crate. Without one the core keeps the login in `store.json` and logs why.
+//! The OS keychain for DR's login tokens (bolli-core's `SecretStore`) through the `keyring` crate: the Secret Service
+//! on Linux (GNOME Keyring, KWallet), the login keychain on macOS (generic password, service `org.bolli.dr.desktop`,
+//! account `session`). Without one the core keeps the login in `store.json` and logs why.
 //!
-//! macOS asks the user before an app reads an item that another *code signature* made. An ad-hoc signature
-//! (`codesign -s -`) is a new one every build, so the packaged app is signed with the stable identity from
-//! `scripts/signing-setup.sh` (see README › Building and packaging): updates then read the item without a dialog.
+//! Used on Linux only for now. On macOS it works (checked: the login moved into the Keychain and out of the file),
+//! but every *update* then asks "Bolli DR wants to access key org.bolli.dr.desktop in your keychain" with the login
+//! keychain's password: an item's partition list names the code that made it, by Team ID when the signature has one,
+//! else by the build's cdhash. The self-signed "Bolli DR Local Signing" identity keeps the designated requirement
+//! stable but has no Team ID, so the partition is `cdhash:…` and changes every build. Signed with an Apple-issued
+//! identity (Apple Development / Developer ID: `teamid:…`), macOS can join `for_this_os`.
+
+use std::sync::Arc;
 
 use bolli_core::api::store::SecretStore;
 use keyring::{Entry, Error};
+
+/// The secret store the app uses on this OS (None: the login stays in store.json)
+pub fn for_this_os(service: &str) -> Option<Arc<dyn SecretStore>> {
+    if cfg!(target_os = "linux") { Some(Arc::new(Keychain::new(service))) } else { None }
+}
 
 pub struct Keychain {
     service: String,

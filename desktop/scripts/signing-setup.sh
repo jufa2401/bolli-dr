@@ -1,8 +1,9 @@
 #!/opt/homebrew/bin/bash
 # Makes the stable code-signing identity "Bolli DR Local Signing" once, in its own keychain file (not the login
-# keychain), so every build of Bolli DR.app has the same designated requirement and the Keychain item that holds
-# the DR login keeps trusting the app after an update (an ad-hoc signature changes with every build, and macOS
-# then asks "Bolli DR wants to use your confidential information" again).
+# keychain), so every build of Bolli DR.app has the same designated requirement (identifier + this certificate),
+# which macOS's permission and keychain ACL checks key on; an ad-hoc signature changes with every build.
+# Not enough for Keychain items without a dialog after an update: with no Team ID (self-signed), an item's
+# partition list holds the build's cdhash (see src/secrets.rs), so the app keeps its login in store.json on macOS.
 #
 #   desktop/scripts/signing-setup.sh          # create it (does nothing when it exists)
 #   desktop/scripts/signing-setup.sh --check  # say whether it exists and is usable

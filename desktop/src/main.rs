@@ -88,8 +88,11 @@ fn main() {
     }
     log_to_file_when_opened_from_finder();
     bolli_core::set_log_hook(log_line);
-    // DR's login in the OS keychain (a login still in store.json moves there once; no keychain: the file)
-    bolli_core::session::init_with_secrets(&data_dir(), Some(std::sync::Arc::new(secrets::Keychain::new(APP_ID))));
+    // DR's login in the OS keychain on Linux (the Secret Service; a login still in store.json moves there once; no
+    // keychain: the file). macOS keeps it in store.json (0600): a self-signed app has no Team ID, so the Keychain ties
+    // an item to the build's cdhash (partition list) and every update would ask for the login keychain password.
+    // `secrets::for_this_os` is where macOS joins once the app is signed with a Team ID identity (README).
+    bolli_core::session::init_with_secrets(&data_dir(), secrets::for_this_os(APP_ID));
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
     bolli_core::api::catalog::set_webp(!opts.jpg);
 
