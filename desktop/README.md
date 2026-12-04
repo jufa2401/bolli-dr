@@ -23,7 +23,8 @@ Mouse: hover focuses, click opens.
   on demand plays through `--play <HLS URL>` (AES-128 included).
 - `src/dr.rs` is a minimal catalog fetch for the spike, **to be replaced by bolli-core**.
 - macOS: built and run on the Mac mini (screenshots in `docs/screenshots/`).
-- Linux: Wayland-only build (gpui-kit default features off, so no x11); see the commit log for the check/build status.
+- Linux: the GStreamer backend is written and passes `cargo check --release` (Wayland-only: gpui-kit default
+  features off, no x11rb), but it has **not been built or run** yet. Next: build natively on justin-aorus.
 
 ## Plan: the full UI on bolli-core
 

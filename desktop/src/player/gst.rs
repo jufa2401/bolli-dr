@@ -6,6 +6,10 @@
 //! the size of the video area) placed below GPUI's surface and gives *that* to waylandsink: the whole video
 //! subtree then composites under the UI, and GPUI's transparent pixels show it. Frames go decoder -> compositor
 //! (dmabuf or shm) with no copy through the app.
+//!
+//! TODO(linux): unverified. It passed `cargo check --release` (aarch64 Debian trixie, GStreamer 1.26.2,
+//! Wayland-only) but has not been built, run or screenshotted yet. Build and measure it on justin-aorus
+//! (NVIDIA: nvh264dec -> waylandsink) when the PC is back online.
 
 use std::ffi::c_void;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};

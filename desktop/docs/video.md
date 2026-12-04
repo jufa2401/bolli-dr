@@ -67,7 +67,12 @@ and in another shell `top -l 31 -s 2 -stats pid,command,cpu -o cpu`.
 
 ## Linux (Wayland)
 
-The status is in the Linux section of `../README.md`. Design notes:
+**Status: type-checked only.** `cargo check --release --locked` passed (no errors, no warnings) in an aarch64
+Debian trixie container (GStreamer 1.26.2, Wayland-only gpui-kit: `x11rb` is not in the dependency graph). The
+release build, a headless-sway run and the measurements were stopped this round: the Mac mini doesn't have the
+memory for a container build next to its services, and jufalicious's disk is full. Next: build natively on
+justin-aorus (`CARGO_TARGET_DIR=/mnt/games/.cargo-target/bolli-desktop`) when it is online, then measure DR1
+1080p50 there (NVDEC). Design notes:
 
 - Decoders: `playbin3` autoplugs by rank. Unless `BOLLI_HWDEC=0`, `GstPlayer::new` raises the rank of the
   hardware H.264/H.265/AV1 decoders that are present (`nvh264dec`… NVDEC on Justin's NVIDIA PC, `vah264dec`…
