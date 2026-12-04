@@ -939,7 +939,10 @@ impl App {
             match prefetch::prepared().begin(&item.id, prefetch::memory_available_kb()) {
                 Begin::Go(ticket) => {
                     let id = item.id.clone();
-                    self.start_job = env.jobs.run(move |net: &Net| Ok(drop(prefetch::prepare_start_now(net, ticket, &id))));
+                    self.start_job = env.jobs.run(move |net: &Net| {
+                        let _ = prefetch::prepare_start_now(net, ticket, &id);
+                        Ok(())
+                    });
                     crate::log(&format!("prefetch: preparing the start of {}", item.title));
                 }
                 Begin::Have => {}
