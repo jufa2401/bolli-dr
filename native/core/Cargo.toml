@@ -15,6 +15,9 @@ test-util = []
 # The local decrypting HLS proxy (the TV's media server cannot decrypt DR's AES-128 fMP4). A desktop player that
 # decrypts AES-128 itself (AVPlayer, hlsdemux2) builds without it: `default-features = false`.
 hlsproxy = ["dep:tiny_http", "dep:aes", "dep:cbc"]
+# The desktop app's "Safe Storage" (`api::safe_storage`): the login sealed with AES-256-GCM in store.json under a
+# random key kept in the OS keychain. The TV app builds without it (its login stays in the 0600 file).
+safe-storage = ["dep:aes-gcm", "dep:getrandom"]
 
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
@@ -28,6 +31,8 @@ m3u8-rs = "6.0.1"
 tiny_http = { version = "0.12.0", optional = true }
 percent-encoding = "2.3.2"
 url = "2.5.9"
+aes-gcm = { version = "0.11.1", optional = true }
+getrandom = { version = "0.4.3", optional = true }
 
 [dev-dependencies]
 insta = "1.49.0"

@@ -48,14 +48,21 @@ pub mod keys {
     pub const FORSIDE: &str = "forside";
 }
 
-/// The keys a [`SecretStore`] holds once the host has set one (`Store::use_secrets`): DR's login tokens
+/// The keys sealed in the file once the host has set a [`Sealer`] (`Store::use_sealer`): DR's login tokens
 pub const SECRET_KEYS: &[&str] = &[keys::SESSION];
 
-/// Where the login's tokens live instead of the file when the host has something better: the desktop app's OS
-/// keychain (macOS Keychain, Secret Service). The TV app sets none, so everything stays in `store.json`.
-/// Values are the JSON text the file would hold.
+/// A secret key's sealed copy in the file: `bolli.v1.session_enc`
+pub const SEALED_SUFFIX: &str = "_enc";
+
+/// Set once a login an earlier desktop build kept in the OS keychain itself has been looked for (and moved): the old
+/// item is never read again, so a logout cannot bring it back and a left-over item is logged once
+pub const LEGACY_KEYCHAIN_CHECKED: &str = "keychainSessionChecked";
+
+/// The OS keychain (macOS Keychain, Secret Service) as the desktop app reaches it: generic items by account name.
+/// The Safe Storage key lives there (`api::safe_storage`); earlier desktop builds kept the login itself there. The
+/// TV app has none.
 pub trait SecretStore: Send + Sync {
-    /// For the log ("macOS Keychain")
+    /// For the log ("the macOS Keychain")
     fn name(&self) -> String;
     /// Ok(None): nothing saved under `key`. Err: the store cannot be used (none on this system, locked, refused)
     fn get(&self, key: &str) -> Result<Option<String>, String>;
@@ -64,9 +71,19 @@ pub trait SecretStore: Send + Sync {
     fn delete(&self, key: &str) -> Result<(), String>;
 }
 
-struct Secrets {
-    store: Arc<dyn SecretStore>,
-    /// What the secret store holds, read once (a keychain lookup per `load` would be slow, and could prompt)
+/// Seals a secret key's JSON text for the file and opens it again (`api::safe_storage::SafeStorage`: AES-256-GCM).
+/// `key` is the store key, bound to the sealed text (a sealed login cannot pass for another key).
+pub trait Sealer: Send + Sync {
+    /// For the log
+    fn name(&self) -> String;
+    fn seal(&self, key: &str, plain: &str) -> Result<String, String>;
+    /// Err: not sealed by this sealer's key, or damaged
+    fn open(&self, key: &str, sealed: &str) -> Result<String, String>;
+}
+
+struct Sealed {
+    sealer: Arc<dyn Sealer>,
+    /// The secret keys' values, opened once at `use_sealer`
     values: BTreeMap<String, Value>,
 }
 
@@ -75,12 +92,16 @@ pub struct Store {
     path: Option<PathBuf>,
     map: Mutex<BTreeMap<String, Value>>,
     write_error: Mutex<Option<String>>,
-    /// Set by `use_secrets`: SECRET_KEYS live there, not in the file. Never locked while `map` is held.
-    secrets: Mutex<Option<Secrets>>,
+    /// Set by `use_sealer`: SECRET_KEYS are written to the file sealed. Never locked while `map` is held.
+    sealed: Mutex<Option<Sealed>>,
 }
 
 fn is_secret(key: &str) -> bool {
     SECRET_KEYS.contains(&key)
+}
+
+fn sealed_key(key: &str) -> String {
+    format!("{PREFIX}{key}{SEALED_SUFFIX}")
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -90,63 +111,122 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Store {
     /// A store that lives in memory only
     pub fn in_memory() -> Store {
-        Store { path: None, map: Mutex::new(BTreeMap::new()), write_error: Mutex::new(None), secrets: Mutex::new(None) }
+        Store { path: None, map: Mutex::new(BTreeMap::new()), write_error: Mutex::new(None), sealed: Mutex::new(None) }
     }
 
     /// Opens (and reads) the store file; never fails
     pub fn open(path: impl Into<PathBuf>) -> Store {
         let path = path.into();
         let map = read_file(&path);
-        Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), secrets: Mutex::new(None) }
+        Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), sealed: Mutex::new(None) }
     }
 
-    /// Keeps SECRET_KEYS (the login) in `secrets` from now on instead of the file. A login still in the file is
-    /// moved there once (written, read back, then taken out of the file). Err when the secret store cannot be
-    /// used: nothing changes and the login stays in the file (the caller logs it).
-    pub fn use_secrets(&self, secrets: Arc<dyn SecretStore>) -> Result<(), String> {
-        let name = secrets.name();
+    /// Writes SECRET_KEYS (the login) to the file sealed by `sealer` from now on (`bolli.v1.session_enc`), and opens
+    /// what is sealed there. A plaintext login in the file (an older build's, or one kept while the sealer could not
+    /// be had) is newer than any sealed one: it is sealed at once and taken out. `legacy`: the OS keychain an
+    /// earlier desktop build kept the login in directly; looked at once (`LEGACY_KEYCHAIN_CHECKED`), its login moves
+    /// into the file sealed when the file has none, and the item is deleted if the keychain lets us (macOS does not
+    /// let a later build of the app delete it: logged, left). A sealed login that does not open is no login (logged,
+    /// dropped). Err (only when sealing fails): nothing changed, the login stays in the file in plaintext.
+    pub fn use_sealer(&self, sealer: Arc<dyn Sealer>, legacy: Option<Arc<dyn SecretStore>>) -> Result<(), String> {
+        let name = sealer.name();
         let mut values = BTreeMap::new();
+        let mut map = lock(&self.map);
+        // Everything to seal first: a failure leaves the file as it was
+        let mut changes: Vec<(String, Option<Value>)> = Vec::new();
+        let mut logs = Vec::new();
+        let check_legacy = legacy.is_some() && !map.contains_key(&format!("{PREFIX}{LEGACY_KEYCHAIN_CHECKED}"));
+        let mut legacy_done = true;
         for &key in SECRET_KEYS {
-            let held = secrets.get(key).map_err(|e| format!("{name}: {e}"))?;
             let full = format!("{PREFIX}{key}");
-            let in_file = lock(&self.map).get(&full).filter(|v| !v.is_null()).cloned();
-            if let Some(value) = in_file {
-                // Only a failed write to the secret store leaves one in the file, so the file's copy is the newer
+            let sealed_full = sealed_key(key);
+            if let Some(value) = map.get(&full).filter(|v| !v.is_null()).cloned() {
                 let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
-                secrets.set(key, &text).map_err(|e| format!("{name}: {e}"))?;
-                if secrets.get(key).map_err(|e| format!("{name}: {e}"))?.as_deref() != Some(text.as_str()) {
-                    return Err(format!("{name}: '{key}' read back differs from what was written"));
-                }
-                let mut map = lock(&self.map);
-                map.remove(&full);
-                self.write(&map);
-                drop(map);
-                crate::log(&format!("store: '{key}' moved from the file to {name}"));
+                let sealed = sealer.seal(key, &text).map_err(|e| format!("{name}: {e}"))?;
+                changes.push((sealed_full, Some(Value::String(sealed))));
+                changes.push((full, None));
+                logs.push(format!("store: '{key}' in the file sealed ({name})"));
                 values.insert(key.to_string(), value);
-            } else if let Some(text) = held {
-                match serde_json::from_str::<Value>(&text) {
+            } else if let Some(sealed) = map.get(&sealed_full) {
+                let opened = sealed
+                    .as_str()
+                    .ok_or_else(|| "not a string".to_string())
+                    .and_then(|s| sealer.open(key, s))
+                    .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| format!("not JSON ({e})")));
+                match opened {
                     Ok(v) => {
                         values.insert(key.to_string(), v);
                     }
-                    Err(e) => crate::log(&format!("store: '{key}' in {name} is not JSON ({e}), ignored")),
+                    Err(e) => {
+                        logs.push(format!("store: sealed '{key}' does not open ({e}): no login, dropped"));
+                        changes.push((sealed_full, None));
+                    }
+                }
+            }
+            if !check_legacy {
+                continue;
+            }
+            let Some(legacy) = &legacy else { continue };
+            match legacy.get(key) {
+                Ok(None) => {}
+                Ok(Some(text)) => {
+                    let mut moved = false;
+                    if !values.contains_key(key) {
+                        match serde_json::from_str::<Value>(&text) {
+                            Ok(v) if !v.is_null() => {
+                                let sealed = sealer.seal(key, &text).map_err(|e| format!("{name}: {e}"))?;
+                                changes.push((sealed_key(key), Some(Value::String(sealed))));
+                                values.insert(key.to_string(), v);
+                                moved = true;
+                            }
+                            Ok(_) => {}
+                            Err(e) => logs.push(format!("store: '{key}' in {} is not JSON ({e}), ignored", legacy.name())),
+                        }
+                    }
+                    let what = if moved { "moved into the file sealed" } else { "older than the file's, not used" };
+                    match legacy.delete(key) {
+                        Ok(()) => logs.push(format!("store: '{key}' in {} {what}, deleted there", legacy.name())),
+                        Err(e) => logs.push(format!("store: '{key}' in {} {what}; cannot delete it there ({e}), left (never read again)", legacy.name())),
+                    }
+                }
+                Err(e) => {
+                    // Looked for again at the next start
+                    logs.push(format!("store: cannot look for an old '{key}' in {} ({e})", legacy.name()));
+                    legacy_done = false;
                 }
             }
         }
-        *lock(&self.secrets) = Some(Secrets { store: secrets, values });
+        if check_legacy && legacy_done {
+            changes.push((format!("{PREFIX}{LEGACY_KEYCHAIN_CHECKED}"), Some(Value::Bool(true))));
+        }
+        if !changes.is_empty() {
+            for (k, v) in changes {
+                match v {
+                    Some(v) => map.insert(k, v),
+                    None => map.remove(&k),
+                };
+            }
+            self.write(&map);
+        }
+        drop(map);
+        for line in logs {
+            crate::log(&line);
+        }
+        *lock(&self.sealed) = Some(Sealed { sealer, values });
         Ok(())
     }
 
-    /// The secret store's name once `use_secrets` succeeded
-    pub fn secrets_name(&self) -> Option<String> {
-        lock(&self.secrets).as_ref().map(|s| s.store.name())
+    /// The sealer's name once `use_sealer` succeeded
+    pub fn sealer_name(&self) -> Option<String> {
+        lock(&self.sealed).as_ref().map(|s| s.sealer.name())
     }
 
-    /// What the secret store holds for a secret key (None: not a secret key, or no secret store)
+    /// What is sealed for a secret key (None: not a secret key, or no sealer)
     fn secret_value(&self, key: &str) -> Option<Option<Value>> {
         if !is_secret(key) {
             return None;
         }
-        lock(&self.secrets).as_ref().map(|s| s.values.get(key).cloned())
+        lock(&self.sealed).as_ref().map(|s| s.values.get(key).cloned())
     }
 
     /// store.ts `load`: None for a missing key, a stored null, or a value that is not a T
@@ -166,26 +246,26 @@ impl Store {
         value.filter(|v| !v.is_null())
     }
 
-    /// store.ts `save`: kept in memory and written to the file at once (a secret key with a secret store: written
-    /// there, and to the file only when that fails)
+    /// store.ts `save`: kept in memory and written to the file at once (a secret key with a sealer: sealed, and in
+    /// plaintext only when sealing fails)
     pub fn save<T: Serialize>(&self, key: &str, value: &T) {
         let Ok(value) = serde_json::to_value(value) else { return };
         if is_secret(key) {
-            let mut guard = lock(&self.secrets);
+            let mut guard = lock(&self.sealed);
             if let Some(s) = guard.as_mut() {
                 s.values.insert(key.to_string(), value.clone());
                 let text = serde_json::to_string(&value).unwrap_or_default();
-                match s.store.set(key, &text) {
-                    Ok(()) => {
+                match s.sealer.seal(key, &text) {
+                    Ok(sealed) => {
                         drop(guard);
-                        // No copy left behind in the file
                         let mut map = lock(&self.map);
-                        if map.remove(&format!("{PREFIX}{key}")).is_some() {
-                            self.write(&map);
-                        }
+                        map.insert(sealed_key(key), Value::String(sealed));
+                        // No plaintext copy left behind
+                        map.remove(&format!("{PREFIX}{key}"));
+                        self.write(&map);
                         return;
                     }
-                    Err(e) => crate::log(&format!("store: cannot write '{key}' to {} ({e}), kept in the file", s.store.name())),
+                    Err(e) => crate::log(&format!("store: cannot seal '{key}' ({}: {e}), kept in the file in plaintext", s.sealer.name())),
                 }
             }
         }
@@ -194,19 +274,18 @@ impl Store {
         self.write(&map);
     }
 
-    /// Forgets a key (store.ts has none; `save(key, null)` there)
+    /// Forgets a key (store.ts has none; `save(key, null)` there). A secret key's sealed copy goes too, sealer or
+    /// not (a logout while the sealer could not be had must not come back at the next start).
     pub fn remove(&self, key: &str) {
-        if is_secret(key) {
-            let mut guard = lock(&self.secrets);
-            if let Some(s) = guard.as_mut() {
-                s.values.remove(key);
-                if let Err(e) = s.store.delete(key) {
-                    crate::log(&format!("store: cannot delete '{key}' from {} ({e})", s.store.name()));
-                }
-            }
+        if is_secret(key)
+            && let Some(s) = lock(&self.sealed).as_mut()
+        {
+            s.values.remove(key);
         }
         let mut map = lock(&self.map);
-        if map.remove(&format!("{PREFIX}{key}")).is_some() {
+        let plain = map.remove(&format!("{PREFIX}{key}")).is_some();
+        let sealed = is_secret(key) && map.remove(&sealed_key(key)).is_some();
+        if plain || sealed {
             self.write(&map);
         }
     }
@@ -322,7 +401,7 @@ pub mod testutil {
         dir
     }
 
-    /// A secret store in memory (a stand-in for the OS keychain) that can be told to fail
+    /// A keychain in memory (a stand-in for the OS keychain) that can be told to fail
     #[derive(Default)]
     pub struct MemorySecrets {
         pub values: Mutex<BTreeMap<String, String>>,
@@ -332,6 +411,8 @@ pub mod testutil {
         pub refuse_writes: AtomicBool,
         /// Writes succeed but keep something else (a read-back check must catch it)
         pub garble_writes: AtomicBool,
+        /// Deletes fail (macOS: an item an earlier build of the app made)
+        pub refuse_deletes: AtomicBool,
     }
 
     impl MemorySecrets {
@@ -366,15 +447,44 @@ pub mod testutil {
 
         fn delete(&self, key: &str) -> Result<(), String> {
             self.check()?;
+            if self.refuse_deletes.load(Ordering::SeqCst) {
+                // macOS to a later build of the app: errSecInvalidOwnerEdit
+                return Err("Ugyldigt forsøg på at skifte ejer af dette emne".into());
+            }
             self.values.lock().unwrap().remove(key);
             Ok(())
+        }
+    }
+
+    /// A stand-in sealer: `sealed:<key>:<text reversed>`; opens only its own key's (a wrong key fails, as AES-GCM's)
+    #[derive(Default)]
+    pub struct TestSealer {
+        /// Sealing fails
+        pub broken: AtomicBool,
+    }
+
+    impl super::Sealer for TestSealer {
+        fn name(&self) -> String {
+            "test sealer".into()
+        }
+
+        fn seal(&self, key: &str, plain: &str) -> Result<String, String> {
+            if self.broken.load(Ordering::SeqCst) {
+                return Err("cannot seal".into());
+            }
+            Ok(format!("sealed:{key}:{}", plain.chars().rev().collect::<String>()))
+        }
+
+        fn open(&self, key: &str, sealed: &str) -> Result<String, String> {
+            let body = sealed.strip_prefix(&format!("sealed:{key}:")).ok_or("not sealed by this sealer")?;
+            Ok(body.chars().rev().collect())
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testutil::{MemorySecrets, tempdir};
+    use super::testutil::{MemorySecrets, TestSealer, tempdir};
     use super::*;
     use std::sync::atomic::Ordering;
 
@@ -386,121 +496,196 @@ mod tests {
         serde_json::json!({"refreshToken": refresh, "account": null, "profile": null, "profileId": "p", "name": "N"})
     }
 
+    fn sealer() -> Arc<TestSealer> {
+        Arc::new(TestSealer::default())
+    }
+
     #[test]
-    fn without_a_secret_store_the_login_stays_in_the_file() {
-        let dir = tempdir("secrets-none");
+    fn without_a_sealer_the_login_stays_in_the_file() {
+        let dir = tempdir("sealed-none");
         let path = dir.join("store.json");
         let s = Store::open(&path);
         s.save(keys::SESSION, &session("r"));
         assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
-        assert_eq!(s.secrets_name(), None);
+        assert_eq!(s.sealer_name(), None);
     }
 
     #[test]
-    fn a_login_in_the_file_moves_to_the_secret_store_once() {
-        let dir = tempdir("secrets-move");
+    fn a_plaintext_login_in_the_file_is_sealed_at_start() {
+        let dir = tempdir("sealed-move");
         let path = dir.join("store.json");
         Store::open(&path).save(keys::SESSION, &session("old-file"));
         Store::open(&path).save(keys::QUALITY, &"720");
-        let secrets = Arc::new(MemorySecrets::default());
         let s = Store::open(&path);
-        s.use_secrets(secrets.clone()).unwrap();
-        assert_eq!(s.secrets_name().as_deref(), Some("test keychain"));
-        // In the secret store as the file had it, out of the file; the other keys stay in the file
-        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("old-file"));
+        s.use_sealer(sealer(), None).unwrap();
+        assert_eq!(s.sealer_name().as_deref(), Some("test sealer"));
         let raw = raw_file(&path);
         assert!(raw.get("bolli.v1.session").is_none(), "{raw}");
+        let sealed = raw["bolli.v1.session_enc"].as_str().unwrap();
+        assert!(sealed.starts_with("sealed:session:") && !sealed.contains("old-file"), "{sealed}");
         assert_eq!(raw["bolli.v1.quality"], "720");
         assert_eq!(s.load_value(keys::SESSION), Some(session("old-file")));
         assert_eq!(s.load::<String>(keys::QUALITY).as_deref(), Some("720"));
-        // The next start reads it from the secret store (nothing left to move)
+        // The next start opens it; without the sealer there is no login (the sealed copy is left alone)
         let again = Store::open(&path);
         assert_eq!(again.load_value(keys::SESSION), None);
-        again.use_secrets(secrets.clone()).unwrap();
+        again.use_sealer(sealer(), None).unwrap();
         assert_eq!(again.load_value(keys::SESSION), Some(session("old-file")));
+        assert_eq!(raw_file(&path), raw);
     }
 
     #[test]
-    fn with_a_secret_store_saves_and_removes_never_touch_the_file() {
-        let dir = tempdir("secrets-save");
+    fn with_a_sealer_saves_are_sealed_and_a_logout_removes_them() {
+        let dir = tempdir("sealed-save");
         let path = dir.join("store.json");
-        let secrets = Arc::new(MemorySecrets::default());
         let s = Store::open(&path);
-        s.use_secrets(secrets.clone()).unwrap();
+        s.use_sealer(sealer(), None).unwrap();
         s.save(keys::SESSION, &session("new"));
         s.save(keys::THEME, &"bolli");
-        assert!(raw_file(&path).get("bolli.v1.session").is_none());
-        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("new"));
-        assert_eq!(s.load_value(keys::SESSION), Some(session("new")));
+        let raw = raw_file(&path);
+        assert!(raw.get("bolli.v1.session").is_none());
+        assert!(raw["bolli.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
+        assert_eq!(raw["bolli.v1.theme"], "bolli");
+        // A renewal replaces it
+        s.save(keys::SESSION, &session("renewed"));
+        let again = Store::open(&path);
+        again.use_sealer(sealer(), None).unwrap();
+        assert_eq!(again.load_value(keys::SESSION), Some(session("renewed")));
         s.remove(keys::SESSION);
-        assert_eq!(secrets.value(keys::SESSION), None);
         assert_eq!(s.load_value(keys::SESSION), None);
-        assert!(raw_file(&path).get("bolli.v1.session").is_none());
+        let raw = raw_file(&path);
+        assert!(raw.get("bolli.v1.session_enc").is_none() && raw.get("bolli.v1.session").is_none(), "{raw}");
+        // Logging in again seals the new one
+        s.save(keys::SESSION, &session("second"));
+        let third = Store::open(&path);
+        third.use_sealer(sealer(), None).unwrap();
+        assert_eq!(third.load_value(keys::SESSION), Some(session("second")));
     }
 
     #[test]
-    fn no_secret_store_on_the_system_keeps_the_file() {
-        let dir = tempdir("secrets-unavailable");
-        let path = dir.join("store.json");
-        Store::open(&path).save(keys::SESSION, &session("r"));
-        let secrets = Arc::new(MemorySecrets::default());
-        secrets.unavailable.store(true, Ordering::SeqCst);
-        let s = Store::open(&path);
-        assert!(s.use_secrets(secrets.clone()).unwrap_err().contains("no keychain"));
-        assert_eq!(s.secrets_name(), None);
-        assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
-        s.save(keys::SESSION, &session("r2"));
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r2");
-    }
-
-    #[test]
-    fn a_failed_move_leaves_the_login_in_the_file() {
-        for (refuse, garble) in [(true, false), (false, true)] {
-            let dir = tempdir("secrets-failed-move");
+    fn a_sealed_login_that_does_not_open_is_no_login() {
+        for bad in [Value::String("sealed:session:garbage{".into()), Value::String("other-key".into()), serde_json::json!(5)] {
+            let dir = tempdir("sealed-corrupt");
             let path = dir.join("store.json");
-            Store::open(&path).save(keys::SESSION, &session("r"));
-            let secrets = Arc::new(MemorySecrets::default());
-            secrets.refuse_writes.store(refuse, Ordering::SeqCst);
-            secrets.garble_writes.store(garble, Ordering::SeqCst);
+            fs::write(&path, serde_json::json!({"bolli.v1.session_enc": bad, "bolli.v1.quality": "540"}).to_string()).unwrap();
             let s = Store::open(&path);
-            assert!(s.use_secrets(secrets.clone()).is_err());
-            assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
-            assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
+            s.use_sealer(sealer(), None).unwrap();
+            assert_eq!(s.load_value(keys::SESSION), None);
+            let raw = raw_file(&path);
+            assert!(raw.get("bolli.v1.session_enc").is_none(), "{raw}");
+            assert_eq!(raw["bolli.v1.quality"], "540");
         }
     }
 
     #[test]
-    fn a_failed_secret_write_falls_back_to_the_file_and_moves_at_the_next_start() {
-        let dir = tempdir("secrets-fallback");
+    fn a_sealer_that_fails_leaves_the_plaintext_login() {
+        let dir = tempdir("sealed-broken");
         let path = dir.join("store.json");
-        let secrets = Arc::new(MemorySecrets::default());
+        Store::open(&path).save(keys::SESSION, &session("r"));
+        let broken = sealer();
+        broken.broken.store(true, Ordering::SeqCst);
         let s = Store::open(&path);
-        s.use_secrets(secrets.clone()).unwrap();
-        s.save(keys::SESSION, &session("first"));
-        secrets.refuse_writes.store(true, Ordering::SeqCst);
-        s.save(keys::SESSION, &session("renewed"));
-        // Kept: in memory and in the file (the secret store still has the older one)
-        assert_eq!(s.load_value(keys::SESSION), Some(session("renewed")));
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "renewed");
-        // Next start: the file's newer copy wins and moves
-        secrets.refuse_writes.store(false, Ordering::SeqCst);
-        let again = Store::open(&path);
-        again.use_secrets(secrets.clone()).unwrap();
-        assert_eq!(again.load_value(keys::SESSION), Some(session("renewed")));
-        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("renewed"));
-        assert!(raw_file(&path).get("bolli.v1.session").is_none());
+        assert!(s.use_sealer(broken.clone(), None).unwrap_err().contains("cannot seal"));
+        assert_eq!(s.sealer_name(), None);
+        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
     }
 
     #[test]
-    fn a_secret_that_is_not_json_is_no_login() {
-        let secrets = Arc::new(MemorySecrets::default());
-        secrets.values.lock().unwrap().insert(keys::SESSION.into(), "{broken".into());
-        let s = Store::in_memory();
-        s.use_secrets(secrets).unwrap();
-        assert_eq!(s.load_value(keys::SESSION), None);
+    fn a_failed_seal_on_save_keeps_the_login_in_plaintext_and_it_wins_at_the_next_start() {
+        let dir = tempdir("sealed-fallback");
+        let path = dir.join("store.json");
+        let seal = sealer();
+        let s = Store::open(&path);
+        s.use_sealer(seal.clone(), None).unwrap();
+        s.save(keys::SESSION, &session("first"));
+        seal.broken.store(true, Ordering::SeqCst);
+        s.save(keys::SESSION, &session("renewed"));
+        assert_eq!(s.load_value(keys::SESSION), Some(session("renewed")));
+        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "renewed");
+        // Next start: the plaintext one is the newer, sealed over the old
+        seal.broken.store(false, Ordering::SeqCst);
+        let again = Store::open(&path);
+        again.use_sealer(seal.clone(), None).unwrap();
+        assert_eq!(again.load_value(keys::SESSION), Some(session("renewed")));
+        let raw = raw_file(&path);
+        assert!(raw.get("bolli.v1.session").is_none());
+        assert_eq!(seal.open("session", raw["bolli.v1.session_enc"].as_str().unwrap()).unwrap(), serde_json::to_string(&session("renewed")).unwrap());
     }
 
-        #[cfg(unix)]
+    #[test]
+    fn a_logout_without_the_sealer_also_drops_the_sealed_login() {
+        let dir = tempdir("sealed-logout-plain");
+        let path = dir.join("store.json");
+        let s = Store::open(&path);
+        s.use_sealer(sealer(), None).unwrap();
+        s.save(keys::SESSION, &session("r"));
+        // A start where the key could not be had: logged in again in plaintext, then out
+        let plain = Store::open(&path);
+        plain.save(keys::SESSION, &session("p"));
+        plain.remove(keys::SESSION);
+        let raw = raw_file(&path);
+        assert!(raw.get("bolli.v1.session_enc").is_none() && raw.get("bolli.v1.session").is_none(), "{raw}");
+        let next = Store::open(&path);
+        next.use_sealer(sealer(), None).unwrap();
+        assert_eq!(next.load_value(keys::SESSION), None);
+    }
+
+    #[test]
+    fn a_login_an_earlier_build_kept_in_the_keychain_moves_into_the_file_once() {
+        let dir = tempdir("sealed-legacy");
+        let path = dir.join("store.json");
+        let keychain = Arc::new(MemorySecrets::default());
+        keychain.set(keys::SESSION, &serde_json::to_string(&session("from-keychain")).unwrap()).unwrap();
+        // macOS: the later build cannot delete it
+        keychain.refuse_deletes.store(true, Ordering::SeqCst);
+        let s = Store::open(&path);
+        s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        assert_eq!(s.load_value(keys::SESSION), Some(session("from-keychain")));
+        let raw = raw_file(&path);
+        assert!(raw["bolli.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
+        assert_eq!(raw["bolli.v1.keychainSessionChecked"], true);
+        assert!(keychain.value(keys::SESSION).is_some(), "left in the keychain");
+        // Logged out: the item still in the keychain never comes back
+        s.remove(keys::SESSION);
+        let next = Store::open(&path);
+        next.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        assert_eq!(next.load_value(keys::SESSION), None);
+    }
+
+    #[test]
+    fn the_old_keychain_login_is_deleted_when_allowed_and_the_files_wins() {
+        let dir = tempdir("sealed-legacy-delete");
+        let path = dir.join("store.json");
+        Store::open(&path).save(keys::SESSION, &session("file"));
+        let keychain = Arc::new(MemorySecrets::default());
+        keychain.set(keys::SESSION, &serde_json::to_string(&session("keychain")).unwrap()).unwrap();
+        let s = Store::open(&path);
+        s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        assert_eq!(s.load_value(keys::SESSION), Some(session("file")));
+        assert_eq!(keychain.value(keys::SESSION), None);
+        assert_eq!(raw_file(&path)["bolli.v1.keychainSessionChecked"], true);
+    }
+
+    #[test]
+    fn an_unreadable_keychain_is_looked_at_again_next_start_and_a_broken_old_login_is_ignored() {
+        let dir = tempdir("sealed-legacy-retry");
+        let path = dir.join("store.json");
+        Store::open(&path).save(keys::QUALITY, &"720");
+        let keychain = Arc::new(MemorySecrets::default());
+        keychain.unavailable.store(true, Ordering::SeqCst);
+        let s = Store::open(&path);
+        s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        assert!(raw_file(&path).get("bolli.v1.keychainSessionChecked").is_none());
+        keychain.unavailable.store(false, Ordering::SeqCst);
+        keychain.set(keys::SESSION, "{broken").unwrap();
+        let again = Store::open(&path);
+        again.use_sealer(sealer(), Some(keychain.clone())).unwrap();
+        assert_eq!(again.load_value(keys::SESSION), None);
+        assert_eq!(raw_file(&path)["bolli.v1.keychainSessionChecked"], true);
+    }
+
+    #[cfg(unix)]
     #[test]
     fn the_file_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;

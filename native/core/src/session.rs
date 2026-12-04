@@ -11,7 +11,9 @@ use crate::api::auth::Auth;
 use crate::api::catalog::{self, Images, LiveEvent};
 use crate::api::http::{Http, UreqHttp};
 use crate::api::playback;
-use crate::api::store::{self, SecretStore, Store};
+#[cfg(feature = "safe-storage")]
+use crate::api::store::SecretStore;
+use crate::api::store::{self, Store};
 use crate::settings::Settings;
 use std::sync::{Arc, OnceLock};
 
@@ -34,21 +36,29 @@ fn build(store: Arc<Store>, http: Arc<dyn Http>) -> Services {
 /// Opens the store in `data_dir` (`<data_dir>/store.json`) and loads the saved login. Call once at app start (later
 /// calls give the same, whatever directory they pass)
 pub fn init(data_dir: &std::path::Path) -> &'static Services {
-    init_with_secrets(data_dir, None)
+    init_with(data_dir, |_| {})
 }
 
-/// `init`, with the login's tokens kept in `secrets` (the desktop app's OS keychain) instead of the file. A login
-/// still in the file moves there once. When the secret store cannot be used, the login stays in the file (logged).
-pub fn init_with_secrets(data_dir: &std::path::Path, secrets: Option<Arc<dyn SecretStore>>) -> &'static Services {
+/// `init`, with the login sealed in the file (AES-256-GCM, `api::safe_storage`) under a key kept in `keychain` (the
+/// desktop app's OS keychain). Without one, or when the key cannot be had, the login stays in the file in
+/// plaintext (0600, logged).
+#[cfg(feature = "safe-storage")]
+pub fn init_with_keychain(data_dir: &std::path::Path, keychain: Option<Arc<dyn SecretStore>>) -> &'static Services {
+    init_with(data_dir, |store| {
+        let Some(keychain) = keychain else { return };
+        let name = keychain.name();
+        match crate::api::safe_storage::use_in(store, keychain) {
+            Ok(()) => crate::log(&format!("store: the login is sealed in the file ({})", store.sealer_name().unwrap_or_default())),
+            Err(e) => crate::log(&format!("store: no Safe Storage key in {name} ({e}), the login stays in the file in plaintext")),
+        }
+    })
+}
+
+fn init_with(data_dir: &std::path::Path, setup: impl FnOnce(&Store)) -> &'static Services {
     SERVICES.get_or_init(|| {
         let store = store::init_global(data_dir);
         crate::log(&format!("store: {}", store.path().map(|p| p.display().to_string()).unwrap_or_else(|| "memory".into())));
-        if let Some(secrets) = secrets {
-            match store.use_secrets(secrets) {
-                Ok(()) => crate::log(&format!("store: the login is kept in {}", store.secrets_name().unwrap_or_default())),
-                Err(e) => crate::log(&format!("store: no secret store ({e}), the login stays in the file")),
-            }
-        }
+        setup(&store);
         build(store, Arc::new(UreqHttp::new()))
     })
 }

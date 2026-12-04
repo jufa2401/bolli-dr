@@ -14,7 +14,8 @@ libloading = "0.8"
 serde_json = "1"
 
 [dev-dependencies]
-bolli-core = { path = "core", features = ["test-util"] }
+# safe-storage: its tests run with the workspace's (the TV binary itself builds without it)
+bolli-core = { path = "core", features = ["test-util", "safe-storage"] }
 
 [profile.release]
 opt-level = 3

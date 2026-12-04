@@ -733,22 +733,17 @@ mod tests {
     ]"#;
 
     #[test]
-    fn with_a_secret_store_the_login_lives_there() {
-        use crate::api::store::testutil::MemorySecrets;
-        let secrets = Arc::new(MemorySecrets::default());
+    fn with_a_sealer_the_login_is_sealed_in_the_store() {
+        use crate::api::store::testutil::TestSealer;
         let store = Arc::new(Store::in_memory());
-        store.use_secrets(secrets.clone()).unwrap();
+        store.use_sealer(Arc::new(TestSealer::default()), None).unwrap();
         let r = rig_with(store.clone());
         logged_in(&r, true);
-        let held: Session = serde_json::from_str(&secrets.value(keys::SESSION).unwrap()).unwrap();
-        assert_eq!(held.refresh_token, "rt-1");
-        // The next start (a new store on the same keychain) is logged in
-        let next = Arc::new(Store::in_memory());
-        next.use_secrets(secrets.clone()).unwrap();
-        assert_eq!(rig_with(next).auth.profile_token().as_deref(), Some("prof-1"));
-        // Logging out deletes it there
+        assert_eq!(store.load::<Session>(keys::SESSION).unwrap().refresh_token, "rt-1");
+        assert!(store.keys().contains(&"session_enc".to_string()) && !store.keys().contains(&"session".to_string()));
+        // Logging out removes it
         r.auth.logout();
-        assert_eq!(secrets.value(keys::SESSION), None);
+        assert!(store.keys().is_empty(), "{:?}", store.keys());
     }
 
     #[test]
