@@ -10,8 +10,9 @@
 //! goes to the media server and `update` follows its `Status` (position, duration, pause, end, error). A stream that
 //! fails makes way for the next one (HLS, MP4, archive); none left: "Programmet kan ikke afspilles lige nu".
 //!
-//! Not ported: the title held paused for a minute after Back (the media server reloads), the quality choice in the
-//! menu (the web app has it in Indstillinger only; the media server picks the HLS variant itself).
+//! Back from a title whose picture ran keeps it loaded paused for a minute (`vodhold.rs`): playing it again within the
+//! minute sends `Cmd::Resume` instead of loading. Not ported: the quality choice in the menu (the web app has it in
+//! Indstillinger only; the media server picks the HLS variant itself).
 
 use crate::api::catalog::{self, Item, image_url};
 use crate::api::playback::{
@@ -38,6 +39,8 @@ const GATE_MS: u64 = 1500;
 /// A frozen picture this long reloads at its position; a second freeze within a minute fails
 const STALL_MS: u64 = vod::STALL_S * 1000;
 const STALL_AGAIN_MS: u64 = 60_000;
+/// A held title that the media server does not show playing this long after Resume is loaded afresh
+const CONTINUE_WAIT_MS: u64 = 3000;
 
 // ---- pure bookkeeping
 
@@ -341,6 +344,13 @@ pub struct VodPlayerView {
     report_jobs: Vec<Pending<()>>,
     /// What was drawn last (the media thread changes the status without waking the loop)
     seen: String,
+    /// Back was pressed (not another way out): the title stays loaded paused for a minute (vodhold.rs)
+    back_pressed: bool,
+    /// The title is leaving for its own page or a suggestion: not held
+    opening: bool,
+    /// The title Back left is still loaded: it continues at this position (ms) without loading, and when the media
+    /// server does not show it playing by the deadline (ms on this view's clock) it is loaded as usual
+    continuing: Option<(u64, u64)>,
 }
 
 impl VodPlayerView {
@@ -392,6 +402,9 @@ impl VodPlayerView {
             reporter: Reporter::new(),
             report_jobs: Vec::new(),
             seen: String::new(),
+            back_pressed: false,
+            opening: false,
+            continuing: None,
         }
     }
 
@@ -437,6 +450,8 @@ impl VodPlayerView {
         self.suggesting = false;
         self.countdown.stop();
         self.ended_handled = false;
+        // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
+        self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
         self.seek.cancel();
         self.menu.close();
         self.reporter.reset();
@@ -456,7 +471,8 @@ impl VodPlayerView {
         };
         let saved = playstate::resume().get(&self.item.id);
         let plan = plan_start(saved.as_ref(), self.item.duration as f64, self.from, self.again);
-        if let Some(t) = &plan.toast {
+        // (A title still loaded from a moment ago continues without the resume toast)
+        if let Some(t) = plan.toast.as_ref().filter(|_| self.continuing.is_none()) {
             ctx.toast(t);
         }
         self.start_at_s = plan.from_s;
@@ -465,6 +481,17 @@ impl VodPlayerView {
         self.stream_ix = 0;
         self.playback = Some(pb);
         self.show_subtitles(ctx, choice.subtitles);
+        if let Some((pos, _)) = self.continuing {
+            // Still loaded on the media server, paused where Back left it (vodhold.rs): play on at once
+            crate::log(&format!("vod {}: continues at {pos} ms without loading", self.item.id));
+            self.start_at_s = pos as f64 / 1000.0;
+            ctx.media(Cmd::Resume);
+            self.sent = true;
+            self.gate.sent(self.now_ms.saturating_sub(GATE_MS));
+            self.stall.restart(self.now_ms);
+            self.clock_pos = PositionClock::default();
+            return;
+        }
         self.start_stream(ctx);
     }
 
@@ -707,6 +734,7 @@ impl VodPlayerView {
     /// The title's own page, or a suggestion's: this screen goes (Back) and the shell opens it (it shows the page it
     /// was started from again instead of opening it twice)
     fn leave_for(&mut self, ctx: &mut Ctx, item: Item) {
+        self.opening = true;
         ctx.act(Action::Back);
         ctx.act(Action::Open(item));
     }
@@ -806,8 +834,16 @@ impl View for VodPlayerView {
             self.report(ctx, st.position_ms, st.ended);
         }
         if self.sent {
-            ctx.media(Cmd::Stop);
+            // Back from a title whose picture ran: it stays loaded paused for a minute, so playing it again
+            // continues at once (vod-player.ts `leave`); any other way out stops it
+            let kept = self.back_pressed
+                && !self.opening
+                && crate::vodhold::global().leave(&self.item.id, st.position_ms, self.running && self.stood_at_ms > 0, st.ended, !self.problem.is_empty(), crate::vodhold::now_ms());
+            ctx.media(if kept { Cmd::Pause } else { Cmd::Stop });
         }
+        self.back_pressed = false;
+        self.opening = false;
+        self.continuing = None;
         self.sent = false;
         self.running = false;
         self.osd.hide();
@@ -863,6 +899,16 @@ impl View for VodPlayerView {
         self.report_jobs.retain_mut(|p| p.poll().is_none() && p.waiting());
 
         let st = ctx.live.status.clone();
+        // A held title that does not play on Resume (the TV let it go): loaded afresh at that position
+        if let Some((_, deadline)) = self.continuing {
+            if self.running {
+                self.continuing = None;
+            } else if now >= deadline {
+                crate::log(&format!("vod {}: the held title is gone, loading it afresh", self.item.id));
+                self.continuing = None;
+                self.start_stream(ctx);
+            }
+        }
         self.clock_pos.update(now, st.position_ms, self.playing(&st));
         if self.sent && self.problem.is_empty() && self.gate.armed(now, &st.state, st.vod) {
             if st.state == "fejl" {
@@ -1034,6 +1080,10 @@ impl View for VodPlayerView {
 
     fn transparent(&self) -> bool {
         true
+    }
+
+    fn left_by_back(&mut self) {
+        self.back_pressed = true;
     }
 
     /// OK after a failure that a retry may cure

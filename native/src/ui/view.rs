@@ -250,6 +250,9 @@ pub trait View {
     fn network_back(&mut self, ctx: &mut Ctx) {
         self.retry(ctx);
     }
+    /// The shell is about to pop this screen because Back was pressed (not for another way out: a number key, a page
+    /// opened from a menu): an on-demand player keeps its title loaded paused for a minute
+    fn left_by_back(&mut self) {}
     /// The app is back in front after being in the background (main.ts `visibilitychange`): a live picture the app
     /// stopped when it went starts again at the live edge. Only the screen in front is told.
     fn foreground(&mut self, _ctx: &mut Ctx) {}

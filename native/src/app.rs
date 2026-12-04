@@ -314,6 +314,9 @@ impl App {
 
     fn back(&mut self, env: &mut Env) {
         if !self.stack.is_empty() {
+            if let Some(top) = self.stack.last_mut() {
+                top.left_by_back();
+            }
             self.pop_view(env);
             top_of(&mut self.stack, &mut self.sections, self.current).show(ctx!(env, &self.live));
             self.sync_video();
@@ -428,6 +431,11 @@ impl App {
             Behind::Up => self.keep_frame = env.images.frame(),
             Behind::Down { released: true } => crate::log("player closed: pictures come back as asked for"),
             Behind::Down { released: false } | Behind::Same => {}
+        }
+        if crate::vodhold::global().expire(crate::vodhold::now_ms()) {
+            // A title Back left was held paused for a minute: nobody came back to it
+            crate::log("held title let go");
+            self.media.send(Cmd::Stop);
         }
         if self.release.due(now) {
             let freed = env.images.release_before(self.keep_frame);

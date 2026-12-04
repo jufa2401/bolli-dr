@@ -48,6 +48,7 @@ mod ui;
 #[allow(dead_code)]
 mod vod;
 mod views;
+mod vodhold;
 
 use std::io::Write;
 use std::time::Instant;
