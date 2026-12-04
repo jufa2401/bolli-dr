@@ -85,6 +85,7 @@ fn main() {
         print!("{}", cli::USAGE);
         return;
     }
+    log_to_file_when_opened_from_finder();
     bolli_core::set_log_hook(log_line);
     bolli_core::session::init(&data_dir());
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
@@ -117,4 +118,28 @@ fn main() {
         .detach();
         cx.activate(true);
     });
+}
+
+/// Opened from the Dock or Finder, stderr goes nowhere: the log is then written to
+/// `~/Library/Logs/Bolli DR/bolli-desktop.log` (the previous run's is kept as `.1.log`). From a terminal it stays there.
+fn log_to_file_when_opened_from_finder() {
+    // SAFETY: isatty only reads the descriptor's state
+    if unsafe { libc::isatty(libc::STDERR_FILENO) } == 1 {
+        return;
+    }
+    let Some(home) = std::env::var_os("HOME") else { return };
+    let dir = std::path::Path::new(&home).join("Library/Logs/Bolli DR");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let path = dir.join("bolli-desktop.log");
+    let _ = std::fs::rename(&path, dir.join("bolli-desktop.1.log"));
+    let Ok(file) = std::fs::File::create(&path) else { return };
+    use std::os::fd::AsRawFd;
+    // SAFETY: both descriptors are open; dup2 makes stderr (and stdout) a copy of the log file's, which `file`
+    // may then close
+    unsafe {
+        libc::dup2(file.as_raw_fd(), libc::STDERR_FILENO);
+        libc::dup2(file.as_raw_fd(), libc::STDOUT_FILENO);
+    }
 }

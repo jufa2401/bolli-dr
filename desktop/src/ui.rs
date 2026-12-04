@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use bolli_core::api::catalog::{self, Item, RowKind};
 use gpui_kit::prelude::*;
@@ -31,6 +32,13 @@ pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
 /// Pictures kept; past this the ones drawn longest ago go
 const IMAGES_MAX: usize = 500;
 const IMAGES_KEEP: usize = 380;
+/// A picture whose download failed is asked for again after 2, 4, 8, 16 s (a laptop waking or changing network)
+const IMAGE_TRIES: u32 = 5;
+
+/// When a failed picture may be asked for again (`tries` failures so far)
+fn retry_after(tries: u32) -> Option<Duration> {
+    (tries < IMAGE_TRIES).then(|| Duration::from_secs(1u64 << tries.min(4)))
+}
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
@@ -40,6 +48,8 @@ pub struct Images {
     done: Arc<Mutex<Vec<(String, Result<Vec<u8>, String>)>>>,
     map: HashMap<String, (Arc<Image>, u64)>,
     requested: HashSet<String>,
+    /// Pictures whose download failed: how often, and when they may be asked for again (None: given up)
+    failed: HashMap<String, (u32, Option<Instant>)>,
     frame: u64,
 }
 
@@ -65,7 +75,7 @@ impl Images {
                 }
             });
         }
-        Images { jobs: tx, done, map: HashMap::new(), requested: HashSet::new(), frame: 0 }
+        Images { jobs: tx, done, map: HashMap::new(), requested: HashSet::new(), failed: HashMap::new(), frame: 0 }
     }
 
     /// The picture if it is here; else it is asked for
@@ -78,6 +88,14 @@ impl Images {
             return Some(img.clone());
         }
         if self.requested.insert(url.to_string()) {
+            let _ = self.jobs.send(url.to_string());
+        } else if let Some((_, Some(at))) = self.failed.get(url)
+            && Instant::now() >= *at
+        {
+            // Failed before and due again: one more try (the entry stays until it comes back)
+            if let Some(f) = self.failed.get_mut(url) {
+                f.1 = None;
+            }
             let _ = self.jobs.send(url.to_string());
         }
         None
@@ -92,13 +110,25 @@ impl Images {
         for (url, res) in done {
             match res.and_then(|b| sniff(&b).map(|f| (f, b)).ok_or_else(|| "unknown image format".to_string())) {
                 Ok((format, bytes)) => {
+                    self.failed.remove(&url);
                     self.map.insert(url, (Arc::new(Image::from_bytes(format, bytes)), self.frame));
                 }
-                // Not asked again this run
-                Err(e) => eprintln!("bolli-desktop: image {url}: {e}"),
+                // Asked for again a little later (2, 4, 8, 16 s), then not again this run
+                Err(e) => {
+                    let tries = self.failed.get(&url).map_or(0, |f| f.0) + 1;
+                    let again = retry_after(tries).map(|d| Instant::now() + d);
+                    eprintln!("bolli-desktop: image {url}: {e} (try {tries}{})", if again.is_some() { ", again soon" } else { ", giving up" });
+                    self.failed.insert(url, (tries, again));
+                }
             }
         }
         true
+    }
+
+    /// How soon a failed picture is due again (the app's timer wakes for it; None: nothing waiting)
+    pub fn retry_in(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.failed.values().filter_map(|(_, at)| *at).map(|at| at.saturating_duration_since(now)).min()
     }
 
     /// A frame was drawn: pictures not drawn for longest go when there are too many
@@ -348,5 +378,20 @@ mod tests {
         assert!(art_url(&item, RowKind::Landscape).contains("/t?") && art_url(&item, RowKind::Landscape).contains("Height=288"));
         assert_eq!(art_url(&Item::default(), RowKind::Landscape), "");
         assert_eq!(tile_size(RowKind::Hero), (416.0, 234.0));
+    }
+}
+
+#[cfg(test)]
+mod image_retry_tests {
+    use super::retry_after;
+    use std::time::Duration;
+
+    #[test]
+    fn a_failed_picture_is_tried_again_four_times_then_left() {
+        let waits: Vec<_> = (1..=5).map(retry_after).collect();
+        assert_eq!(
+            waits,
+            [Some(Duration::from_secs(2)), Some(Duration::from_secs(4)), Some(Duration::from_secs(8)), Some(Duration::from_secs(16)), None]
+        );
     }
 }
