@@ -165,7 +165,7 @@ impl BolliApp {
         eprintln!("bolli-desktop: {} rows, {} channels", self.front.len(), self.channels.len());
         if let Some(want) = self.pending_play.take() {
             let tile = if want.starts_with("http") {
-                Some(Tile { id: "url".into(), title: want.clone(), image: String::new(), path: String::new(), hls: Some(want.clone()) })
+                Some(Tile { id: "url".into(), title: "Video".into(), image: String::new(), path: String::new(), hls: Some(want.clone()) })
             } else {
                 self.channels.iter().find(|c| c.title.eq_ignore_ascii_case(&want)).cloned()
             };
@@ -404,20 +404,25 @@ impl BolliApp {
             .rounded(theme::TILE_RADIUS)
             .overflow_hidden()
             .bg(theme::tile_bg())
-            .border(theme::RING)
-            .border_color(if focused { theme::white(0.9) } else { theme::black(0.0) })
             .when_some(image, |d, img_src| d.child(img(img_src).size_full().object_fit(ObjectFit::Cover)));
+        // The ring sits outside the image (the web app's box-shadow), so it shows on light artwork too
+        let ringed = div()
+            .p(theme::RING)
+            .rounded(theme::TILE_RADIUS + theme::RING)
+            .bg(if focused { theme::white(0.9) } else { theme::black(0.0) })
+            .child(frame);
         div()
             .id(SharedString::from(format!("tile-{row}-{col}")))
             .flex_none()
-            .w(px(theme::TILE_W))
+            .w(px(theme::TILE_W) + theme::RING * 2.0)
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .cursor_pointer()
-            .child(frame)
+            .child(ringed)
             .child(
                 div()
+                    .px(theme::RING)
                     .text_size(theme::TILE_TITLE)
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme::white(if focused { 1.0 } else { 0.6 }))
@@ -500,6 +505,9 @@ impl BolliApp {
             p.set_video_rect(VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width), h: f32::from(vs.height) });
         }
         let title = self.playing.as_ref().map(|t| t.title.clone()).unwrap_or_default();
+        // Live has no duration; on demand shows its time instead of the LIVE pill
+        let times = self.player.as_ref().and_then(|p| Some((p.position()?, p.duration()?)));
+        let clock = |s: f64| format!("{}:{:02}", (s / 60.0) as u64, (s % 60.0) as u64);
         let state = match (&self.play_error, self.play_state) {
             (Some(e), _) => format!("Fejl: {e}"),
             (None, PlayState::Loading) => "Indlæser …".into(),
@@ -525,8 +533,11 @@ impl BolliApp {
                     .flex()
                     .items_center()
                     .gap(px(16.0))
-                    .child(div().px(px(10.0)).py(px(3.0)).rounded(px(6.0)).bg(theme::live_red()).text_size(px(15.0)).font_weight(FontWeight::BOLD).text_color(theme::white(1.0)).child("LIVE"))
+                    .when(times.is_none(), |d| {
+                        d.child(div().px(px(10.0)).py(px(3.0)).rounded(px(6.0)).bg(theme::live_red()).text_size(px(15.0)).font_weight(FontWeight::BOLD).text_color(theme::white(1.0)).child("LIVE"))
+                    })
                     .child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(theme::white(1.0)).child(title))
+                    .when_some(times, |d, (pos, dur)| d.child(div().text_size(px(17.0)).text_color(theme::white(0.75)).child(format!("{} / {}", clock(pos), clock(dur)))))
                     .child(div().text_size(px(17.0)).text_color(theme::white(0.75)).child(state))
                     .child(div().flex_1())
                     .child(div().text_size(px(14.0)).text_color(theme::white(0.6)).child(self.stats_line.clone())),
