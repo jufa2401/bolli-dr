@@ -143,6 +143,11 @@ impl Ui<'_, '_> {
                 let double = matches!(ev, ClickEvent::Mouse(m) if m.down.click_count >= 2);
                 app.click(row, col, double, window, cx);
             }))
+            // The info panel: a right-click, or the left button held for half a second
+            .on_mouse_down(MouseButton::Right, self.cx.listener(move |app, _: &MouseDownEvent, window, cx| app.info_at(row, col, window, cx)))
+            .on_mouse_down(MouseButton::Left, self.cx.listener(move |app, _: &MouseDownEvent, _, _| app.press_start(row, col)))
+            .on_mouse_up(MouseButton::Left, self.cx.listener(|app, _: &MouseUpEvent, _, _| app.press_end()))
+            .on_mouse_up_out(MouseButton::Left, self.cx.listener(|app, _: &MouseUpEvent, _, _| app.press_end()))
             .on_hover(self.cx.listener(move |app, hovered: &bool, _, cx| {
                 if *hovered {
                     app.hover(row, col, cx);

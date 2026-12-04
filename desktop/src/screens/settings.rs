@@ -1,6 +1,7 @@
 //! Indstillinger (src/dr/views/settings.ts, the TV's views/settings.rs) on core's settings: Live-siden, Undertekster,
-//! Tilgængelighed, Kvalitet, Tema and Om, saved in the store at once (the players read the same wishes). The TV
-//! remote's rows (Fjernbetjening, Farveknapper) are left out: the desktop has a keyboard and a mouse.
+//! Tilgængelighed, Kvalitet, OK på et afsnit, Tema and Om, saved in the store at once (the players read the same
+//! wishes, the tiles read OK på et afsnit when they are clicked). The TV remote's rows (Fjernbetjening, Farveknapper)
+//! are left out: the desktop has a keyboard and a mouse.
 
 use bolli_core::session;
 use bolli_core::settings::{self, Effect, SettingId};
@@ -14,7 +15,7 @@ use crate::ui::Ui;
 
 /// The rows the desktop shows, in the page's order
 pub fn shown_settings() -> Vec<&'static settings::Setting> {
-    settings::SETTINGS.iter().filter(|s| !matches!(s.id, SettingId::Remote | SettingId::ColourKeys | SettingId::OkOnEpisode)).collect()
+    settings::SETTINGS.iter().filter(|s| !matches!(s.id, SettingId::Remote | SettingId::ColourKeys)).collect()
 }
 
 pub struct SettingsScreen {
@@ -166,8 +167,8 @@ mod tests {
     use bolli_core::settings::SettingId;
 
     #[test]
-    fn the_tv_remotes_rows_are_left_out() {
+    fn the_tv_remotes_rows_are_left_out_and_ok_pa_et_afsnit_is_shown() {
         let ids: Vec<SettingId> = shown_settings().iter().map(|s| s.id).collect();
-        assert_eq!(ids, vec![SettingId::LivePage, SettingId::Subtitles, SettingId::Access, SettingId::Quality, SettingId::Theme, SettingId::About]);
+        assert_eq!(ids, vec![SettingId::LivePage, SettingId::Subtitles, SettingId::Access, SettingId::Quality, SettingId::OkOnEpisode, SettingId::Theme, SettingId::About]);
     }
 }

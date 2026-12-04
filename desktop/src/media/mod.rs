@@ -26,6 +26,8 @@ pub enum Remote {
     SkipBackward(f64),
     /// The next episode (on demand) or channel (live)
     NextTrack,
+    /// The previous episode (on demand) or channel (live)
+    PreviousTrack,
 }
 
 /// The skip buttons' interval, seconds
@@ -49,6 +51,8 @@ pub struct NowPlaying {
     pub can_skip: bool,
     /// The next-track button works (a next episode, another channel)
     pub has_next: bool,
+    /// The previous-track button works (a previous episode, another channel)
+    pub has_prev: bool,
 }
 
 /// Elapsed may drift this far (seconds) from where the system's clock has it before it is sent again
@@ -202,6 +206,13 @@ mod tests {
         assert!(needs_push(Some(&a), 0, &vod(105.0, false), 5000), "play state changed");
         // Another title
         assert!(needs_push(Some(&a), 0, &NowPlaying { title: "Afsnit 2".into(), ..vod(105.0, true) }, 5000));
+    }
+
+    #[test]
+    fn a_previous_button_that_comes_or_goes_is_pushed() {
+        let a = vod(100.0, true);
+        assert!(needs_push(Some(&a), 0, &NowPlaying { has_prev: true, ..vod(100.0, true) }, 0));
+        assert!(!needs_push(Some(&a), 0, &vod(100.0, true), 0));
     }
 
     #[test]

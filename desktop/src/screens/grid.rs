@@ -6,7 +6,9 @@ use bolli_core::jobs::Pending;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, Screen};
+use bolli_core::panel::OpenWith;
+
+use super::{Action, Env, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Ui};
@@ -71,7 +73,7 @@ impl GridScreen {
 
     fn open(&mut self, env: &mut Env) {
         if let Some(item) = self.items.get(self.index()) {
-            env.act(Action::Open(item.clone()));
+            env.act(Action::OpenIn(item.clone(), self.row.list));
         }
     }
 }
@@ -145,6 +147,23 @@ impl Screen for GridScreen {
         }
         self.focus.set(row, col);
         true
+    }
+
+    fn info(&mut self, at: Option<(usize, usize)>, env: &mut Env) -> bool {
+        if let Some((r, c)) = at {
+            self.focus.set(r, c);
+        }
+        match self.items.get(self.index()).and_then(|item| tile_panel(item, self.row.list, OpenWith::Open)) {
+            Some(a) => {
+                env.act(a);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn prefetch_item(&self) -> Option<Item> {
+        self.items.get(self.index()).cloned()
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {

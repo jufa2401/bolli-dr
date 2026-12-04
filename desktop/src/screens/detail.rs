@@ -6,11 +6,12 @@
 use bolli_core::api::account;
 use bolli_core::api::catalog::{self, Item, Page, RowKind, Season, format_duration};
 use bolli_core::jobs::Pending;
-use bolli_core::session;
+use bolli_core::panel::OpenWith;
+use bolli_core::{playstate, session};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, RowState, Screen, progress_of};
+use super::{Action, Env, RowState, Screen, progress_of, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
@@ -18,6 +19,8 @@ use crate::ui::{self, Scrolls, Ui};
 /// A season is fetched once the focus rests on its tab
 const SEASON_MS: u64 = 300;
 const LIST_LABEL: &str = "Tilføj til Min liste";
+/// What the focus rests on gets its playback info fetched ahead once it has rested this long
+const PREPARE_MS: u64 = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Zone {
@@ -38,6 +41,22 @@ fn zones(has_seasons: bool, has_episodes: bool, rows: usize) -> Vec<Zone> {
     }
     out.extend((0..rows).map(Zone::Row));
     out
+}
+
+/// The backdrop's size in the window (logical px): across the top right, 72 % of the width
+fn backdrop_size(vw: f32) -> (f32, f32) {
+    (vw * 0.72, vw * 0.72 * 9.0 / 16.0)
+}
+
+/// The page's backdrop picture as the page asks for it at this window width ("" for none); the prefetch asks for the same
+/// address, so the picture is there when the page opens
+pub fn backdrop_url(item: &Item, vw: f32) -> String {
+    let src = if !item.images.wallpaper.is_empty() { &item.images.wallpaper } else { &item.images.tile };
+    if src.is_empty() {
+        return String::new();
+    }
+    let (bw, bh) = backdrop_size(vw);
+    catalog::image_url(src, (bw * 2.0) as i32, (bh * 2.0) as i32, None)
 }
 
 fn is_season(item: &Item) -> bool {
@@ -98,6 +117,10 @@ pub struct DetailScreen {
     scrolls: Scrolls,
     page_scroll: ScrollHandle,
     list_job: Pending<String>,
+    /// The title the focus rests on (Afspil or an episode) and when its playback info is fetched ahead; the id last done
+    prepare: Option<(String, u64)>,
+    prepared: String,
+    prepare_job: Pending<()>,
     started: bool,
     /// Afspil at once when the page is here (the command line's --play-path)
     autoplay: bool,
@@ -126,6 +149,9 @@ impl DetailScreen {
             scrolls: Scrolls::default(),
             page_scroll: ScrollHandle::new(),
             list_job: Pending::none(),
+            prepare: None,
+            prepared: String::new(),
+            prepare_job: Pending::none(),
             started: false,
             autoplay: false,
         }
@@ -223,11 +249,47 @@ impl DetailScreen {
                 }
             }
             Some(Zone::Row(i)) => {
-                if let Some(item) = self.rows.get(i).and_then(|row| row.items.get(c)) {
-                    env.act(Action::Open(item.clone()));
+                if let Some(row) = self.rows.get(i)
+                    && let Some(item) = row.items.get(c)
+                {
+                    env.act(Action::OpenIn(item.clone(), row.row.list));
                 }
             }
             None => {}
+        }
+    }
+
+    /// The title the focus rests on, if it plays: Afspil's, or the focused episode
+    fn playable_focus(&self) -> Option<&Item> {
+        let (r, c) = self.focus.get();
+        match self.zone_at(r)? {
+            Zone::Buttons => self.play_target.as_ref(),
+            Zone::Episodes => self.episodes.get(c),
+            _ => None,
+        }
+    }
+
+    /// The playback info of what the focus has rested on is fetched ahead (logged in only: DR asks for the login)
+    fn prepare_ahead(&mut self, env: &mut Env) {
+        let id = self.playable_focus().map(|i| i.id.clone()).filter(|id| !id.is_empty() && session::logged_in());
+        let waiting_for = self.prepare.as_ref().map(|(i, _)| i.clone());
+        self.prepare = match id {
+            Some(id) if waiting_for.as_deref() == Some(id.as_str()) => self.prepare.take(),
+            Some(id) if id == self.prepared => None,
+            Some(id) => Some((id, env.mono_ms + PREPARE_MS)),
+            None => None,
+        };
+        if let Some((id, due)) = self.prepare.clone()
+            && env.mono_ms >= due
+            && !self.prepare_job.waiting()
+        {
+            self.prepare = None;
+            self.prepared = id.clone();
+            self.prepare_job = env.jobs.run(move |net| {
+                // Cached 2 minutes: Afspil then starts without asking DR again
+                let _ = playstate::playback_cache().get(net, &bolli_core::session::LoginSession, &id);
+                Ok(())
+            });
         }
     }
 
@@ -318,6 +380,8 @@ impl Screen for DetailScreen {
             r.load(env.jobs);
             changed |= r.update();
         }
+        self.prepare_ahead(env);
+        let _ = self.prepare_job.poll();
         if changed {
             let lengths = self.lengths();
             self.focus.clamp(&lengths);
@@ -362,8 +426,38 @@ impl Screen for DetailScreen {
         true
     }
 
+    /// The tile's panel (an episode plays, as OK does); the buttons and tabs: the programme's own (no Åbn: it is open)
+    fn info(&mut self, at: Option<(usize, usize)>, env: &mut Env) -> bool {
+        if let Some((r, c)) = at {
+            self.focus.set(r, c);
+        }
+        let (r, c) = self.focus.get();
+        let panel = match self.zone_at(r) {
+            Some(Zone::Episodes) => self.episodes.get(c).and_then(|it| tile_panel(it, None, OpenWith::Play)),
+            Some(Zone::Row(i)) => self.rows.get(i).and_then(|row| row.items.get(c).and_then(|it| tile_panel(it, row.row.list, OpenWith::Open))),
+            Some(Zone::Buttons | Zone::Seasons) => self.item.as_ref().and_then(|it| tile_panel(it, None, OpenWith::Nothing)),
+            None => None,
+        };
+        match panel {
+            Some(a) => {
+                env.act(a);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// What the focus rests on in one of the page's rows (not the buttons and the episodes, which play)
+    fn prefetch_item(&self) -> Option<Item> {
+        let (r, c) = self.focus.get();
+        match self.zone_at(r)? {
+            Zone::Row(i) => self.rows.get(i).and_then(|row| row.items.get(c)).cloned(),
+            _ => None,
+        }
+    }
+
     fn tick_ms(&self) -> u64 {
-        if self.season_due.is_some() { 100 } else { 1000 }
+        if self.season_due.is_some() || self.prepare.is_some() { 100 } else { 1000 }
     }
 
     fn refresh_personal(&mut self) {
@@ -380,9 +474,8 @@ impl Screen for DetailScreen {
         let zones = self.zone_list();
         let row_of = |z: Zone| zones.iter().position(|x| *x == z);
         // The backdrop: the wallpaper across the top right, faded into the page
-        let (bw, bh) = (ui.vw * 0.72, ui.vw * 0.72 * 9.0 / 16.0);
-        let src = if !item.images.wallpaper.is_empty() { &item.images.wallpaper } else { &item.images.tile };
-        let backdrop = (!src.is_empty()).then(|| catalog::image_url(src, (bw * 2.0) as i32, (bh * 2.0) as i32, None)).and_then(|u| ui.image(&u));
+        let (bw, bh) = backdrop_size(ui.vw);
+        let backdrop = ui.image(&backdrop_url(&item, ui.vw));
         let buttons_row = row_of(Zone::Buttons).unwrap_or(0);
         let buttons: Vec<AnyElement> = self
             .buttons
@@ -472,13 +565,27 @@ impl Screen for DetailScreen {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
-    use super::{Zone, episode_start, meta_line, play_label, zones};
+    use super::{Zone, backdrop_url, episode_start, meta_line, play_label, zones};
     use bolli_core::api::catalog::{Item, Page, Season};
 
     #[test]
     fn zones_top_to_bottom() {
         assert_eq!(zones(true, true, 2), vec![Zone::Buttons, Zone::Seasons, Zone::Episodes, Zone::Row(0), Zone::Row(1)]);
         assert_eq!(zones(false, false, 0), vec![Zone::Buttons]);
+    }
+
+    #[test]
+    fn the_backdrop_is_the_wallpaper_else_the_tile_at_the_pages_size() {
+        use bolli_core::api::catalog::Images;
+        let wall = "https://x/ResizeImage/w?Width=1";
+        let item = Item { images: Images { tile: "https://x/ResizeImage/t?Width=1".into(), wallpaper: wall.into(), ..Default::default() }, ..Default::default() };
+        let url = backdrop_url(&item, 1280.0);
+        assert!(url.contains("/w?") && url.contains("Width=1843"), "{url}");
+        let tile_only = Item { images: Images { tile: "https://x/ResizeImage/t?Width=1".into(), ..Default::default() }, ..Default::default() };
+        assert!(backdrop_url(&tile_only, 1280.0).contains("/t?"));
+        assert_eq!(backdrop_url(&Item::default(), 1280.0), "");
+        // Another window width asks for another size
+        assert_ne!(backdrop_url(&item, 1920.0), url);
     }
 
     #[test]

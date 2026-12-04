@@ -9,11 +9,12 @@ use bolli_core::api::catalog::{Images, Item, LiveEvent, Row, RowKind, Source};
 use bolli_core::api::search::{SearchItem, SearchResult, Searcher};
 use bolli_core::jobs::Pending;
 use bolli_core::misc::search_model::{Ask, Letter, ResultItem, RowStyle, SearchModel};
+use bolli_core::panel::OpenWith;
 use bolli_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, Screen};
+use super::{Action, Env, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
@@ -106,7 +107,7 @@ impl SearchScreen {
     fn open(&mut self, env: &mut Env) {
         let (r, c) = self.focus.get();
         if let Some(item) = self.rows.get(r).and_then(|row| row.2.get(c)) {
-            env.act(Action::Open(item.clone()));
+            env.act(Action::OpenIn(item.clone(), None));
         }
     }
 }
@@ -178,6 +179,26 @@ impl Screen for SearchScreen {
         }
         self.focus.set(row, col);
         true
+    }
+
+    /// Right-click or a long press on a result (the i key types into the query here)
+    fn info(&mut self, at: Option<(usize, usize)>, env: &mut Env) -> bool {
+        if let Some((r, c)) = at {
+            self.focus.set(r, c);
+        }
+        let (r, c) = self.focus.get();
+        match self.rows.get(r).and_then(|row| row.2.get(c)).and_then(|item| tile_panel(item, None, OpenWith::Open)) {
+            Some(a) => {
+                env.act(a);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn prefetch_item(&self) -> Option<Item> {
+        let (r, c) = self.focus.get();
+        self.rows.get(r).and_then(|row| row.2.get(c)).cloned()
     }
 
     fn tick_ms(&self) -> u64 {

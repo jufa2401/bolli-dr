@@ -100,6 +100,12 @@ pub fn playlist_next(list: &[Item], id: &str) -> Option<Item> {
     list.get(i + 1).cloned()
 }
 
+/// The item before `id` in the list (an episode's season)
+pub fn playlist_prev(list: &[Item], id: &str) -> Option<Item> {
+    let i = list.iter().position(|it| it.id == id)?;
+    list.get(i.checked_sub(1)?).cloned()
+}
+
 /// What the keys line under the bar says (vod-player.ts keysLine, in desktop keys)
 pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended: bool, paused: bool) -> &'static str {
     if let Some(retryable) = problem {
@@ -219,6 +225,8 @@ pub struct VodScreen {
     seek: SeekKeys,
     was_paused: bool,
     next: Option<Item>,
+    /// The episode before this one in its season (the previous-track key)
+    prev: Option<Item>,
     next_pending: Pending<Option<Item>>,
     suggestion: Option<Item>,
     suggest_pending: Pending<Vec<Item>>,
@@ -272,6 +280,7 @@ impl VodScreen {
             seek: SeekKeys::new(),
             was_paused: false,
             next: None,
+            prev: None,
             next_pending: Pending::none(),
             suggestion: None,
             suggest_pending: Pending::none(),
@@ -300,6 +309,7 @@ impl VodScreen {
         }
         let id = item.id.clone();
         self.next = playlist_next(&self.playlist, &id);
+        self.prev = playlist_prev(&self.playlist, &id);
         self.item = item;
         self.from = from;
         self.again = again;
@@ -532,7 +542,7 @@ impl VodScreen {
     /// The title's own page, or a suggestion's: this screen goes and the app opens it
     fn leave_for(&mut self, env: &mut Env, item: Item) {
         env.act(Action::Back);
-        env.act(Action::Open(item));
+        env.act(Action::OpenPage(item));
     }
 
     // ---- the end
@@ -563,6 +573,17 @@ impl VodScreen {
                 self.report(env, at, self.ended);
             }
             self.begin(env, next, None, false);
+        }
+    }
+
+    fn play_prev(&mut self, env: &mut Env) {
+        self.hide_end_card();
+        if let Some(prev) = self.prev.clone() {
+            if self.sent && self.running {
+                let at = (self.pos * 1000.0) as u64;
+                self.report(env, at, self.ended);
+            }
+            self.begin(env, prev, None, false);
         }
     }
 
@@ -986,7 +1007,8 @@ impl Screen for VodScreen {
             Remote::SkipForward(s) => self.skip(env, s),
             Remote::SkipBackward(s) => self.skip(env, -s),
             Remote::NextTrack if self.next.is_some() => self.play_next(env),
-            Remote::NextTrack => return false,
+            Remote::PreviousTrack if self.prev.is_some() => self.play_prev(env),
+            Remote::NextTrack | Remote::PreviousTrack => return false,
         }
         self.show_osd(env, false);
         true
@@ -1008,6 +1030,7 @@ impl Screen for VodScreen {
             live: false,
             can_skip: true,
             has_next: self.next.is_some(),
+            has_prev: self.prev.is_some(),
         })
     }
 
@@ -1117,7 +1140,7 @@ impl Screen for VodScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Count, Countdown, Menu, MenuId, MenuLine, VodScreen, keys_line, plan_start, playlist_next};
+    use super::{Count, Countdown, Menu, MenuId, MenuLine, VodScreen, keys_line, plan_start, playlist_next, playlist_prev};
     use crate::media::Remote;
     use crate::player::{PlayState, Player, PlayerEvent, Seek, Stats, VideoRect};
     use crate::screens::{Env, Live, Screen, Video};
@@ -1161,6 +1184,9 @@ mod tests {
         let list: Vec<Item> = ["a", "b"].iter().map(|id| Item { id: id.to_string(), ..Default::default() }).collect();
         assert_eq!(playlist_next(&list, "a").map(|i| i.id), Some("b".to_string()));
         assert_eq!(playlist_next(&list, "b"), None);
+        assert_eq!(playlist_prev(&list, "b").map(|i| i.id), Some("a".to_string()));
+        assert_eq!(playlist_prev(&list, "a"), None, "the first episode has none before it");
+        assert_eq!(playlist_prev(&list, "zz"), None);
         assert_eq!(keys_line(Some(true), false, false, false, false), "Enter: prøv igen  ·  Esc: tilbage");
         assert_eq!(keys_line(None, true, false, false, false), "Enter: afspil nu  ·  Esc: stop");
         assert!(keys_line(None, false, false, false, true).starts_with("Pause"));
@@ -1234,6 +1260,22 @@ mod tests {
     }
 
     #[test]
+    fn previous_track_is_the_episode_before_in_the_season() {
+        let live = Live::default();
+        let ep = |id: &str| Item { id: id.into(), title: format!("Afsnit {id}"), ..Default::default() };
+        let mut s = VodScreen::new(ep("2"), vec![ep("1"), ep("2"), ep("3")], None);
+        s.prev = playlist_prev(&s.playlist, "2");
+        s.next = playlist_next(&s.playlist, "2");
+        (s.sent, s.running, s.pos, s.dur) = (true, true, 100.0, 3000.0);
+        let np = s.now_playing(&live, 0).unwrap();
+        assert!(np.has_prev && np.has_next);
+        assert_eq!(s.prev.as_ref().map(|i| i.id.as_str()), Some("1"));
+        // The first episode: the button goes
+        s.prev = playlist_prev(&s.playlist, "1");
+        assert!(!s.now_playing(&live, 0).unwrap().has_prev);
+    }
+
+    #[test]
     fn remote_play_pause_and_now_playing() {
         let jobs = Jobs::new(Net::new(), 1);
         let mut live = Live::default();
@@ -1242,8 +1284,9 @@ mod tests {
         // Play while playing does nothing; no next episode: next-track is not used
         assert!(s.remote(Remote::Play, &mut env));
         assert!(!s.remote(Remote::NextTrack, &mut env));
+        assert!(!s.remote(Remote::PreviousTrack, &mut env), "nothing before it either");
         let np = s.now_playing(env.live, 0).unwrap();
-        assert_eq!((np.title.as_str(), np.elapsed, np.duration, np.playing, np.live, np.can_skip, np.has_next), ("Afsnit 1", 100.0, Some(3000.0), true, false, true, false));
+        assert_eq!((np.title.as_str(), np.elapsed, np.duration, np.playing, np.live, np.can_skip, np.has_next, np.has_prev), ("Afsnit 1", 100.0, Some(3000.0), true, false, true, false, false));
         // Not sent yet: nothing plays
         let (mut idle, _, _) = playing();
         idle.sent = false;

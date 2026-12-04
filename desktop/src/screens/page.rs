@@ -1,12 +1,20 @@
 //! A page of rows (src/dr/views/page.ts): Forside, Kategorier, Børn, a link's page, a letter's A-Å page, Mit
 //! indhold. The rows that come without items load when the focus comes near; DR's lists end with "Se alle".
+//!
+//! Forside is kept for the next start (`api::kept`, page.ts `keep`): once the page has been idle for 3 s it is stored
+//! with the tiles of its first 8 rows; the next start draws it at once and DR's page then freshens it (the same rows:
+//! the rows of stored tiles fetch their own again; other rows: the page is built again once nobody is looking, or at
+//! once when the user has not touched it yet).
 
-use bolli_core::api::catalog::{self, Page, RowKind};
+use bolli_core::api::catalog::{self, Item, Page, RowKind};
+use bolli_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
 use bolli_core::jobs::Pending;
+use bolli_core::panel::OpenWith;
+use bolli_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, RowState, Screen};
+use super::{Action, Env, RowState, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
@@ -23,6 +31,19 @@ pub struct PageScreen {
     scrolls: Scrolls,
     page_scroll: ScrollHandle,
     started: bool,
+    shown: bool,
+    /// The store key the page is kept under for the next start (Forside), and the page stored at the last start until
+    /// DR's page is drawn
+    keep: Option<&'static str>,
+    last_start: Option<Kept>,
+    /// DR's page as drawn (what is stored), and a page with other rows waiting to be built
+    page: Option<Page>,
+    fresh: Option<Page>,
+    /// When the page is stored (the app's clock) and what was loaded then (a change moves the time on)
+    keep_at: Option<u64>,
+    sig: usize,
+    /// The user has moved the focus or clicked: the page is not rebuilt under their hands
+    touched: bool,
 }
 
 impl PageScreen {
@@ -36,11 +57,26 @@ impl PageScreen {
             scrolls: Scrolls::default(),
             page_scroll: ScrollHandle::new(),
             started: false,
+            shown: false,
+            keep: None,
+            last_start: None,
+            page: None,
+            fresh: None,
+            keep_at: None,
+            sig: 0,
+            touched: false,
         }
     }
 
+    /// The page is stored under `key` for the next start, which draws it at once
+    pub fn keeping(mut self, key: &'static str) -> PageScreen {
+        self.keep = Some(key);
+        self.last_start = session::store().load_value(key).as_ref().and_then(Kept::from_json).filter(|k| k.who == kept::who() && !k.page.rows.is_empty());
+        self
+    }
+
     fn lengths(&self) -> Vec<usize> {
-        self.rows.iter().map(|r| if r.loaded { r.items.len() } else { 0 }).collect()
+        self.rows.iter().map(|r| r.items.len()).collect()
     }
 
     fn load(&mut self, env: &mut Env) {
@@ -49,16 +85,106 @@ impl PageScreen {
         self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
     }
 
+    /// `items`: the tiles stored at the last start for each row (None for a row without), drawn at once
+    fn render_page(&mut self, page: Page, items: Option<Vec<Option<Vec<Item>>>>) {
+        self.page = Some(page.clone());
+        self.rows = page
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| match items.as_ref().and_then(|k| k.get(i).cloned().flatten()) {
+                Some(tiles) => RowState::kept(row, tiles),
+                None => RowState::new(row),
+            })
+            .collect();
+        self.status = self.rows.is_empty().then(|| "Her er ikke noget lige nu.".to_string());
+        let lengths = self.lengths();
+        self.focus.clamp(&lengths);
+        self.keep_soon(0);
+    }
+
+    /// The page stored at the last start, drawn while DR's is not here yet
+    fn draw_kept(&mut self) {
+        if let Some(k) = self.last_start.take().filter(|_| self.page.is_none()) {
+            eprintln!("bolli-desktop: page {}: the page kept from the last start", self.path);
+            self.render_page(k.page, Some(k.items));
+        }
+    }
+
+    /// DR's page replaces the one drawn. Same rows (ids and kinds): rows of stored tiles fetch their own again.
+    /// Other rows: the page is built again (at once when nobody has touched it, else when it is hidden), keeping the
+    /// focus on the same row when it is still there.
+    fn freshen(&mut self, page: Page) {
+        let Some(had) = &self.page else { return };
+        if !kept::same_rows(had, &page) {
+            self.fresh = Some(page);
+            if !self.shown || !self.touched {
+                self.rebuild();
+            }
+            return;
+        }
+        for (r, row) in self.rows.iter_mut().zip(&page.rows) {
+            r.freshen(row.clone());
+        }
+        self.page = Some(page);
+    }
+
+    fn rebuild(&mut self) {
+        let Some(page) = self.fresh.take() else { return };
+        let at = self.rows.get(self.focus.row).map(|r| r.row.id.clone());
+        self.rows.clear();
+        self.page = None;
+        self.render_page(page, None);
+        if let Some(i) = at.and_then(|id| self.rows.iter().position(|r| r.row.id == id)) {
+            self.focus.set(i, 0);
+        }
+    }
+
+    /// Stored once the page has been idle for KEEP_MS
+    fn keep_soon(&mut self, now: u64) {
+        if self.keep.is_some() {
+            self.keep_at = Some(now + KEEP_MS);
+        }
+    }
+
+    /// What is loaded of the first rows (a change moves the time the page is stored at)
+    fn signature(&self) -> usize {
+        self.rows.iter().take(KEEP_ROWS).map(|r| usize::from(r.loaded) + r.items.len()).sum()
+    }
+
+    /// The page as it is stored: DR's rows and the tiles of the first KEEP_ROWS that are loaded
+    fn snapshot(&self, who: String) -> Option<Kept> {
+        let page = self.page.as_ref()?;
+        if self.fresh.is_some() {
+            return None;
+        }
+        let items = (0..page.rows.len())
+            .map(|i| self.rows.get(i).filter(|r| i < KEEP_ROWS && r.loaded).map(|r| r.items.iter().filter(|it| it.list.is_none()).cloned().collect()))
+            .collect();
+        Some(Kept { who, page: page.clone(), items })
+    }
+
+    fn keep_now(&mut self) {
+        let (Some(key), Some(k)) = (self.keep, self.snapshot(kept::who())) else { return };
+        session::store().save(key, &k.to_json());
+    }
+
     fn scroll_to_focus(&mut self) {
         let (r, c) = self.focus.get();
         self.page_scroll.scroll_to_item(r);
         self.scrolls.get(r).scroll_to_item(c);
     }
 
-    fn open_focused(&mut self, env: &mut Env) {
+    fn focused(&self) -> Option<(&RowState, &Item)> {
         let (r, c) = self.focus.get();
-        if let Some(item) = self.rows.get(r).and_then(|row| row.items.get(c)) {
-            env.act(Action::Open(item.clone()));
+        let row = self.rows.get(r)?;
+        Some((row, row.items.get(c)?))
+    }
+
+    fn open_focused(&mut self, env: &mut Env) {
+        if let Some((row, item)) = self.focused() {
+            let act = Action::OpenIn(item.clone(), row.row.list);
+            env.act(act);
         }
     }
 }
@@ -69,25 +195,44 @@ impl Screen for PageScreen {
     }
 
     fn show(&mut self, env: &mut Env) {
+        self.shown = true;
         if !self.started {
             self.started = true;
             self.load(env);
+            // The page of the last start at once; DR's replaces it when it comes
+            self.draw_kept();
         }
+    }
+
+    fn hide(&mut self, _env: &mut Env) {
+        self.shown = false;
+        // A page with other rows than the stored one is built now that nobody sees it
+        self.rebuild();
     }
 
     fn update(&mut self, env: &mut Env) -> bool {
         let mut changed = false;
         match self.job.poll() {
-            Some(Ok(page)) => {
+            Some(Ok(mut page)) => {
                 eprintln!("bolli-desktop: page {}: {} rows", self.path, page.rows.len());
-                self.rows = page.rows.into_iter().map(RowState::new).collect();
-                self.status = self.rows.is_empty().then(|| "Her er ikke noget lige nu.".to_string());
+                if self.page.is_some() {
+                    self.freshen(page);
+                } else {
+                    let items = self.last_start.take().map(|k| kept::kept_for(&mut page, &k));
+                    self.render_page(page, items);
+                }
                 changed = true;
             }
             Some(Err(e)) => {
                 eprintln!("bolli-desktop: page {}: {e}", self.path);
-                self.status = Some("Kunne ikke hente siden. Tryk Enter for at prøve igen.".into());
-                changed = true;
+                if self.page.is_none() {
+                    if self.last_start.is_some() {
+                        self.draw_kept();
+                    } else {
+                        self.status = Some("Kunne ikke hente siden. Tryk Enter for at prøve igen.".into());
+                    }
+                    changed = true;
+                }
             }
             None => {}
         }
@@ -102,10 +247,22 @@ impl Screen for PageScreen {
             let lengths = self.lengths();
             self.focus.clamp(&lengths);
         }
+        if self.keep.is_some() {
+            let sig = self.signature();
+            if sig != self.sig {
+                self.sig = sig;
+                self.keep_soon(env.mono_ms);
+            }
+            if self.keep_at.is_some_and(|at| env.mono_ms >= at) {
+                self.keep_at = None;
+                self.keep_now();
+            }
+        }
         changed
     }
 
     fn key(&mut self, key: Key, env: &mut Env) -> bool {
+        self.touched = true;
         if self.rows.is_empty() {
             if key == Key::Enter && !self.job.waiting() {
                 self.load(env);
@@ -131,6 +288,7 @@ impl Screen for PageScreen {
     }
 
     fn click(&mut self, row: usize, col: usize, _double: bool, env: &mut Env) {
+        self.touched = true;
         self.focus.set(row, col);
         self.open_focused(env);
     }
@@ -139,8 +297,28 @@ impl Screen for PageScreen {
         if self.focus.get() == (row, col) {
             return false;
         }
+        self.touched = true;
         self.focus.set(row, col);
         true
+    }
+
+    fn info(&mut self, at: Option<(usize, usize)>, env: &mut Env) -> bool {
+        if let Some((r, c)) = at {
+            self.focus.set(r, c);
+        }
+        self.touched = true;
+        let Some((row, item)) = self.focused() else { return false };
+        match tile_panel(item, row.row.list, OpenWith::Open) {
+            Some(a) => {
+                env.act(a);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn prefetch_item(&self) -> Option<Item> {
+        self.focused().map(|(_, item)| item.clone())
     }
 
     fn can_focus(&self) -> bool {
@@ -162,7 +340,7 @@ impl Screen for PageScreen {
         for i in 0..self.rows.len() {
             let scroll = self.scrolls.get(i);
             let r = &self.rows[i];
-            if !r.loaded || r.items.is_empty() {
+            if r.items.is_empty() {
                 // Keeps the children's indexes equal to the rows' (scrolling to a row)
                 page = page.child(div());
                 continue;
@@ -172,5 +350,106 @@ impl Screen for PageScreen {
             page = page.child(ui::strip(ui, title, &r.items, r.kind(), i, (fr == i).then_some(fc), &scroll, "pg"));
         }
         div().size_full().bg(theme::bg()).child(page).into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: gpui's glob export has its own `test` attribute
+    use super::PageScreen;
+    use crate::screens::Screen;
+    use bolli_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
+    use bolli_core::api::kept::{KEEP_ROWS, Kept};
+
+    fn item(id: &str) -> Item {
+        Item { id: id.into(), kind: "episode".into(), title: format!("Titel {id}"), path: format!("/episode/x_{id}"), ..Default::default() }
+    }
+
+    /// A DR list that comes without tiles (fetched when the focus is near)
+    fn list_row(id: &str) -> Row {
+        Row { id: id.into(), title: id.into(), kind: RowKind::Landscape, next: format!("/lists/{id}?page=1"), source: Source::List, ..Default::default() }
+    }
+
+    /// A row that came with its tiles
+    fn full_row(id: &str, n: usize) -> Row {
+        Row { items: (0..n).map(|i| item(&format!("{id}{i}"))).collect(), next: String::new(), ..list_row(id) }
+    }
+
+    fn page(rows: Vec<Row>) -> Page {
+        Page { rows, ..Default::default() }
+    }
+
+    #[test]
+    fn a_kept_page_shows_its_stored_tiles_at_once_and_fetches_them_again_when_dr_answers() {
+        let mut s = PageScreen::new("/");
+        let stored = vec![Some(vec![item("a"), item("b")]), None];
+        s.render_page(page(vec![list_row("r1"), list_row("r2")]), Some(stored));
+        assert_eq!(s.lengths(), [2, 0], "the stored tiles show, the row without any waits");
+        assert!(s.rows[0].stale && s.rows[0].loaded && !s.rows[1].stale);
+        // DR's page, the same rows: the stored row loads its own tiles, keeping the stored ones until they come
+        s.freshen(page(vec![list_row("r1"), list_row("r2")]));
+        assert!(!s.rows[0].loaded && s.rows[0].stale, "asks DR for its tiles again");
+        assert_eq!(s.lengths(), [2, 0], "the old tiles stay on screen meanwhile");
+    }
+
+    #[test]
+    fn dr_with_other_rows_rebuilds_the_page_unless_the_user_is_on_it() {
+        let mut s = PageScreen::new("/");
+        s.shown = true;
+        s.render_page(page(vec![list_row("r1"), full_row("r2", 3)]), None);
+        // Nobody has touched it: the new rows come at once
+        s.freshen(page(vec![full_row("n1", 2), full_row("n2", 2), full_row("n3", 2)]));
+        assert_eq!(s.rows.len(), 3);
+        assert!(s.fresh.is_none());
+        // The user is on it: the new rows wait until it is hidden
+        s.touched = true;
+        s.focus.set(1, 1);
+        s.freshen(page(vec![full_row("n2", 4), full_row("n1", 2)]));
+        assert_eq!(s.rows.len(), 3, "not under the user's hands");
+        assert!(s.fresh.is_some());
+        s.rebuild();
+        assert_eq!(s.rows.len(), 2);
+        assert_eq!(s.focus.get(), (0, 0), "the focused row n2 moved to the top, the focus follows it");
+    }
+
+    #[test]
+    fn only_the_first_rows_that_are_loaded_are_stored_and_never_a_se_alle_tile() {
+        let mut s = PageScreen::new("/");
+        let mut rows: Vec<Row> = (0..10).map(|i| full_row(&format!("r{i}"), 2)).collect();
+        rows[1].items.push(Item { kind: "more".into(), list: Some(Box::default()), ..Default::default() });
+        s.render_page(page(rows), None);
+        let k = s.snapshot("Justin".into()).unwrap();
+        assert_eq!(k.who, "Justin");
+        assert_eq!(k.items.len(), 10);
+        assert!(k.items[..KEEP_ROWS].iter().all(|i| i.is_some()));
+        assert!(k.items[KEEP_ROWS..].iter().all(|i| i.is_none()), "the rest load as they come near");
+        assert_eq!(k.items[1].as_ref().unwrap().len(), 2, "Se alle is not stored");
+        // A page waiting to be built is not stored over the one on screen
+        s.fresh = Some(page(vec![]));
+        assert!(s.snapshot(String::new()).is_none());
+    }
+
+    #[test]
+    fn the_stored_page_survives_a_round_trip_through_the_store() {
+        let mut s = PageScreen::new("/");
+        s.render_page(page(vec![list_row("r1"), full_row("r2", 2)]), Some(vec![Some(vec![item("a")]), None]));
+        let json = s.snapshot("Justin".into()).unwrap().to_json();
+        let back = Kept::from_json(&json).unwrap();
+        let mut again = PageScreen::new("/");
+        again.render_page(back.page, Some(back.items));
+        assert_eq!(again.lengths(), [1, 2]);
+        assert_eq!(again.rows[0].items[0].title, "Titel a");
+    }
+
+    #[test]
+    fn a_tile_opens_in_the_row_it_sits_in() {
+        let mut row = full_row("cw", 2);
+        row.list = Some(UserList::Continue);
+        let mut s = PageScreen::new("/");
+        s.render_page(page(vec![row]), None);
+        s.focus.set(0, 1);
+        let (r, it) = s.focused().unwrap();
+        assert_eq!((r.row.list, it.id.as_str()), (Some(UserList::Continue), "cw1"));
+        assert_eq!(s.prefetch_item().unwrap().id, "cw1");
     }
 }

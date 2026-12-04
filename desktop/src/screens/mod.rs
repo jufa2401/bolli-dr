@@ -11,21 +11,34 @@ pub mod player;
 pub mod search;
 pub mod settings;
 
-use bolli_core::api::catalog::{self, Item, Row, RowKind, Source};
-use bolli_core::api::schedules::{self, Channel, GuideCache, Schedules};
+use bolli_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
+use bolli_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
 use bolli_core::jobs::{Jobs, Pending};
+use bolli_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
 use bolli_core::live::state::LiveState;
+use bolli_core::panel::{OpenWith, PanelContent, hold_content, tile_open};
 use gpui_kit::AnyElement;
 
 use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
+use crate::panel::{self, PanelAct};
 use crate::player::{PlayState, Player, VideoRect};
 use crate::ui::Ui;
 
 /// What a screen asks the app to do (the TV app's `Action`)
 pub enum Action {
-    /// Open an item the way the TV's `open_item` does: a list's grid, a channel, an event, a link page, a detail page
-    Open(Item),
+    /// OK on a tile (`list`: the user's list its row is, None: it is not one): a single title plays at once unless
+    /// Indstillinger says to open its page, anything in Se videre plays; else a list's grid, a channel, an event, a
+    /// link page, a detail page (the TV's `open_tile`)
+    OpenIn(Item, Option<UserList>),
+    /// An item's page, a list's grid, a channel ... never playing it (the info panel's "Åbn programside", the player's
+    /// "Gå til programsiden")
+    OpenPage(Item),
+    /// The info panel (right-click, long press, the i key, "MERE")
+    Panel(PanelContent<PanelAct>),
+    /// "Tilføj til Min liste" and "Fjern fra …" (DR is asked on a worker, the answer is a toast)
+    AddToList(Item),
+    RemoveFromList(UserList, Item),
     Push(Box<dyn Screen>),
     Back,
     /// An on-demand title (logged out: the login first, as `playItem`). `playlist`: its season's episodes.
@@ -211,6 +224,15 @@ pub trait Screen {
     }
     /// A click on the thing at (row, col) of its focus model
     fn click(&mut self, row: usize, col: usize, double: bool, env: &mut Env);
+    /// The info panel for the thing at `at` (row, col; None: the thing in focus): right-click, a long press, the i key.
+    /// True when it asked for a panel.
+    fn info(&mut self, _at: Option<(usize, usize)>, _env: &mut Env) -> bool {
+        false
+    }
+    /// What the focus rests on, for fetching its page ahead (opening it is then instant)
+    fn prefetch_item(&self) -> Option<Item> {
+        None
+    }
     /// The mouse is over (row, col): it takes the focus; true when that changed something
     fn hover(&mut self, _row: usize, _col: usize, _env: &mut Env) -> bool {
         false
@@ -260,6 +282,8 @@ pub struct RowState {
     pub items: Vec<Item>,
     pub loaded: bool,
     pub failed: bool,
+    /// The items are the ones stored at the last start (shown at once); DR's are fetched again
+    pub stale: bool,
     job: Pending<(Row, Vec<Item>)>,
 }
 
@@ -268,7 +292,22 @@ impl RowState {
         // A row that came with its items (and no further page to ask) shows at once
         let ready = !row.items.is_empty() && catalog::row_items_url(&row).is_none() && row.source == Source::List;
         let items = if ready { catalog::with_more(&row, row.items.clone()) } else { Vec::new() };
-        RowState { row, items, loaded: ready, failed: false, job: Pending::none() }
+        RowState { row, items, loaded: ready, failed: false, stale: false, job: Pending::none() }
+    }
+
+    /// A row drawn from the tiles stored at the last start; `freshen` makes it fetch DR's again
+    pub fn kept(row: Row, items: Vec<Item>) -> RowState {
+        RowState { row, items, loaded: true, failed: false, stale: true, job: Pending::none() }
+    }
+
+    /// DR's page came again with this row (same id and kind): a row of stored tiles fetches its own again, the others
+    /// keep what they have
+    pub fn freshen(&mut self, row: Row) {
+        self.row = row;
+        if self.stale {
+            self.loaded = false;
+            self.failed = false;
+        }
     }
 
     pub fn load(&mut self, jobs: &Jobs) {
@@ -295,6 +334,7 @@ impl RowState {
                 self.row = row;
                 self.items = items;
                 self.loaded = true;
+                self.stale = false;
                 true
             }
             Some(Err(e)) => {
@@ -315,4 +355,104 @@ impl RowState {
 pub fn progress_of(item: &Item) -> f32 {
     let w = bolli_core::playstate::resume().get(&item.id);
     bolli_core::vod::progress(w.as_ref(), item.duration as f64).unwrap_or(0.0) as f32
+}
+
+/// What OK on a tile does: a single playable title (anything in Se videre) plays at once when Indstillinger says so,
+/// everything else opens its page
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TileRoute {
+    Play,
+    Page,
+}
+
+pub fn tile_route(item: &Item, list: Option<UserList>, ok_plays: bool) -> TileRoute {
+    if ok_plays && catalog::plays_on_ok(item, list) { TileRoute::Play } else { TileRoute::Page }
+}
+
+/// The info panel of a tile as the app shows it (None: not a programme: a channel, a link, "Se alle")
+pub fn tile_panel_content(item: &Item, list: Option<UserList>, open: OpenWith, ok_plays: bool) -> Option<PanelContent<PanelAct>> {
+    hold_content(item, list, tile_open(open, item, list, ok_plays)).map(panel::from_hold)
+}
+
+pub fn tile_panel(item: &Item, list: Option<UserList>, open: OpenWith) -> Option<Action> {
+    tile_panel_content(item, list, open, bolli_core::session::settings().ok_plays()).map(Action::Panel)
+}
+
+/// OK on a programme of channel `index` (the shelf, the guide): a coming one says when it airs, the others play
+pub fn pick(env: &mut Env, index: usize, p: &Programme) {
+    let Some(c) = env.live.state.channels.get(index).cloned() else { return };
+    match pick_programme(index, p, &c, env.now_ms) {
+        Pick::Toast(t) => env.toast(t),
+        Pick::Do(a) => env.act(programme_action(a)),
+    }
+}
+
+/// "MERE": the programme's whole text and what can be done with it, in the info panel
+pub fn more(env: &mut Env, index: usize, p: &Programme) {
+    let Some(c) = env.live.state.channels.get(index).cloned() else { return };
+    let about = more_about(index, p, &c, env.now_ms);
+    env.act(Action::Panel(panel::from_programme(about.into())));
+}
+
+/// What a button of a programme's panel does on the desktop
+pub fn programme_action(a: ProgrammeAction) -> Action {
+    match a {
+        ProgrammeAction::WatchLive(i) => Action::PlayLive(i),
+        ProgrammeAction::PlayOnDemand(item) => Action::PlayVod { item: guide::vod_item(&item), playlist: Vec::new(), from: None },
+        ProgrammeAction::StartOver(s) => Action::PlayVod { item: guide::vod_item(&s.item), playlist: Vec::new(), from: Some(s.from_s as f64) },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bolli_core::live::actions::{ProgrammeItem, StartOver};
+
+    fn item(kind: &str, path: &str) -> Item {
+        Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Deadline".into(), ..Default::default() }
+    }
+
+    #[test]
+    fn ok_plays_a_single_title_and_opens_the_rest() {
+        let ep = item("episode", "/episode/deadline_7");
+        assert_eq!(tile_route(&ep, None, true), TileRoute::Play);
+        // The setting says open the page first
+        assert_eq!(tile_route(&ep, None, false), TileRoute::Page);
+        // A series, a link, "Se alle": never played from a tile
+        for kind in ["show", "season", "link", "channel", "more"] {
+            assert_eq!(tile_route(&item(kind, "/x"), None, true), TileRoute::Page, "{kind}");
+        }
+        let all = Item { list: Some(Box::default()), ..item("program", "/p") };
+        assert_eq!(tile_route(&all, None, true), TileRoute::Page);
+        // Se videre plays anything that can play, but not a series
+        assert_eq!(tile_route(&item("link-ish", "/x"), Some(UserList::Continue), true), TileRoute::Play);
+        assert_eq!(tile_route(&item("show", "/x"), Some(UserList::Continue), true), TileRoute::Page);
+        assert_eq!(tile_route(&item("show", "/x"), Some(UserList::Bookmarks), true), TileRoute::Page);
+    }
+
+    #[test]
+    fn a_tile_panel_follows_the_setting_and_skips_what_is_not_a_programme() {
+        let ep = item("episode", "/episode/deadline_7");
+        let labels = |c: &PanelContent<PanelAct>| c.buttons.iter().map(|b| b.0.clone()).collect::<Vec<_>>();
+        let c = tile_panel_content(&ep, None, OpenWith::Open, true).unwrap();
+        assert_eq!(labels(&c), ["Afspil", "Åbn programside", "Tilføj til Min liste"]);
+        let c = tile_panel_content(&ep, None, OpenWith::Open, false).unwrap();
+        assert_eq!(labels(&c), ["Åbn", "Tilføj til Min liste"]);
+        let c = tile_panel_content(&item("program", "/p/x"), Some(UserList::Bookmarks), OpenWith::Open, true).unwrap();
+        assert_eq!(labels(&c), ["Afspil", "Åbn programside", "Fjern fra Min liste"]);
+        assert!(tile_panel_content(&item("link", "/l"), None, OpenWith::Open, true).is_none());
+        assert!(tile_panel_content(&item("channel", "/kanal/1"), None, OpenWith::Open, true).is_none());
+    }
+
+    #[test]
+    fn a_programmes_buttons_become_the_apps_actions() {
+        assert!(matches!(programme_action(ProgrammeAction::WatchLive(3)), Action::PlayLive(3)));
+        let p = ProgrammeItem { id: "55".into(), kind: "episode", title: "Titel".into(), subtitle: "DR1 · 20:45 – 21:30".into(), path: "/episode/t_55".into(), description: String::new(), duration_s: 2700, image: String::new() };
+        match programme_action(ProgrammeAction::PlayOnDemand(p.clone())) {
+            Action::PlayVod { item, from: None, playlist } => assert_eq!((item.id.as_str(), item.duration, playlist.len()), ("55", 2700, 0)),
+            _ => panic!("on demand plays the programme"),
+        }
+        let s = StartOver { item: p, from_s: 0, logo_url: String::new(), channel_id: "1".into() };
+        assert!(matches!(programme_action(ProgrammeAction::StartOver(s)), Action::PlayVod { from: Some(f), .. } if f == 0.0));
+    }
 }

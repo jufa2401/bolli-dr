@@ -3,8 +3,10 @@
 
 mod app;
 mod cli;
+mod lists;
 mod media;
 mod nav;
+mod panel;
 mod player;
 mod screens;
 mod theme;

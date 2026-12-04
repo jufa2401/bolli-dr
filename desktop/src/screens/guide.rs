@@ -1,20 +1,27 @@
 //! The Tv-guide (src/dr/views/guide.ts, the TV's views/guide.rs): every channel's programmes on a time line, a red
 //! line at now, the window sliding in half hours as the focus moves. Left/Right go along a channel, Up/Down to the
 //! programme of the channel above or below at the same time. Enter: a coming programme says when it airs, one on
-//! now plays the channel, one that is over plays on demand (core's `pick_programme`).
+//! now plays the channel, one that is over plays on demand (core's `pick_programme`). Above the time line: the focused
+//! programme's text and a preview box (the TV's guide preview): once the focus has rested 150 ms the channel plays
+//! small in it when the programme is on now, else its picture shows. A click on the box goes full screen; the i key or
+//! a right-click opens the programme's whole text with its buttons.
 
 use std::sync::Arc;
 
-use bolli_core::api::schedules::{self, Programme};
 use bolli_core::api::catalog::{Images, Item};
+use bolli_core::api::schedules::{self, Programme};
 use bolli_core::danish_time::{MIN_MS, danish_clock};
 use bolli_core::jobs::Pending;
-use bolli_core::live::actions::{Pick, ProgrammeAction, ProgrammeItem, pick_programme};
+use bolli_core::live::actions::ProgrammeItem;
+use bolli_core::live::state::PREVIEW_MS;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, Live, Screen};
+use super::live::{live_now_playing, stream_url, zap_target};
+use super::{Action, Env, Live, Screen, more};
+use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
+use crate::player::{PlayState, VideoRect};
 use crate::theme;
 use crate::ui::Ui;
 
@@ -24,6 +31,24 @@ const PX_PER_MIN: f32 = 5.0;
 const LOGO_W: f32 = 120.0;
 const ROW_H: f32 = 56.0;
 const ROW_GAP: f32 = 6.0;
+/// A pointer sweeping over the cells must not start a stream at every one: it rests this long first
+const HOVER_REST_MS: u64 = 500;
+/// Click target of the preview box (the cells are (row, cell))
+const HIT_BOX: usize = usize::MAX;
+
+/// The preview box in the window (logical px): top right, under the menu
+pub fn preview_box(vw: f32) -> (f32, f32, f32, f32) {
+    let w = (vw * 0.26).clamp(260.0, 416.0);
+    (vw - theme::PAD_F - w, theme::MENU_H_F + 8.0, w, w * 9.0 / 16.0)
+}
+
+/// Whether the focused programme plays in the box: it is on now and its channel is on air
+pub fn wants_preview(live: &Live, row: usize, p: Option<&Programme>, now_ms: i64) -> bool {
+    match (p, live.state.channels.get(row)) {
+        (Some(p), Some(c)) => p.start <= now_ms && now_ms < p.end && live.state.on_air(c, now_ms),
+        _ => false,
+    }
+}
 
 /// The guide's first half hour for a moment: the half hour before the one it falls in
 pub fn origin_for(now_ms: i64) -> i64 {
@@ -76,11 +101,18 @@ pub struct GuideScreen {
     started: bool,
     scroll: ScrollHandle,
     last_vw: f32,
+    /// When the focused programme goes into the box (the app's clock); None when it is settled
+    preview_due: Option<u64>,
+    /// The channel the box was told to play, and the player's state (the picture covers the box until it runs)
+    previewing: Option<usize>,
+    video_state: PlayState,
+    /// The half minute the preview was last checked in (a programme beginning or ending under the focus)
+    checked: i64,
 }
 
 impl GuideScreen {
     pub fn new() -> GuideScreen {
-        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked: false, started: false, scroll: ScrollHandle::new(), last_vw: 0.0 }
+        GuideScreen { row: 0, cell: 0, window: 0, anchor: 0, guides: Vec::new(), asked: false, started: false, scroll: ScrollHandle::new(), last_vw: 0.0, preview_due: None, previewing: None, video_state: PlayState::Loading, checked: 0 }
     }
 
     fn list<'a>(&self, live: &'a Live, row: usize) -> &'a [Programme] {
@@ -108,14 +140,22 @@ impl GuideScreen {
     }
 
     fn pick(&mut self, env: &mut Env) {
-        let Some(c) = env.live.state.channels.get(self.row).cloned() else { return };
         let Some(p) = self.list(env.live, self.row).get(self.cell).cloned() else { return };
-        match pick_programme(self.row, &p, &c, env.now_ms) {
-            Pick::Toast(t) => env.toast(t),
-            Pick::Do(ProgrammeAction::WatchLive(i)) => env.act(Action::PlayLive(i)),
-            Pick::Do(ProgrammeAction::PlayOnDemand(item)) => env.act(Action::PlayVod { item: vod_item(&item), playlist: Vec::new(), from: None }),
-            Pick::Do(ProgrammeAction::StartOver(s)) => env.act(Action::PlayVod { item: vod_item(&s.item), playlist: Vec::new(), from: Some(s.from_s as f64) }),
-        }
+        super::pick(env, self.row, &p);
+    }
+
+    fn pick_and(&mut self, env: &mut Env) -> bool {
+        self.pick(env);
+        true
+    }
+
+    /// The focus moved: the box follows once it rests
+    fn rest(&mut self, mono_ms: u64, wait: u64) {
+        self.preview_due = Some(mono_ms + wait);
+    }
+
+    fn focused_programme(&self, live: &Live) -> Option<Programme> {
+        self.list(live, self.row).get(self.cell).cloned()
     }
 }
 
@@ -126,6 +166,12 @@ impl Screen for GuideScreen {
             self.window = origin_for(env.now_ms);
             self.anchor = env.now_ms;
         }
+        self.rest(env.mono_ms, PREVIEW_MS as u64);
+    }
+
+    fn hide(&mut self, _env: &mut Env) {
+        self.preview_due = None;
+        self.previewing = None;
     }
 
     fn update(&mut self, env: &mut Env) -> bool {
@@ -151,6 +197,36 @@ impl Screen for GuideScreen {
             let row = self.row;
             self.focus_row(env.live, row);
         }
+        // The box: the focused programme plays when it is on now and its channel on air, else the picture shows
+        if self.preview_due.is_some_and(|due| env.mono_ms >= due) && env.live.loaded {
+            self.preview_due = None;
+            let p = self.focused_programme(env.live);
+            if wants_preview(env.live, self.row, p.as_ref(), env.now_ms) {
+                if let Some(c) = env.live.state.channels.get(self.row).cloned() {
+                    if let Err(e) = env.video.tune(&stream_url(&c)) {
+                        eprintln!("bolli-desktop: guide preview {}: {e}", c.title);
+                    }
+                    self.previewing = Some(self.row);
+                }
+            } else {
+                env.video.stop();
+                self.previewing = None;
+            }
+            changed = true;
+        }
+        // Every half minute: a programme began or ended under the focus
+        if env.now_ms / 30_000 != self.checked {
+            self.checked = env.now_ms / 30_000;
+            let p = self.focused_programme(env.live);
+            if self.preview_due.is_none() && env.live.loaded && wants_preview(env.live, self.row, p.as_ref(), env.now_ms) != self.previewing.is_some() {
+                self.rest(env.mono_ms, PREVIEW_MS as u64);
+            }
+        }
+        let state = env.video.state();
+        if state != self.video_state {
+            self.video_state = state;
+            changed = true;
+        }
         changed
     }
 
@@ -167,15 +243,23 @@ impl Screen for GuideScreen {
             Key::Down if self.row + 1 < n => self.focus_row(env.live, self.row + 1),
             Key::Left if self.cell > 0 => self.focus_cell(env.live, self.cell - 1, span),
             Key::Right => self.focus_cell(env.live, self.cell + 1, span),
-            Key::Enter | Key::Space => self.pick(env),
+            Key::Enter | Key::Space => return self.pick_and(env),
             Key::Back | Key::Delete => return false,
             _ => {}
         }
         self.scroll.scroll_to_item(self.row);
+        self.rest(env.mono_ms, PREVIEW_MS as u64);
         true
     }
 
     fn click(&mut self, row: usize, col: usize, _double: bool, env: &mut Env) {
+        // The box: the channel in focus full screen
+        if row == HIT_BOX {
+            if env.live.state.channels.get(self.row).is_some() {
+                env.act(Action::PlayLive(self.row));
+            }
+            return;
+        }
         self.row = row;
         self.cell = col;
         if let Some(p) = self.list(env.live, row).get(col) {
@@ -185,7 +269,7 @@ impl Screen for GuideScreen {
     }
 
     fn hover(&mut self, row: usize, col: usize, env: &mut Env) -> bool {
-        if (self.row, self.cell) == (row, col) {
+        if row == HIT_BOX || (self.row, self.cell) == (row, col) {
             return false;
         }
         self.row = row;
@@ -193,11 +277,77 @@ impl Screen for GuideScreen {
         if let Some(p) = self.list(env.live, row).get(col) {
             self.anchor = p.start.max(self.window);
         }
+        self.rest(env.mono_ms, HOVER_REST_MS);
         true
     }
 
+    /// The programme's whole text and buttons: the i key (the focused one) or a right-click
+    fn info(&mut self, at: Option<(usize, usize)>, env: &mut Env) -> bool {
+        if let Some((r, c)) = at {
+            if r == HIT_BOX {
+                return false;
+            }
+            self.row = r;
+            self.cell = c;
+        }
+        match self.focused_programme(env.live) {
+            Some(p) => {
+                more(env, self.row, &p);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn remote(&mut self, cmd: Remote, env: &mut Env) -> bool {
+        if self.previewing.is_none() {
+            return false;
+        }
+        match cmd {
+            Remote::Play | Remote::Pause | Remote::Toggle => {
+                let play = match cmd {
+                    Remote::Play => true,
+                    Remote::Pause => false,
+                    _ => env.video.state() == PlayState::Paused,
+                };
+                if let Some(p) = env.video.p() {
+                    if play { p.play() } else { p.pause() }
+                }
+                true
+            }
+            // The next and the previous channel on air take the focus, and the box follows
+            Remote::NextTrack | Remote::PreviousTrack => match zap_target(env.live, self.row, if cmd == Remote::NextTrack { 1 } else { -1 }, env.now_ms) {
+                Some(j) => {
+                    self.focus_row(env.live, j);
+                    self.scroll.scroll_to_item(self.row);
+                    self.rest(env.mono_ms, PREVIEW_MS as u64);
+                    true
+                }
+                None => false,
+            },
+            Remote::SkipForward(_) | Remote::SkipBackward(_) => false,
+        }
+    }
+
+    /// The channel in the box is what plays: it is Now Playing
+    fn now_playing(&self, live: &Live, now_ms: i64) -> Option<NowPlaying> {
+        let i = self.previewing?;
+        Some(live_now_playing(live, i, now_ms, self.video_state != PlayState::Paused))
+    }
+
+    fn video_rect(&self, vw: f32, _vh: f32) -> Option<VideoRect> {
+        let (x, y, w, h) = preview_box(vw);
+        Some(VideoRect { x, y, w, h })
+    }
+
     fn tick_ms(&self) -> u64 {
-        if self.guides.is_empty() { 30_000 } else { 200 }
+        if self.preview_due.is_some() {
+            50
+        } else if self.guides.is_empty() {
+            1000
+        } else {
+            200
+        }
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
@@ -268,24 +418,44 @@ impl Screen for GuideScreen {
         }
         let now_x = x_of(ui.now_ms, window);
         let now_line = (now_x >= 0.0 && now_x <= track_w).then(|| div().absolute().top(px(8.0)).bottom_0().left(theme::PAD + px(LOGO_W + now_x)).w(px(2.0)).bg(theme::live_red()));
+        let (_, _, bw, bh) = preview_box(ui.vw);
+        // The box: the video shows through it; the programme's picture (else the channel's) covers it until it runs
+        let running = self.previewing == Some(self.row) && ui.video_state == PlayState::Playing;
+        let still = if running {
+            None
+        } else {
+            let url = focused_programme.as_ref().and_then(|(p, _)| live.state.channels.get(self.row).map(|c| bolli_core::live::state::preview_image(c, Some(p))));
+            url.and_then(|u| ui.image(&u))
+        };
+        let boxed = ui
+            .hit("guide-box", HIT_BOX, 0)
+            .flex_none()
+            .w(px(bw))
+            .h(px(bh))
+            .rounded(px(12.0))
+            .overflow_hidden()
+            .when(!running, |d| d.bg(theme::tile_bg()))
+            .when_some(still, |d, s| d.child(img(s).size_full().object_fit(ObjectFit::Cover)));
         let info = focused_programme.map(|(p, channel)| {
+            let on = p.start <= ui.now_ms && ui.now_ms < p.end;
             div()
-                .px(theme::PAD)
-                .py(px(14.0))
+                .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(format!("{channel}  ·  {}", bolli_core::live::state::programme_when(&p, ui.now_ms))))
-                .child(div().text_size(px(22.0)).font_weight(FontWeight::BOLD).child(p.title.clone()))
-                .child(div().text_size(px(15.0)).text_color(theme::white(0.8)).line_clamp(2).child(p.description.clone()))
+                .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(format!("{channel}{}  ·  {}", if on { "  ·  Nu" } else { "" }, bolli_core::live::state::programme_when(&p, ui.now_ms))))
+                .child(div().text_size(px(26.0)).font_weight(FontWeight::BOLD).line_clamp(2).child(p.title.clone()))
+                .child(div().text_size(px(15.0)).line_height(px(22.0)).text_color(theme::white(0.8)).line_clamp(4).child(p.description.clone()))
+                .child(div().pt(px(4.0)).text_size(px(13.0)).text_color(theme::white(0.4)).child("i eller højreklik: hele teksten"))
         });
         div()
             .size_full()
             .bg(theme::bg())
             .flex()
             .flex_col()
+            .child(div().flex().flex_none().gap(px(28.0)).px(theme::PAD).pt(px(8.0)).pb(px(8.0)).child(div().flex_1().min_w_0().children(info)).child(boxed))
             .child(div().relative().flex_1().min_h_0().flex().flex_col().px(theme::PAD).pt(px(8.0)).child(head).child(rows).when_some(now_line, |d, l| d.child(l)))
-            .when_some(info, |d, i| d.child(i))
             .into_any_element()
     }
 }
@@ -302,9 +472,31 @@ impl GuideScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{HALF_HOUR, origin_for, programme_at, slide};
-    use bolli_core::api::schedules::Programme;
+    use super::{GuideScreen, HALF_HOUR, HIT_BOX, origin_for, preview_box, programme_at, slide, wants_preview};
+    use crate::media::Remote;
+    use crate::nav::Key;
+    use crate::screens::{Action, Env, Live, Screen, Video};
+    use bolli_core::api::schedules::{Channel, Programme};
     use bolli_core::danish_time::HOUR_MS;
+    use bolli_core::jobs::Jobs;
+    use bolli_core::live::state::LiveState;
+    use bolli_core::net::Net;
+
+    const T0: i64 = 1_800_000_000_000;
+    const MIN: i64 = 60_000;
+
+    fn prog(id: &str, start_min: i64, end_min: i64) -> Programme {
+        Programme { id: id.into(), title: id.into(), start: T0 + start_min * MIN, end: T0 + end_min * MIN, start_clock: "20:45".into(), end_clock: "21:30".into(), description: format!("Om {id}"), ..Default::default() }
+    }
+
+    /// DR1: one programme on now, one coming; DR2: one on now; DRTV Ekstra: off air
+    fn rig() -> (Jobs, Live) {
+        let ch = |id: &str, title: &str, off: &str| Channel { id: id.into(), title: title.into(), off_air: off.into(), ..Default::default() };
+        let mut state = LiveState::with(vec![ch("1", "DR1", ""), ch("2", "DR2", ""), ch("3", "DRTV Ekstra", "Intet nu")], Default::default());
+        state.schedules.insert("1".into(), vec![prog("n", -5, 25), prog("c", 25, 60)]);
+        state.schedules.insert("2".into(), vec![prog("n2", -10, 20)]);
+        (Jobs::new(Net::new(), 0), Live { state, loaded: true, ..Default::default() })
+    }
 
     fn p(start_min: i64, end_min: i64) -> Programme {
         Programme { start: start_min * 60_000, end: end_min * 60_000, ..Default::default() }
@@ -335,5 +527,88 @@ mod tests {
         assert_eq!(slide(HOUR_MS, span, &p(0, 20)), 0);
         // In the window: stays
         assert_eq!(slide(0, span, &p(30, 60)), 0);
+    }
+
+    #[test]
+    fn the_box_plays_a_programme_that_is_on_now_on_a_channel_on_air() {
+        let (_, live) = rig();
+        let on = prog("n", -5, 25);
+        assert!(wants_preview(&live, 0, Some(&on), T0));
+        assert!(!wants_preview(&live, 0, Some(&prog("c", 25, 60)), T0), "coming: the picture only");
+        assert!(!wants_preview(&live, 0, Some(&prog("o", -90, -30)), T0), "over: the picture only");
+        assert!(!wants_preview(&live, 2, Some(&on), T0), "the channel is off air");
+        assert!(!wants_preview(&live, 0, None, T0));
+        assert!(!wants_preview(&live, 9, Some(&on), T0));
+    }
+
+    #[test]
+    fn the_box_sits_top_right_under_the_menu() {
+        let (x, y, w, h) = preview_box(1280.0);
+        assert!((x + w - (1280.0 - 56.0)).abs() < 0.01 && y == 72.0);
+        assert!((h - w * 9.0 / 16.0).abs() < 0.01);
+        assert_eq!(preview_box(4000.0).2, 416.0, "no bigger than the TV's");
+        assert_eq!(preview_box(600.0).2, 260.0);
+    }
+
+    #[test]
+    fn the_box_follows_the_focus_once_it_rests_and_stops_on_a_coming_programme() {
+        let (jobs, mut live) = rig();
+        let mut video = Video::default();
+        let mut s = GuideScreen::new();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: T0, mono_ms: 0 };
+        s.show(&mut env);
+        s.update(&mut env);
+        assert_eq!((s.row, s.cell), (0, 0));
+        env.mono_ms = 149;
+        s.update(&mut env);
+        assert_eq!(s.previewing, None, "not before the focus has rested");
+        env.mono_ms = 150;
+        s.update(&mut env);
+        assert_eq!(s.previewing, Some(0), "DR1's programme is on now");
+        // Right: the coming programme, which has no picture to play
+        assert!(s.key(Key::Right, &mut env));
+        env.mono_ms = 400;
+        s.update(&mut env);
+        assert_eq!(s.previewing, None);
+        // Down: DR2's programme on now plays again
+        assert!(s.key(Key::Left, &mut env));
+        assert!(s.key(Key::Down, &mut env));
+        env.mono_ms = 700;
+        s.update(&mut env);
+        assert_eq!(s.previewing, Some(1));
+    }
+
+    #[test]
+    fn the_box_the_i_key_and_the_media_keys() {
+        let (jobs, mut live) = rig();
+        let mut video = Video::default();
+        let mut s = GuideScreen::new();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: T0, mono_ms: 0 };
+        s.show(&mut env);
+        s.update(&mut env);
+        // Nothing in the box yet: no Now Playing, the media keys are not used
+        assert_eq!(s.now_playing(env.live, T0), None);
+        assert!(!s.remote(Remote::NextTrack, &mut env));
+        env.mono_ms = 150;
+        s.update(&mut env);
+        let np = s.now_playing(env.live, T0).unwrap();
+        assert_eq!((np.title.as_str(), np.programme.as_str(), np.live, np.has_next), ("n", "DR1", true, true));
+        // A click on the box: the channel in focus full screen
+        s.click(HIT_BOX, 0, false, &mut env);
+        assert!(matches!(env.actions.pop(), Some(Action::PlayLive(0))));
+        // i: the focused programme's text, with Se live
+        assert!(s.info(None, &mut env));
+        match env.actions.pop() {
+            Some(Action::Panel(c)) => assert_eq!((c.title.as_str(), c.text.as_str(), c.buttons[0].0.as_str()), ("n", "Om n", "Se live")),
+            _ => panic!("the programme's panel"),
+        }
+        // Next track: DR2 takes the focus (DRTV Ekstra is off air); previous: DR1 again
+        assert!(s.remote(Remote::NextTrack, &mut env));
+        assert_eq!(s.row, 1);
+        assert!(s.remote(Remote::PreviousTrack, &mut env));
+        assert_eq!(s.row, 0);
+        // Hiding stops the box's claim
+        s.hide(&mut env);
+        assert_eq!(s.now_playing(env.live, T0), None);
     }
 }

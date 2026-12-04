@@ -9,11 +9,12 @@ use std::time::{Duration, Instant};
 
 use bolli_core::api::account::PersonalEvent;
 use bolli_core::api::auth::{KeepAlive, text};
-use bolli_core::api::catalog::{self, Item};
+use bolli_core::api::catalog::{self, Item, UserList};
 use bolli_core::danish_time;
-use bolli_core::jobs::Jobs;
+use bolli_core::jobs::{Jobs, Pending};
 use bolli_core::live::state::EVENT_EARLY_MS;
 use bolli_core::net::Net;
+use bolli_core::prefetch::{self, PrefetchSoon, Target};
 use bolli_core::settings::LivePage;
 use bolli_core::{playstate, session};
 use futures::StreamExt;
@@ -22,11 +23,13 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::cli::Options;
+use crate::lists::{self, ListJob};
 use crate::media::{self, MediaSession};
 use crate::nav::{Key, Section};
+use crate::panel::{self, PanelKey, PanelState};
 use crate::player;
 use crate::screens::account::AccountScreen;
-use crate::screens::detail::DetailScreen;
+use crate::screens::detail::{DetailScreen, backdrop_url};
 use crate::screens::grid::GridScreen;
 use crate::screens::guide::GuideScreen;
 use crate::screens::live::{LivePlayerScreen, LiveScreen};
@@ -34,18 +37,22 @@ use crate::screens::page::PageScreen;
 use crate::screens::player::VodScreen;
 use crate::screens::search::{SearchScreen, searcher};
 use crate::screens::settings::SettingsScreen;
-use crate::screens::{Action, Env, Live, Screen, Video};
+use crate::screens::{Action, Env, Live, Screen, TileRoute, Video, tile_route};
 use crate::theme;
 use crate::ui::{Images, Ui, Wake};
 
 /// Hover is ignored this long after a key (rows scrolling under a resting pointer must not steal the focus)
 const HOVER_AFTER_KEY_MS: u64 = 400;
 const TOAST_MS: u64 = 3500;
+/// A press held this long on a tile is the right-click (the info panel)
+const LONG_PRESS_MS: u64 = 500;
 
 /// The section's own screen
 fn section_screen(s: Section) -> Box<dyn Screen> {
     match s {
-        Section::Forside | Section::Kategorier | Section::Born => Box::new(PageScreen::new(s.page_path().unwrap_or("/"))),
+        // Forside is kept for the next start and drawn at once then (page.ts `keep`)
+        Section::Forside => Box::new(PageScreen::new("/").keeping(bolli_core::api::store::keys::FORSIDE)),
+        Section::Kategorier | Section::Born => Box::new(PageScreen::new(s.page_path().unwrap_or("/"))),
         // Live-siden: the channel list or the Tv-guide
         Section::Live => match session::settings().live_page() {
             LivePage::Guide => Box::new(GuideScreen::new()),
@@ -100,6 +107,19 @@ pub struct BolliApp {
     cursor_hidden: bool,
     /// The system's media keys and Now Playing
     media: MediaSession,
+    /// The info panel in front of the screen (right-click, long press, the i key, MERE)
+    panel: Option<PanelState>,
+    /// Min liste changes DR is answering, and a press waiting to be long enough
+    list_jobs: Vec<Pending<String>>,
+    press: Option<(usize, usize, u64)>,
+    /// A long press opened a panel: the click that ends it is not a click
+    suppress_click: bool,
+    /// The tile the focus rests on has its page fetched ahead (`prefetch_seen`: what was last noted)
+    prefetch: PrefetchSoon,
+    prefetch_seen: Option<String>,
+    ahead: Pending<Option<String>>,
+    /// The window's width at the last frame (the backdrop is asked for at the size the page will draw it)
+    vw: f32,
     _tasks: Vec<Task<()>>,
 }
 
@@ -162,6 +182,14 @@ impl BolliApp {
             opts,
             last_mouse: None,
             cursor_hidden: false,
+            panel: None,
+            list_jobs: Vec::new(),
+            press: None,
+            suppress_click: false,
+            prefetch: PrefetchSoon::default(),
+            prefetch_seen: None,
+            ahead: Pending::none(),
+            vw: 1280.0,
             _tasks: Vec::new(),
         };
         app.switch_section(section, window, cx);
@@ -188,8 +216,11 @@ impl BolliApp {
 
     fn tick_ms(&self) -> u64 {
         let mut ms = self.top().map_or(1000, |s| s.tick_ms()).min(1000);
-        if self.toast.is_some() {
+        if self.toast.is_some() || self.prefetch_seen.is_some() {
             ms = ms.min(250);
+        }
+        if self.press.is_some() {
+            ms = ms.min(100);
         }
         ms.max(16)
     }
@@ -232,7 +263,22 @@ impl BolliApp {
 
     fn apply(&mut self, a: Action, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
         match a {
-            Action::Open(item) => self.open_item(item),
+            Action::OpenIn(item, list) => self.open_tile(item, list),
+            Action::OpenPage(item) => self.open_item(item),
+            Action::Panel(content) => {
+                self.panel = Some(PanelState::new(content));
+                Vec::new()
+            }
+            Action::AddToList(item) => {
+                let job = lists::add(&self.jobs, &item);
+                self.list_job(job);
+                Vec::new()
+            }
+            Action::RemoveFromList(list, item) => {
+                let job = lists::remove(&self.jobs, list, &item);
+                self.list_job(job);
+                Vec::new()
+            }
             Action::Push(s) => self.push(s),
             Action::Back => self.back(window, cx),
             Action::PlayVod { item, playlist, from } => {
@@ -260,6 +306,22 @@ impl BolliApp {
                 self.roots[Section::Live.index()] = None;
                 Vec::new()
             }
+        }
+    }
+
+    /// OK on a tile (`list`: the user's list its row is, if any): a single title, or anything in Se videre, plays at once
+    /// unless Indstillinger › "OK på et afsnit" says to open the page first; everything else opens
+    fn open_tile(&mut self, item: Item, list: Option<UserList>) -> Vec<Action> {
+        match tile_route(&item, list, session::settings().ok_plays()) {
+            TileRoute::Play => vec![Action::PlayVod { item, playlist: Vec::new(), from: None }],
+            TileRoute::Page => self.open_item(item),
+        }
+    }
+
+    fn list_job(&mut self, job: ListJob) {
+        match job {
+            ListJob::Toast(t) => self.show_toast(&t),
+            ListJob::Run(p) => self.list_jobs.push(p),
         }
     }
 
@@ -437,6 +499,31 @@ impl BolliApp {
         if self.login_ended.swap(false, Ordering::SeqCst) {
             self.show_toast(text::ENDED);
         }
+        // DR's answers to Tilføj til / Fjern fra Min liste
+        for job in &mut self.list_jobs {
+            if let Some(answer) = job.poll() {
+                let t = answer.unwrap_or_else(|e| e);
+                if !t.is_empty() {
+                    self.toast = Some((t, self.started.elapsed().as_millis() as u64 + TOAST_MS));
+                    changed = true;
+                }
+            }
+        }
+        self.list_jobs.retain(|j| j.waiting());
+        // A press held on a tile is the right-click
+        if let Some((row, col, at)) = self.press
+            && self.mono().saturating_sub(at) >= LONG_PRESS_MS
+        {
+            self.press = None;
+            let (used, more) = self.with_top(|s, env| s.info(Some((row, col)), env));
+            if used == Some(true) {
+                self.suppress_click = true;
+                self.menu_focused = false;
+                changed = true;
+                actions.extend(more);
+            }
+        }
+        self.prefetching();
         // The media keys, AirPods, Control Center: to the screen in front
         for cmd in media::drain() {
             let (used, more) = self.with_top(|s, env| s.remote(cmd, env));
@@ -485,6 +572,35 @@ impl BolliApp {
         }
     }
 
+    /// Once the focus has rested on a tile: its page is fetched into the cache (opening it is then instant), and the
+    /// page's backdrop picture is asked for when there is memory for it (main.ts `onPageAhead`)
+    fn prefetching(&mut self) {
+        let item = if self.menu_focused || self.panel.is_some() { None } else { self.top().and_then(|s| s.prefetch_item()) };
+        let seen = item.as_ref().map(|i| format!("{}|{}", i.id, i.path));
+        let now = self.mono();
+        if seen != self.prefetch_seen {
+            self.prefetch.soon(item.as_ref(), now);
+            self.prefetch_seen = seen;
+        }
+        if let Some(target) = self.prefetch.poll(now)
+            && !self.ahead.waiting()
+        {
+            let vw = self.vw;
+            self.ahead = self.jobs.run(move |net: &Net| match target {
+                Target::Page(path) => Ok(catalog::get_page(net, &path).ok().and_then(|p| p.item).map(|it| backdrop_url(&it, vw)).filter(|u| !u.is_empty())),
+                Target::List(row) => Ok(catalog::get_list_page(net, *row, 1).ok().and(None)),
+            });
+        }
+        if let Some(Ok(Some(url))) = self.ahead.poll() {
+            let available = prefetch::memory_available_kb();
+            if prefetch::memory_ok(available) {
+                let _ = self.images.get(&url);
+            } else {
+                eprintln!("bolli-desktop: prefetch: no backdrop ({available:?} kB available)");
+            }
+        }
+    }
+
     /// The command line's --play / --open / --play-path, once their data is here
     fn startup_actions(&mut self, actions: &mut Vec<Action>) {
         if let Some(path) = self.startup.open.take() {
@@ -525,6 +641,20 @@ impl BolliApp {
             return;
         }
         self.last_key_ms = self.mono();
+        // The info panel takes every key while it is open (the screen under it waits)
+        if self.panel.is_some() {
+            let result = if name == "i" { Some(PanelKey::Closed) } else { Key::from_name(name).and_then(|k| self.panel.as_mut().map(|p| p.key(k))) };
+            match result {
+                Some(PanelKey::Closed) => self.panel = None,
+                Some(PanelKey::Press(act)) => {
+                    self.panel = None;
+                    self.act(vec![panel::into_action(act)], window, cx);
+                }
+                Some(PanelKey::Used) | None => {}
+            }
+            cx.notify();
+            return;
+        }
         let full = self.top().is_some_and(|s| s.full_screen());
         if full && name == "f" {
             window.toggle_fullscreen();
@@ -542,6 +672,14 @@ impl BolliApp {
                 self.act(actions, window, cx);
                 return;
             }
+        }
+        // i: the info panel of what is in focus (Søg types it)
+        if name == "i" && !ks.modifiers.control && !ks.modifiers.alt && !self.menu_focused {
+            let (used, actions) = self.with_top(|s, env| s.info(None, env));
+            if used == Some(true) {
+                self.act(actions, window, cx);
+            }
+            return;
         }
         let Some(key) = Key::from_name(name) else { return };
         if self.menu_focused && self.stack.is_empty() {
@@ -583,9 +721,53 @@ impl BolliApp {
 
     /// A click on (row, col) of the screen in front
     pub fn click(&mut self, row: usize, col: usize, double: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // The mouse-up of a long press that opened the panel is not a click
+        if std::mem::take(&mut self.suppress_click) {
+            return;
+        }
         self.menu_focused = false;
         let (_, actions) = self.with_top(|s, env| s.click(row, col, double, env));
         self.act(actions, window, cx);
+    }
+
+    /// A right-click on the thing at (row, col): its info panel
+    pub fn info_at(&mut self, row: usize, col: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (used, actions) = self.with_top(|s, env| s.info(Some((row, col)), env));
+        if used == Some(true) {
+            self.menu_focused = false;
+            self.act(actions, window, cx);
+        }
+    }
+
+    /// The left button went down on (row, col): held long enough it is a right-click
+    pub fn press_start(&mut self, row: usize, col: usize) {
+        self.suppress_click = false;
+        self.press = Some((row, col, self.mono()));
+    }
+
+    pub fn press_end(&mut self) {
+        self.press = None;
+    }
+
+    /// A button of the info panel was clicked
+    pub fn panel_press(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let act = self.panel.as_ref().and_then(|p| p.button(i));
+        self.panel = None;
+        if let Some(a) = act {
+            self.act(vec![panel::into_action(a)], window, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn panel_hover(&mut self, i: usize, cx: &mut Context<Self>) {
+        if self.panel.as_mut().is_some_and(|p| p.hover(i)) {
+            cx.notify();
+        }
+    }
+
+    pub fn panel_close(&mut self, cx: &mut Context<Self>) {
+        self.panel = None;
+        cx.notify();
     }
 
     pub fn hover(&mut self, row: usize, col: usize, cx: &mut Context<Self>) {
@@ -692,6 +874,7 @@ impl Render for BolliApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
+        self.vw = vw;
         self.images.next_frame();
         let full = self.top().is_some_and(|s| s.full_screen());
         let rect = self.top().and_then(|s| s.video_rect(vw, vh));
@@ -720,6 +903,7 @@ impl Render for BolliApp {
             }
         };
         let toast = self.toast.as_ref().map(|(t, _)| t.clone());
+        let panel = self.panel.as_ref().map(|p| p.render(&mut self.images, cx));
         div()
             .id("bolli")
             .size_full()
@@ -734,6 +918,7 @@ impl Render for BolliApp {
             .flex_col()
             .when_some(bar, |d, b| d.child(b))
             .child(div().flex_1().min_h_0().child(body))
+            .when_some(panel, |d, p| d.child(p))
             .when_some(toast, |d, t| {
                 d.child(
                     div().absolute().bottom(px(48.0)).left_0().right_0().flex().justify_center().child(

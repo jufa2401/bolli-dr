@@ -54,6 +54,7 @@ impl MacMedia {
             add(&commands.pauseCommand(), |_| Remote::Pause);
             add(&commands.togglePlayPauseCommand(), |_| Remote::Toggle);
             add(&commands.nextTrackCommand(), |_| Remote::NextTrack);
+            add(&commands.previousTrackCommand(), |_| Remote::PreviousTrack);
             let fwd = commands.skipForwardCommand();
             let back = commands.skipBackwardCommand();
             let interval = NSNumber::new_f64(SKIP_S);
@@ -64,11 +65,11 @@ impl MacMedia {
             add(&back, |ev| Remote::SkipBackward(skip_interval(ev)));
         }
         let m = MacMedia { commands, _targets: targets, artwork: RefCell::new(None) };
-        m.enable(false, false, false);
+        m.enable(false, false, false, false);
         Some(m)
     }
 
-    fn enable(&self, on: bool, skip: bool, next: bool) {
+    fn enable(&self, on: bool, skip: bool, next: bool, prev: bool) {
         let c = &self.commands;
         unsafe {
             c.playCommand().setEnabled(on);
@@ -77,7 +78,7 @@ impl MacMedia {
             c.skipForwardCommand().setEnabled(on && skip);
             c.skipBackwardCommand().setEnabled(on && skip);
             c.nextTrackCommand().setEnabled(on && next);
-            c.previousTrackCommand().setEnabled(false);
+            c.previousTrackCommand().setEnabled(on && prev);
         }
     }
 
@@ -122,7 +123,7 @@ impl MacMedia {
             center.setNowPlayingInfo(Some(&info));
             center.setPlaybackState(if np.playing { MPNowPlayingPlaybackState::Playing } else { MPNowPlayingPlaybackState::Paused });
         }
-        self.enable(true, np.can_skip, np.has_next);
+        self.enable(true, np.can_skip, np.has_next, np.has_prev);
     }
 
     pub fn clear(&self) {
@@ -132,6 +133,6 @@ impl MacMedia {
             center.setPlaybackState(MPNowPlayingPlaybackState::Stopped);
         }
         *self.artwork.borrow_mut() = None;
-        self.enable(false, false, false);
+        self.enable(false, false, false, false);
     }
 }
