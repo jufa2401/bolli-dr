@@ -35,6 +35,17 @@ const IMAGES_KEEP: usize = 380;
 /// A picture whose download failed is asked for again after 2, 4, 8, 16 s (a laptop waking or changing network)
 const IMAGE_TRIES: u32 = 5;
 
+/// The pictures to drop before the next frame: the least recently drawn, down to `IMAGES_KEEP`, never one the
+/// last frame (`last`) drew
+fn evictable<T>(map: &HashMap<String, (T, u64)>, last: u64) -> Vec<String> {
+    if map.len() <= IMAGES_MAX {
+        return Vec::new();
+    }
+    let mut stale: Vec<(u64, &String)> = map.iter().filter(|(_, (_, used))| *used < last).map(|(k, (_, used))| (*used, k)).collect();
+    stale.sort();
+    stale.into_iter().take(map.len() - IMAGES_KEEP).map(|(_, k)| k.clone()).collect()
+}
+
 /// When a failed picture may be asked for again (`tries` failures so far)
 fn retry_after(tries: u32) -> Option<Duration> {
     (tries < IMAGE_TRIES).then(|| Duration::from_secs(1u64 << tries.min(4)))
@@ -131,15 +142,13 @@ impl Images {
         self.failed.values().filter_map(|(_, at)| *at).map(|at| at.saturating_duration_since(now)).min()
     }
 
-    /// A frame was drawn: pictures not drawn for longest go when there are too many
+    /// A frame is about to be drawn: when there are too many pictures, the ones not drawn for longest go. A picture
+    /// the last frame drew never goes: dropping one that is on screen made it download again, which pushed another
+    /// out, and rows of artwork blinked off and on (a page asks for more pictures than `IMAGES_MAX`)
     pub fn next_frame(&mut self) {
+        let last = self.frame;
         self.frame += 1;
-        if self.map.len() <= IMAGES_MAX {
-            return;
-        }
-        let mut ages: Vec<(u64, String)> = self.map.iter().map(|(k, (_, used))| (*used, k.clone())).collect();
-        ages.sort();
-        for (_, url) in ages.into_iter().take(self.map.len() - IMAGES_KEEP) {
+        for url in evictable(&self.map, last) {
             self.map.remove(&url);
             self.requested.remove(&url);
         }
@@ -160,6 +169,9 @@ pub struct Ui<'a, 'b> {
     pub live: &'a Live,
     /// The video player's state (a live preview shows its picture until the video runs)
     pub video_state: PlayState,
+    /// Tiles drawn now ask for their pictures (false for rows a screen knows are far from view: a page of 30+
+    /// rows would otherwise ask for hundreds at once)
+    pub art: bool,
 }
 
 impl Ui<'_, '_> {
@@ -250,7 +262,7 @@ pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, 
     }
     let (w, h) = tile_size(kind);
     let url = art_url(item, kind);
-    let image = ui.image(&url);
+    let image = if ui.art { ui.image(&url) } else { None };
     // "Se alle" carries its text on the picture; category cards have their name in the artwork already
     let on_card = item.kind == "more";
     let no_title = on_card || kind == RowKind::Category;
@@ -393,5 +405,21 @@ mod image_retry_tests {
             waits,
             [Some(Duration::from_secs(2)), Some(Duration::from_secs(4)), Some(Duration::from_secs(8)), Some(Duration::from_secs(16)), None]
         );
+    }
+
+    #[test]
+    fn pictures_the_last_frame_drew_are_never_dropped() {
+        use super::{evictable, IMAGES_KEEP, IMAGES_MAX};
+        use std::collections::HashMap;
+        // A page drew IMAGES_MAX + 100 pictures in the last frame (10): none may go, or they blink
+        let mut map: HashMap<String, ((), u64)> = (0..IMAGES_MAX + 100).map(|i| (format!("u{i}"), ((), 10))).collect();
+        assert!(evictable(&map, 10).is_empty());
+        // 150 more drawn earlier (frames 0..149): those go first, oldest first, down to IMAGES_KEEP at most
+        for i in 0..150u64 {
+            map.insert(format!("old{i}"), ((), i % 5));
+        }
+        let gone = evictable(&map, 10);
+        assert_eq!(gone.len(), 150, "only the old ones, though the map stays above IMAGES_KEEP ({IMAGES_KEEP})");
+        assert!(gone.iter().all(|u| u.starts_with("old")));
     }
 }

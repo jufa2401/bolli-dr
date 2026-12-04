@@ -969,7 +969,7 @@ impl Render for JustinDrApp {
                 Some(s) => Some(s),
                 None => self.roots[self.section.index()].as_mut(),
             };
-            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state, art: true };
             match top {
                 Some(s) => s.render(&mut ui),
                 None => div().into_any_element(),

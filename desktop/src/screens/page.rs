@@ -339,7 +339,9 @@ impl Screen for PageScreen {
             page = page.child(ui::note(s.clone()));
         }
         let (fr, fc) = self.focus.get();
+        let near = rows_near_view(self.page_scroll.top_item(), self.page_scroll.bottom_item(), fr);
         for i in 0..self.rows.len() {
+            ui.art = near.contains(&i);
             let scroll = self.scrolls.get(i);
             let r = &self.rows[i];
             if r.items.is_empty() {
@@ -351,14 +353,26 @@ impl Screen for PageScreen {
             let title = if r.kind() == RowKind::Hero { "" } else { r.row.title.as_str() };
             page = page.child(ui::strip(ui, title, &r.items, r.kind(), i, (fr == i).then_some(fc), &scroll, "pg"));
         }
+        ui.art = true;
         div().size_full().bg(theme::bg()).child(page).into_any_element()
     }
+}
+
+/// The rows whose tiles ask for their pictures: the ones on screen (the page's scroll knows them after its first
+/// layout), two either side, and the focused row's neighbourhood (keys move the focus before the page scrolls)
+fn rows_near_view(top: usize, bottom: usize, focused: usize) -> std::ops::RangeInclusive<usize> {
+    const MARGIN: usize = 2;
+    let (top, bottom) = if bottom < top { (top, top) } else { (top, bottom) };
+    let lo = top.min(focused).saturating_sub(MARGIN);
+    let hi = bottom.max(focused + 3) + MARGIN;
+    lo..=hi
 }
 
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::PageScreen;
+    use super::rows_near_view;
     use crate::screens::Screen;
     use justin_dr_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
     use justin_dr_core::api::kept::{KEEP_ROWS, Kept};
@@ -453,5 +467,15 @@ mod tests {
         let (r, it) = s.focused().unwrap();
         assert_eq!((r.row.list, it.id.as_str()), (Some(UserList::Continue), "cw1"));
         assert_eq!(s.prefetch_item().unwrap().id, "cw1");
+    }
+
+    #[test]
+    fn only_rows_near_the_view_ask_for_pictures() {
+        // Before the first layout the scroll knows nothing: the top rows and the focus
+        assert_eq!(rows_near_view(0, 0, 0), 0..=5);
+        // Rows 6..9 on screen: two either side
+        assert_eq!(rows_near_view(6, 9, 7), 4..=12);
+        // Keys moved the focus below the screen: its rows load too
+        assert_eq!(rows_near_view(6, 9, 14), 4..=19);
     }
 }
