@@ -15,7 +15,7 @@ use gpui_kit::*;
 /// The app's id: the macOS bundle id and data directory, the Wayland app_id
 pub const APP_ID: &str = "org.bolli.dr.desktop";
 
-gpui_kit::actions!(bolli, [Quit, ToggleFullScreen, Minimize, Hide, HideOthers, ShowAll]);
+gpui_kit::actions!(bolli, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
 
 /// The menu bar (the app menu is titled by the bundle's name, "Bolli DR") and its key bindings. ⌃⌘F is the Mac's
 /// full-screen key; ⌘F stays as the app's old one (the first binding is the one the menu shows).
@@ -29,6 +29,13 @@ fn set_up_menus(cx: &mut App) {
         cx.defer(|cx| {
             if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
                 let _ = w.update(cx, |_, window, _| window.toggle_fullscreen());
+            }
+        })
+    });
+    cx.on_action(|_: &TogglePip, cx| {
+        cx.defer(|cx| {
+            if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::BolliApp>()) {
+                let _ = w.update(cx, |app, _, cx| app.toggle_pip(cx));
             }
         })
     });
@@ -57,7 +64,12 @@ fn set_up_menus(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("Afslut Bolli DR", Quit),
         ]),
-        Menu::new("Vindue").items([MenuItem::action("Minimer", Minimize), MenuItem::separator(), MenuItem::action("Fuld skærm til/fra", ToggleFullScreen)]),
+        Menu::new("Vindue").items([
+            MenuItem::action("Minimer", Minimize),
+            MenuItem::separator(),
+            MenuItem::action("Fuld skærm til/fra", ToggleFullScreen),
+            MenuItem::action("Billede i billede", TogglePip),
+        ]),
     ]);
 }
 

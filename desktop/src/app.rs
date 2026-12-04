@@ -24,7 +24,7 @@ use gpui_kit::*;
 use crate::cli::Options;
 use crate::media::{self, MediaSession};
 use crate::nav::{Key, Section};
-use crate::player;
+use crate::player::{self, PipEvent, PlayState, PlayerEvent};
 use crate::screens::account::AccountScreen;
 use crate::screens::detail::DetailScreen;
 use crate::screens::grid::GridScreen;
@@ -71,6 +71,8 @@ struct Startup {
     play_channel: Option<String>,
     open: Option<String>,
     play_path: Option<String>,
+    fullscreen: bool,
+    pip: bool,
 }
 
 pub struct BolliApp {
@@ -138,7 +140,7 @@ impl BolliApp {
             }
         }
         let section = opts.section;
-        let startup = Startup { play_channel: opts.play.clone(), open: opts.open.clone(), play_path: opts.play_path.clone() };
+        let startup = Startup { play_channel: opts.play.clone(), open: opts.open.clone(), play_path: opts.play_path.clone(), fullscreen: opts.fullscreen, pip: opts.pip };
         let mut app = BolliApp {
             focus,
             jobs,
@@ -410,10 +412,33 @@ impl BolliApp {
                 Err(e) => eprintln!("bolli-desktop: no video player: {e}"),
             }
         }
+        let mut pip_events = Vec::new();
         if let Some(p) = self.video.player.as_mut() {
             for ev in p.poll_events() {
                 eprintln!("bolli-desktop: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
+                if let PlayerEvent::Pip(e) = ev {
+                    pip_events.push(e);
+                }
             }
+        }
+        for e in pip_events {
+            match e {
+                PipEvent::Failed(why) => self.show_toast(&why),
+                // The player has shown the window again; GPUI's window is the active one
+                PipEvent::Restored => window.activate_window(),
+                PipEvent::Started | PipEvent::Stopped => {}
+            }
+            changed = true;
+        }
+        if self.startup.fullscreen {
+            self.startup.fullscreen = false;
+            if !window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
+        }
+        if self.startup.pip && self.video.url.is_some() && self.video.state() == PlayState::Playing {
+            self.startup.pip = false;
+            self.toggle_pip(cx);
         }
         changed |= self.images.drain();
         let now_ms = danish_time::now_ms();
@@ -503,6 +528,21 @@ impl BolliApp {
         }
     }
 
+    /// Picture in picture on or off (Vindue › Billede i billede, P in a player)
+    pub fn toggle_pip(&mut self, cx: &mut Context<Self>) {
+        match self.video.p() {
+            Some(p) => {
+                let on = !p.pip_active();
+                eprintln!("bolli-desktop: picture in picture {}", if on { "on" } else { "off" });
+                if let Err(e) = p.set_pip(on) {
+                    self.show_toast(&e);
+                }
+            }
+            None => self.show_toast("Billede i billede virker, når der afspilles noget."),
+        }
+        cx.notify();
+    }
+
     fn print_stats(&self) {
         if let (Some(p), Some(url)) = (&self.video.player, &self.video.url) {
             eprintln!(
@@ -528,6 +568,10 @@ impl BolliApp {
         let full = self.top().is_some_and(|s| s.full_screen());
         if full && name == "f" {
             window.toggle_fullscreen();
+            return;
+        }
+        if full && name == "p" {
+            self.toggle_pip(cx);
             return;
         }
         // Typed text first (Søg; the live player's 1-4), unless it is a navigation key
