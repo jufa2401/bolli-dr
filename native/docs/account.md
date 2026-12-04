@@ -31,6 +31,10 @@ app's, stored as `justindr.v1.<key>` in one JSON file, written atomically (temp 
 save-on-change.
 
 Data dir (`store::data_dir()`): `$JUSTIN_DR_DATA_DIR`, else `$HOME/.local/share/justin-dr-native`, else the temp dir.
+The app was Bolli DR (`org.bolli.dr.native`) before: when that dir has no `store.json` and
+`$HOME/.local/share/bolli-dr-native/store.json` exists, everything there is copied over (old dir left in place;
+`src/datadir.rs`, `store::adopt_legacy_dir`), and the store's `bolli.v1.*` keys are renamed `justindr.v1.*` when it
+opens. The TV's login is plain JSON in that file, so it comes along: no new login after the rename.
 **TODO(TV), unverified:** that `$HOME` (root's `/home/root`) is writable and persists across app restart and TV
 reboot; if not, `/media/developer/org.justin.dr.native-data` is the alternative. Do not use the app's install dir.
 

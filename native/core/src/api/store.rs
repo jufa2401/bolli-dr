@@ -1,7 +1,7 @@
 //! Persistent key/value JSON store: the web app's versioned localStorage (src/core/store.ts) as one file.
 //!
 //! Keys are the web app's: `justindr.v1.<key>` (the prefix is the store's version; a change of format bumps it and
-//! the old entries are left alone). The file is one JSON object of those full keys, i.e. a dump of the web
+//! the old entries are left alone). The app was Bolli DR before: its `bolli.v1.<key>` entries are renamed at open. The file is one JSON object of those full keys, i.e. a dump of the web
 //! app's localStorage. Like store.ts it never fails: a missing, unreadable or corrupt file is an empty store
 //! (a corrupt one is kept aside as `<file>.corrupt`), a failed write only means the next start has no cache.
 //! Writes are atomic: a temp file in the same directory, flushed to disk, then renamed over the file.
@@ -18,6 +18,9 @@ use serde_json::Value;
 
 /// store.ts's PREFIX
 pub const PREFIX: &str = "justindr.v1.";
+/// The prefix while the app was called Bolli DR: such keys are read under PREFIX (renamed when the file is opened,
+/// and the file written back with the new names)
+pub const LEGACY_PREFIX: &str = "bolli.v1.";
 pub const APP_ID: &str = "org.justin.dr.native";
 
 /// Keys the web app keeps (store.ts `load`/`save` callers), for the other modules
@@ -114,11 +117,18 @@ impl Store {
         Store { path: None, map: Mutex::new(BTreeMap::new()), write_error: Mutex::new(None), sealed: Mutex::new(None) }
     }
 
-    /// Opens (and reads) the store file; never fails
+    /// Opens (and reads) the store file; never fails. Bolli DR's keys (LEGACY_PREFIX) are renamed to PREFIX and the
+    /// file written back at once; a key already there under PREFIX wins over its old copy.
     pub fn open(path: impl Into<PathBuf>) -> Store {
         let path = path.into();
-        let map = read_file(&path);
-        Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), sealed: Mutex::new(None) }
+        let mut map = read_file(&path);
+        let renamed = rename_legacy_keys(&mut map);
+        let store = Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), sealed: Mutex::new(None) };
+        if renamed > 0 {
+            store.write(&lock(&store.map));
+            crate::log(&format!("store: {renamed} keys renamed from {LEGACY_PREFIX}* to {PREFIX}*"));
+        }
+        store
     }
 
     /// Writes SECRET_KEYS (the login) to the file sealed by `sealer` from now on (`justindr.v1.session_enc`), and opens
@@ -311,6 +321,17 @@ impl Store {
     }
 }
 
+/// `bolli.v1.<key>` becomes `justindr.v1.<key>` (unless that is there already); how many old keys were found
+fn rename_legacy_keys(map: &mut BTreeMap<String, Value>) -> usize {
+    let old: Vec<String> = map.keys().filter(|k| k.starts_with(LEGACY_PREFIX)).cloned().collect();
+    for key in &old {
+        let value = map.remove(key).expect("listed above");
+        let new = format!("{PREFIX}{}", &key[LEGACY_PREFIX.len()..]);
+        map.entry(new).or_insert(value);
+    }
+    old.len()
+}
+
 fn read_file(path: &Path) -> BTreeMap<String, Value> {
     let Ok(bytes) = fs::read(path) else { return BTreeMap::new() };
     match serde_json::from_slice::<Value>(&bytes) {
@@ -368,6 +389,40 @@ pub fn pick_data_dir(candidates: &[PathBuf]) -> PathBuf {
         }
     }
     candidates.last().cloned().unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The app's data from before it was renamed (Bolli DR's directory): when `new` holds no store.json and `old` does,
+/// everything in `old` is copied into `new` (store.json last, through a temp file, so a cut-short copy is retried at
+/// the next start); `old` is left as it was. Ok(true): copied. Files already in `new` are kept.
+pub fn adopt_legacy_dir(new: &Path, old: &Path) -> std::io::Result<bool> {
+    const STORE: &str = "store.json";
+    if new.join(STORE).exists() || !old.join(STORE).is_file() || new == old {
+        return Ok(false);
+    }
+    fn copy_tree(from: &Path, to: &Path, top: bool) -> std::io::Result<()> {
+        fs::create_dir_all(to)?;
+        for entry in fs::read_dir(from)? {
+            let entry = entry?;
+            let (src, dst) = (entry.path(), to.join(entry.file_name()));
+            let kind = entry.file_type()?;
+            if top && entry.file_name() == STORE || dst.exists() {
+                continue;
+            }
+            if kind.is_dir() {
+                copy_tree(&src, &dst, false)?;
+            } else if kind.is_file() {
+                // fs::copy keeps the mode (store.json: 0600)
+                fs::copy(&src, &dst)?;
+            }
+        }
+        Ok(())
+    }
+    copy_tree(old, new, true)?;
+    let tmp = new.join("store.json.adopt");
+    fs::copy(old.join(STORE), &tmp)?;
+    fs::rename(&tmp, new.join(STORE))?;
+    crate::log(&format!("store: the data of Bolli DR copied from {} to {} (left there)", old.display(), new.display()));
+    Ok(true)
 }
 
 static GLOBAL: OnceLock<Arc<Store>> = OnceLock::new();
@@ -753,6 +808,93 @@ mod tests {
         s.save("session", &Value::Null);
         assert_eq!(s.load::<String>("session"), None);
         assert!(s.load_value("session").is_none());
+    }
+
+    #[test]
+    fn bolli_dr_keys_are_renamed_at_open_and_written_back() {
+        let dir = tempdir("legacy-keys");
+        let path = dir.join("store.json");
+        fs::write(
+            &path,
+            br#"{"bolli.v1.session": {"refreshToken": "r"}, "bolli.v1.quality": "720", "bolli.v1.theme": "bolli",
+                "justindr.v1.theme": "standard", "bolli.v0.access": "syn", "other": 1}"#,
+        )
+        .unwrap();
+        let s = Store::open(&path);
+        assert_eq!(s.load_value(keys::SESSION).unwrap()["refreshToken"], "r");
+        assert_eq!(s.load::<String>(keys::QUALITY).as_deref(), Some("720"));
+        // The new name wins over the old copy
+        assert_eq!(s.load::<String>(keys::THEME).as_deref(), Some("standard"));
+        let raw = raw_file(&path);
+        let mut names: Vec<&str> = raw.as_object().unwrap().keys().map(String::as_str).collect();
+        names.sort();
+        assert_eq!(names, ["bolli.v0.access", "justindr.v1.quality", "justindr.v1.session", "justindr.v1.theme", "other"]);
+        // Opened again: nothing left to rename, the same values
+        let again = Store::open(&path);
+        assert_eq!(again.load_value(keys::SESSION).unwrap()["refreshToken"], "r");
+        assert_eq!(raw_file(&path), raw);
+    }
+
+    #[test]
+    fn a_sealed_bolli_dr_login_is_renamed_and_opens_with_the_same_key() {
+        let dir = tempdir("legacy-sealed");
+        let path = dir.join("store.json");
+        let seal = Arc::new(TestSealer::default());
+        let sealed = seal.seal(keys::SESSION, r#"{"refreshToken":"r"}"#).unwrap();
+        fs::write(&path, serde_json::json!({"bolli.v1.session_enc": sealed, "bolli.v1.keychainSessionChecked": true}).to_string()).unwrap();
+        let s = Store::open(&path);
+        s.use_sealer(seal, None).unwrap();
+        assert_eq!(s.load_value(keys::SESSION).unwrap()["refreshToken"], "r");
+        let raw = raw_file(&path);
+        assert_eq!(raw["justindr.v1.session_enc"], sealed);
+        assert_eq!(raw["justindr.v1.keychainSessionChecked"], true);
+        assert!(raw.get("bolli.v1.session_enc").is_none());
+    }
+
+    #[test]
+    fn bolli_dr_data_dir_is_copied_once_and_left_in_place() {
+        let base = tempdir("adopt");
+        let (old, new) = (base.join("old"), base.join("new"));
+        fs::create_dir_all(old.join("sub")).unwrap();
+        write_atomic(&old.join("store.json"), r#"{"bolli.v1.session": {"refreshToken": "r"}}"#).unwrap();
+        fs::write(old.join("keys.json"), b"{}").unwrap();
+        fs::write(old.join("sub/x"), b"x").unwrap();
+        assert!(adopt_legacy_dir(&new, &old).unwrap());
+        for f in ["store.json", "keys.json", "sub/x"] {
+            assert_eq!(fs::read(new.join(f)).unwrap(), fs::read(old.join(f)).unwrap(), "{f}");
+        }
+        assert!(!new.join("store.json.adopt").exists());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(fs::metadata(new.join("store.json")).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // Read under the new names; the old directory keeps its file as it was
+        let s = Store::open(new.join("store.json"));
+        assert_eq!(s.load_value(keys::SESSION).unwrap()["refreshToken"], "r");
+        assert!(fs::read_to_string(old.join("store.json")).unwrap().contains("bolli.v1.session"));
+        // Once the new directory has a store, the old one is never copied again
+        s.save(keys::QUALITY, &"540");
+        assert!(!adopt_legacy_dir(&new, &old).unwrap());
+        assert_eq!(Store::open(new.join("store.json")).load::<String>(keys::QUALITY).as_deref(), Some("540"));
+    }
+
+    #[test]
+    fn no_copy_without_an_old_store() {
+        let base = tempdir("adopt-none");
+        let (old, new) = (base.join("old"), base.join("new"));
+        // Missing old dir, or one without store.json
+        assert!(!adopt_legacy_dir(&new, &old).unwrap());
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("keys.json"), b"{}").unwrap();
+        assert!(!adopt_legacy_dir(&new, &old).unwrap());
+        assert!(!new.exists());
+        // The new dir already has a store: kept as it is
+        write_atomic(&old.join("store.json"), r#"{"bolli.v1.quality": "720"}"#).unwrap();
+        write_atomic(&new.join("store.json"), r#"{"justindr.v1.quality": "1080"}"#).unwrap();
+        assert!(!adopt_legacy_dir(&new, &old).unwrap());
+        assert_eq!(Store::open(new.join("store.json")).load::<String>(keys::QUALITY).as_deref(), Some("1080"));
+        assert!(!adopt_legacy_dir(&old, &old).unwrap());
     }
 
     #[test]

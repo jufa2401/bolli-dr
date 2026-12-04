@@ -3,6 +3,7 @@
 
 mod app;
 mod cli;
+mod datadir;
 mod display;
 mod lists;
 mod media;
@@ -77,12 +78,6 @@ fn set_up_menus(cx: &mut App) {
     ]);
 }
 
-/// Where the store (login, settings, resume positions) lives: ~/Library/Application Support/org.justin.dr.desktop on
-/// macOS, ~/.local/share/org.justin.dr.desktop on Linux
-fn data_dir() -> std::path::PathBuf {
-    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_ID)
-}
-
 fn log_line(line: &str) {
     eprintln!("justin-dr-core: {line}");
 }
@@ -103,9 +98,11 @@ fn main() {
     justin_dr_core::set_log_hook(log_line);
     // DR's login sealed in store.json (AES-256-GCM) under a key the OS keychain holds (`secrets`, README "Login"); no
     // key: the login stays in the 0600 file in plaintext
-    justin_dr_core::session::init_with_keychain(&data_dir(), secrets::for_this_os(APP_ID));
+    // Where the store lives (`datadir`: Bolli DR's copied in the first time)
+    let data_dir = datadir::data_dir();
+    justin_dr_core::session::init_with_keychain(&data_dir, secrets::for_this_os(APP_ID));
     if opts.check_login_store {
-        std::process::exit(match secrets::check_login_store(&data_dir(), APP_ID) {
+        std::process::exit(match secrets::check_login_store(&data_dir, APP_ID) {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("justin-dr: login store check failed: {e}");

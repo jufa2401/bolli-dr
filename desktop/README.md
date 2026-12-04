@@ -25,6 +25,16 @@ seeks; on Live a click picks the channel for the preview box, a double click or 
 Data (settings, resume positions, kept pages): `~/Library/Application Support/org.justin.dr.desktop/store.json` on macOS
 (`dirs::data_dir()/org.justin.dr.desktop` elsewhere), owner-only (0600).
 
+**From Bolli DR (0.5.x, bundle id `org.bolli.dr.desktop`):** at the first start without a store, the app copies
+`…/org.bolli.dr.desktop/` into its own directory (the old one is left as it was) and renames the store's
+`bolli.v1.*` keys to `justindr.v1.*` (`src/datadir.rs`, `store::adopt_legacy_dir`, `Store::open`): settings, resume
+positions and kept pages come along. The login does not: Bolli DR sealed it under the key in *its* Keychain item
+(service `org.bolli.dr.desktop`), and macOS asks for the login keychain password before an app with another bundle id
+reads that item, even with the same Team ID (tried on the mini with a probe signed as `org.justin.dr.desktop`:
+SecurityAgent's "… wants to use your confidential information stored in "org.bolli.dr.desktop""). So the app never
+reads it: the log says `store: Bolli DR's login is sealed with the key in its own Keychain item …: not read, no
+login`, and you log in once more (Konto). Bolli DR's Keychain item and directory stay until removed by hand.
+
 **Login (DR's tokens):** kept in store.json *sealed* (Chrome's "Safe Storage" pattern): AES-256-GCM (`aes-gcm`
 0.11.1, a random 96-bit nonce per write, the store key as associated data) under `justindr.v1.session_enc`
 (`v1:` + hex). The 256-bit key is random and lives in the OS keychain as one generic item (service
@@ -37,7 +47,8 @@ Log ud and a new login would break after every update. Starting up:
   of the file (log: `store: 'session' in the file sealed (…)`);
 - a login an earlier build kept in the Keychain itself (item `session`) is moved into the file once and deleted if
   the keychain allows; macOS does not let a later build delete it, so it is logged once and left, never read again
-  (`justindr.v1.keychainSessionChecked`; `security delete-generic-password -s org.justin.dr.desktop -a session` removes it);
+  (`justindr.v1.keychainSessionChecked`; `security delete-generic-password -s org.bolli.dr.desktop -a session` removes
+  one Bolli DR made);
 - no key (no keychain, locked, refused): the login stays in the 0600 file in plaintext (log: `store: no Safe Storage
   key in … , the login stays in the file in plaintext`); a sealed login that does not open (the key item deleted) is
   no login: log in again.
