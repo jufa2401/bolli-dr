@@ -48,11 +48,39 @@ pub mod keys {
     pub const FORSIDE: &str = "forside";
 }
 
+/// The keys a [`SecretStore`] holds once the host has set one (`Store::use_secrets`): DR's login tokens
+pub const SECRET_KEYS: &[&str] = &[keys::SESSION];
+
+/// Where the login's tokens live instead of the file when the host has something better: the desktop app's OS
+/// keychain (macOS Keychain, Secret Service). The TV app sets none, so everything stays in `store.json`.
+/// Values are the JSON text the file would hold.
+pub trait SecretStore: Send + Sync {
+    /// For the log ("macOS Keychain")
+    fn name(&self) -> String;
+    /// Ok(None): nothing saved under `key`. Err: the store cannot be used (none on this system, locked, refused)
+    fn get(&self, key: &str) -> Result<Option<String>, String>;
+    fn set(&self, key: &str, value: &str) -> Result<(), String>;
+    /// Ok when there was nothing to delete
+    fn delete(&self, key: &str) -> Result<(), String>;
+}
+
+struct Secrets {
+    store: Arc<dyn SecretStore>,
+    /// What the secret store holds, read once (a keychain lookup per `load` would be slow, and could prompt)
+    values: BTreeMap<String, Value>,
+}
+
 pub struct Store {
     /// None: in memory only (tests, or no writable directory)
     path: Option<PathBuf>,
     map: Mutex<BTreeMap<String, Value>>,
     write_error: Mutex<Option<String>>,
+    /// Set by `use_secrets`: SECRET_KEYS live there, not in the file. Never locked while `map` is held.
+    secrets: Mutex<Option<Secrets>>,
+}
+
+fn is_secret(key: &str) -> bool {
+    SECRET_KEYS.contains(&key)
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -62,29 +90,105 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Store {
     /// A store that lives in memory only
     pub fn in_memory() -> Store {
-        Store { path: None, map: Mutex::new(BTreeMap::new()), write_error: Mutex::new(None) }
+        Store { path: None, map: Mutex::new(BTreeMap::new()), write_error: Mutex::new(None), secrets: Mutex::new(None) }
     }
 
     /// Opens (and reads) the store file; never fails
     pub fn open(path: impl Into<PathBuf>) -> Store {
         let path = path.into();
         let map = read_file(&path);
-        Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None) }
+        Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), secrets: Mutex::new(None) }
+    }
+
+    /// Keeps SECRET_KEYS (the login) in `secrets` from now on instead of the file. A login still in the file is
+    /// moved there once (written, read back, then taken out of the file). Err when the secret store cannot be
+    /// used: nothing changes and the login stays in the file (the caller logs it).
+    pub fn use_secrets(&self, secrets: Arc<dyn SecretStore>) -> Result<(), String> {
+        let name = secrets.name();
+        let mut values = BTreeMap::new();
+        for &key in SECRET_KEYS {
+            let held = secrets.get(key).map_err(|e| format!("{name}: {e}"))?;
+            let full = format!("{PREFIX}{key}");
+            let in_file = lock(&self.map).get(&full).filter(|v| !v.is_null()).cloned();
+            if let Some(value) = in_file {
+                // Only a failed write to the secret store leaves one in the file, so the file's copy is the newer
+                let text = serde_json::to_string(&value).map_err(|e| e.to_string())?;
+                secrets.set(key, &text).map_err(|e| format!("{name}: {e}"))?;
+                if secrets.get(key).map_err(|e| format!("{name}: {e}"))?.as_deref() != Some(text.as_str()) {
+                    return Err(format!("{name}: '{key}' read back differs from what was written"));
+                }
+                let mut map = lock(&self.map);
+                map.remove(&full);
+                self.write(&map);
+                drop(map);
+                crate::log(&format!("store: '{key}' moved from the file to {name}"));
+                values.insert(key.to_string(), value);
+            } else if let Some(text) = held {
+                match serde_json::from_str::<Value>(&text) {
+                    Ok(v) => {
+                        values.insert(key.to_string(), v);
+                    }
+                    Err(e) => crate::log(&format!("store: '{key}' in {name} is not JSON ({e}), ignored")),
+                }
+            }
+        }
+        *lock(&self.secrets) = Some(Secrets { store: secrets, values });
+        Ok(())
+    }
+
+    /// The secret store's name once `use_secrets` succeeded
+    pub fn secrets_name(&self) -> Option<String> {
+        lock(&self.secrets).as_ref().map(|s| s.store.name())
+    }
+
+    /// What the secret store holds for a secret key (None: not a secret key, or no secret store)
+    fn secret_value(&self, key: &str) -> Option<Option<Value>> {
+        if !is_secret(key) {
+            return None;
+        }
+        lock(&self.secrets).as_ref().map(|s| s.values.get(key).cloned())
     }
 
     /// store.ts `load`: None for a missing key, a stored null, or a value that is not a T
     pub fn load<T: DeserializeOwned>(&self, key: &str) -> Option<T> {
-        let value = lock(&self.map).get(&format!("{PREFIX}{key}")).cloned()?;
+        let value = match self.secret_value(key) {
+            Some(v) => v?,
+            None => lock(&self.map).get(&format!("{PREFIX}{key}")).cloned()?,
+        };
         serde_json::from_value(value).ok()
     }
 
     pub fn load_value(&self, key: &str) -> Option<Value> {
-        lock(&self.map).get(&format!("{PREFIX}{key}")).filter(|v| !v.is_null()).cloned()
+        let value = match self.secret_value(key) {
+            Some(v) => v,
+            None => lock(&self.map).get(&format!("{PREFIX}{key}")).cloned(),
+        };
+        value.filter(|v| !v.is_null())
     }
 
-    /// store.ts `save`: kept in memory and written to the file at once
+    /// store.ts `save`: kept in memory and written to the file at once (a secret key with a secret store: written
+    /// there, and to the file only when that fails)
     pub fn save<T: Serialize>(&self, key: &str, value: &T) {
         let Ok(value) = serde_json::to_value(value) else { return };
+        if is_secret(key) {
+            let mut guard = lock(&self.secrets);
+            if let Some(s) = guard.as_mut() {
+                s.values.insert(key.to_string(), value.clone());
+                let text = serde_json::to_string(&value).unwrap_or_default();
+                match s.store.set(key, &text) {
+                    Ok(()) => {
+                        drop(guard);
+                        // No copy left behind in the file
+                        let mut map = lock(&self.map);
+                        if map.remove(&format!("{PREFIX}{key}")).is_some() {
+                            self.write(&map);
+                        }
+                        return;
+                    }
+                    Err(e) => crate::log(&format!("store: cannot write '{key}' to {} ({e}), kept in the file", s.store.name())),
+                }
+            }
+        }
         let mut map = lock(&self.map);
         map.insert(format!("{PREFIX}{key}"), value);
         self.write(&map);
@@ -92,6 +196,15 @@ impl Store {
 
     /// Forgets a key (store.ts has none; `save(key, null)` there)
     pub fn remove(&self, key: &str) {
+        if is_secret(key) {
+            let mut guard = lock(&self.secrets);
+            if let Some(s) = guard.as_mut() {
+                s.values.remove(key);
+                if let Err(e) = s.store.delete(key) {
+                    crate::log(&format!("store: cannot delete '{key}' from {} ({e})", s.store.name()));
+                }
+            }
+        }
         let mut map = lock(&self.map);
         if map.remove(&format!("{PREFIX}{key}")).is_some() {
             self.write(&map);
@@ -195,8 +308,10 @@ pub fn global() -> Arc<Store> {
 
 #[cfg(any(test, feature = "test-util"))]
 pub mod testutil {
+    use std::collections::BTreeMap;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     /// A fresh empty directory under the scratch temp dir
     pub fn tempdir(name: &str) -> PathBuf {
@@ -206,12 +321,184 @@ pub mod testutil {
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
+
+    /// A secret store in memory (a stand-in for the OS keychain) that can be told to fail
+    #[derive(Default)]
+    pub struct MemorySecrets {
+        pub values: Mutex<BTreeMap<String, String>>,
+        /// Every call fails (no keychain on this system)
+        pub unavailable: AtomicBool,
+        /// Writes fail (a locked or full keychain)
+        pub refuse_writes: AtomicBool,
+        /// Writes succeed but keep something else (a read-back check must catch it)
+        pub garble_writes: AtomicBool,
+    }
+
+    impl MemorySecrets {
+        pub fn value(&self, key: &str) -> Option<String> {
+            self.values.lock().unwrap().get(key).cloned()
+        }
+
+        fn check(&self) -> Result<(), String> {
+            if self.unavailable.load(Ordering::SeqCst) { Err("no keychain".into()) } else { Ok(()) }
+        }
+    }
+
+    impl super::SecretStore for MemorySecrets {
+        fn name(&self) -> String {
+            "test keychain".into()
+        }
+
+        fn get(&self, key: &str) -> Result<Option<String>, String> {
+            self.check()?;
+            Ok(self.value(key))
+        }
+
+        fn set(&self, key: &str, value: &str) -> Result<(), String> {
+            self.check()?;
+            if self.refuse_writes.load(Ordering::SeqCst) {
+                return Err("write refused".into());
+            }
+            let value = if self.garble_writes.load(Ordering::SeqCst) { "garbled".to_string() } else { value.to_string() };
+            self.values.lock().unwrap().insert(key.into(), value);
+            Ok(())
+        }
+
+        fn delete(&self, key: &str) -> Result<(), String> {
+            self.check()?;
+            self.values.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testutil::tempdir;
+    use super::testutil::{MemorySecrets, tempdir};
     use super::*;
+    use std::sync::atomic::Ordering;
+
+    fn raw_file(path: &Path) -> Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn session(refresh: &str) -> Value {
+        serde_json::json!({"refreshToken": refresh, "account": null, "profile": null, "profileId": "p", "name": "N"})
+    }
+
+    #[test]
+    fn without_a_secret_store_the_login_stays_in_the_file() {
+        let dir = tempdir("secrets-none");
+        let path = dir.join("store.json");
+        let s = Store::open(&path);
+        s.save(keys::SESSION, &session("r"));
+        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(s.secrets_name(), None);
+    }
+
+    #[test]
+    fn a_login_in_the_file_moves_to_the_secret_store_once() {
+        let dir = tempdir("secrets-move");
+        let path = dir.join("store.json");
+        Store::open(&path).save(keys::SESSION, &session("old-file"));
+        Store::open(&path).save(keys::QUALITY, &"720");
+        let secrets = Arc::new(MemorySecrets::default());
+        let s = Store::open(&path);
+        s.use_secrets(secrets.clone()).unwrap();
+        assert_eq!(s.secrets_name().as_deref(), Some("test keychain"));
+        // In the secret store as the file had it, out of the file; the other keys stay in the file
+        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("old-file"));
+        let raw = raw_file(&path);
+        assert!(raw.get("bolli.v1.session").is_none(), "{raw}");
+        assert_eq!(raw["bolli.v1.quality"], "720");
+        assert_eq!(s.load_value(keys::SESSION), Some(session("old-file")));
+        assert_eq!(s.load::<String>(keys::QUALITY).as_deref(), Some("720"));
+        // The next start reads it from the secret store (nothing left to move)
+        let again = Store::open(&path);
+        assert_eq!(again.load_value(keys::SESSION), None);
+        again.use_secrets(secrets.clone()).unwrap();
+        assert_eq!(again.load_value(keys::SESSION), Some(session("old-file")));
+    }
+
+    #[test]
+    fn with_a_secret_store_saves_and_removes_never_touch_the_file() {
+        let dir = tempdir("secrets-save");
+        let path = dir.join("store.json");
+        let secrets = Arc::new(MemorySecrets::default());
+        let s = Store::open(&path);
+        s.use_secrets(secrets.clone()).unwrap();
+        s.save(keys::SESSION, &session("new"));
+        s.save(keys::THEME, &"bolli");
+        assert!(raw_file(&path).get("bolli.v1.session").is_none());
+        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("new"));
+        assert_eq!(s.load_value(keys::SESSION), Some(session("new")));
+        s.remove(keys::SESSION);
+        assert_eq!(secrets.value(keys::SESSION), None);
+        assert_eq!(s.load_value(keys::SESSION), None);
+        assert!(raw_file(&path).get("bolli.v1.session").is_none());
+    }
+
+    #[test]
+    fn no_secret_store_on_the_system_keeps_the_file() {
+        let dir = tempdir("secrets-unavailable");
+        let path = dir.join("store.json");
+        Store::open(&path).save(keys::SESSION, &session("r"));
+        let secrets = Arc::new(MemorySecrets::default());
+        secrets.unavailable.store(true, Ordering::SeqCst);
+        let s = Store::open(&path);
+        assert!(s.use_secrets(secrets.clone()).unwrap_err().contains("no keychain"));
+        assert_eq!(s.secrets_name(), None);
+        assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
+        s.save(keys::SESSION, &session("r2"));
+        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r2");
+    }
+
+    #[test]
+    fn a_failed_move_leaves_the_login_in_the_file() {
+        for (refuse, garble) in [(true, false), (false, true)] {
+            let dir = tempdir("secrets-failed-move");
+            let path = dir.join("store.json");
+            Store::open(&path).save(keys::SESSION, &session("r"));
+            let secrets = Arc::new(MemorySecrets::default());
+            secrets.refuse_writes.store(refuse, Ordering::SeqCst);
+            secrets.garble_writes.store(garble, Ordering::SeqCst);
+            let s = Store::open(&path);
+            assert!(s.use_secrets(secrets.clone()).is_err());
+            assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+            assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
+        }
+    }
+
+    #[test]
+    fn a_failed_secret_write_falls_back_to_the_file_and_moves_at_the_next_start() {
+        let dir = tempdir("secrets-fallback");
+        let path = dir.join("store.json");
+        let secrets = Arc::new(MemorySecrets::default());
+        let s = Store::open(&path);
+        s.use_secrets(secrets.clone()).unwrap();
+        s.save(keys::SESSION, &session("first"));
+        secrets.refuse_writes.store(true, Ordering::SeqCst);
+        s.save(keys::SESSION, &session("renewed"));
+        // Kept: in memory and in the file (the secret store still has the older one)
+        assert_eq!(s.load_value(keys::SESSION), Some(session("renewed")));
+        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "renewed");
+        // Next start: the file's newer copy wins and moves
+        secrets.refuse_writes.store(false, Ordering::SeqCst);
+        let again = Store::open(&path);
+        again.use_secrets(secrets.clone()).unwrap();
+        assert_eq!(again.load_value(keys::SESSION), Some(session("renewed")));
+        assert_eq!(serde_json::from_str::<Value>(&secrets.value(keys::SESSION).unwrap()).unwrap(), session("renewed"));
+        assert!(raw_file(&path).get("bolli.v1.session").is_none());
+    }
+
+    #[test]
+    fn a_secret_that_is_not_json_is_no_login() {
+        let secrets = Arc::new(MemorySecrets::default());
+        secrets.values.lock().unwrap().insert(keys::SESSION.into(), "{broken".into());
+        let s = Store::in_memory();
+        s.use_secrets(secrets).unwrap();
+        assert_eq!(s.load_value(keys::SESSION), None);
+    }
 
         #[cfg(unix)]
     #[test]
