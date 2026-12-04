@@ -33,6 +33,9 @@ pub enum Key {
     Guide,
     /// OK held down (Google TV's remote: `KeyInput` makes it from key-down and key-up times)
     Hold,
+    /// The remote's ▶ and ⏸ (measured on the CX: scancodes 450 and 72; not in the web app, which has no media keys)
+    Play,
+    Pause,
     Other(i32),
 }
 
@@ -41,6 +44,11 @@ impl Key {
     pub fn from_sdl(scan: i32, keycode: i32) -> Key {
         if keycode == crate::misc::sdlkeys::KEYCODE_BACK {
             return Key::Back;
+        }
+        match scan {
+            crate::misc::sdlkeys::SCAN_PLAY => return Key::Play,
+            crate::misc::sdlkeys::SCAN_PAUSE => return Key::Pause,
+            _ => {}
         }
         match crate::misc::sdlkeys::lookup(scan) {
             Some(k) => Key::from_misc(k),
@@ -92,7 +100,7 @@ impl Key {
             Key::List => M::List,
             Key::Guide => M::Guide,
             Key::Hold => M::Hold,
-            Key::Other(_) => return None,
+            Key::Play | Key::Pause | Key::Other(_) => return None,
         })
     }
 }
@@ -110,6 +118,9 @@ mod key_tests {
         assert_eq!(Key::from_sdl(458, 0), Key::Guide);
         assert_eq!(Key::from_sdl(1056, 0), Key::List);
         assert_eq!(Key::from_sdl(999, 0), Key::Other(999));
+        assert_eq!(Key::from_sdl(450, 0), Key::Play);
+        assert_eq!(Key::from_sdl(72, 0x4000_0048), Key::Pause);
+        assert_eq!(Key::Play.misc(), None);
     }
 
     #[test]

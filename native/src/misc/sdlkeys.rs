@@ -50,6 +50,10 @@ pub const CANDIDATES: &[(i32, Key)] = &[(1056, Key::List), (458, Key::Guide)];
 const NUM_1: i32 = 30;
 const NUM_0: i32 = 39;
 
+/// The remote's ▶ (LG-private 450) and ⏸ (SDL_SCANCODE_PAUSE 72), measured on the CX 2026-12-04
+pub const SCAN_PLAY: i32 = 450;
+pub const SCAN_PAUSE: i32 = 72;
+
 /// Back is keycode 0x4000010E (AC_BACK) as well as scancode 482
 pub const KEYCODE_BACK: i32 = 0x4000_010E;
 

@@ -283,6 +283,25 @@ impl View for LivePlayerView {
                 None => false,
             };
         }
+        // ⏸ holds the picture; ▶ goes on at the live edge (DR's live playlists keep only ~18 s, so resuming where it
+        // stopped would run off the end of the window)
+        match key {
+            Key::Pause => {
+                if !ctx.live.status.paused {
+                    ctx.media(crate::media::Cmd::Pause);
+                }
+                self.show_osd(ctx, false);
+                return true;
+            }
+            Key::Play => {
+                if ctx.live.status.paused {
+                    self.hub.borrow_mut().retune(ctx, self.index);
+                }
+                self.show_osd(ctx, false);
+                return true;
+            }
+            _ => {}
+        }
         let Some(k) = live_key(key) else { return false };
         let gave_up = self.hub.borrow().tuner.gave_up;
         match lp::player_key(k, gave_up, self.osd.shown(), self.osd.asked()) {

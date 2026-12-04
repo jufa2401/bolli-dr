@@ -1056,6 +1056,24 @@ impl View for VodPlayerView {
                 }
                 true
             }
+            // The remote's ▶ / ⏸: like OK, but each only one way
+            Key::Play => {
+                if self.problem.is_empty() && (is_paused(&st) || st.ended) {
+                    ctx.media(Cmd::Resume);
+                    self.hide_end_card();
+                }
+                self.show_osd(ctx, false);
+                true
+            }
+            Key::Pause => {
+                if self.problem.is_empty() && !is_paused(&st) && !st.ended {
+                    ctx.media(Cmd::Pause);
+                    let at = self.pos_ms(&st);
+                    self.report(ctx, at, false);
+                }
+                self.show_osd(ctx, false);
+                true
+            }
             Key::Left | Key::Right => {
                 self.seek_key(ctx, if key == Key::Left { -1 } else { 1 });
                 true
