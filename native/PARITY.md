@@ -145,9 +145,20 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 
 ### Settings (`views/settings.ts`)
 - [x] Indstillinger section (`views/settings.rs`): Live-siden, Fjernbetjening (incl. "Vis fjernbetjeningen": opens the key help),
-  Farveknapper (LG remote only), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store (the players, the live
+  Farveknapper (LG remote only), Undertekster, Tilgængelighed, Kvalitet, OK på et afsnit (beyond parity, 0.7.2), Tema, Om; saved at once in the store (the players, the live
   player included, read the same wishes: `playstate::live_wishes`); Live-siden = what the Live section is, the channel list or the
   Tv-guide (`App::section("live")`, rebuilt on change; the Guide section is always the guide) (749ff9a, d7a140c; built, pending TV test)
+
+### Beyond parity (the TV app does better than the web app; not in `src/`)
+- [x] One-press play (0.7.2): OK on a tile that is a single playable title (kind episode, program or movie) or on any tile in
+  Se videre starts playback at once, through the same login gate as Afspil (`catalog::plays_on_ok`, `App::open_tile`), instead of
+  opening the programme page first. Series, seasons, links, lists ("Se alle"), channels and events keep opening as before. Held OK
+  on such a tile: Afspil, Åbn programside, Tilføj til Min liste, Fjern fra ... (`holdpanel::tile_open`); the player's menu
+  "Gå til programsiden" still opens the page (`Action::OpenPage`). Indstillinger › "OK på et afsnit" (store key `okOnEpisode`):
+  "Afspil med det samme" (default) or "Åbn programsiden" (the web app's behaviour). Built, pending TV test. See `docs/vod.md`.
+- [x] Start-up timing (0.7.2): one log line per playback start, VOD and live zaps, from the key press to the first picture:
+  `start: <title> ok->picture N ms (fetch N ms, load N ms, loadCompleted N ms)` (`core/src/starttiming.rs`). Built, pending TV
+  measurement. See `docs/vod.md`.
 
 ## Remaining gaps (what the web app does that the native app does not, yet)
 

@@ -75,7 +75,7 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `series-pages` | 71 | Eyes, if the title found is a series (detail screenshot) | `title-first` |
 | `detail` | 75 | Log: `detail <path>: N episodes` + eyes | `title-first`, `title-second` |
 | `episodes` | 79 | Eyes, if the title found is a series | `title-first` |
-| `vod` | 81 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after` | `title-first`, `title-second` |
+| `vod` | 81 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (...)` | `title-first`, `title-second` |
 | `aes-proxy` | 84 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` (whichever is encrypted), `title-second-seek` |
 | `osd` | 85 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
 | `seek` | 87 | Log: `seek`, `pause`, `play` accepted by the media server (10 s steps; the ±30 s quick-press rule is Hand: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
@@ -87,7 +87,7 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `report-dr` | 100 | Hand (position shows in "Se videre" after leaving) | none |
 | `related` | 102 | Hand (logged in) | none |
 | `live-view` | 108 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
-| `live-player` | 113 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
+| `live-player` | 113 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
 | `start-over` | 117 | Hand (login, programme from the guide: Se fra start) | none |
 | `programme-refresh` | 119 | Hand (30 s tick, a programme ending) | none |
 | `guide` | 121 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
@@ -96,6 +96,10 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `logged-in` | 137 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
 | `min-liste` | 140 | Hand (LIST / 0 change the account) | none |
 | `settings` | 147 | Eyes (nothing is changed) | `indstillinger` |
+
+**0.7.2: OK plays.** The hunt (`title-first`, `title-second`) presses OK on Forside tiles and expects a detail page; a single title
+(episode, programme, film) now starts playing instead, which the hunt counts as "no detail page" and moves on to the next tile. Set
+Indstillinger › OK på et afsnit › Åbn programsiden on the TV first for the old flow, or hunt for series only.
 
 ## Checklist for Justin's eyes and hands
 
@@ -107,6 +111,7 @@ Open `report.md`, then go through the screenshots listed under "Look at". Then, 
 - [ ] Live: preview inside the box scales correctly (not full screen behind the list); zap speed feels like the logged `zap DRn: N ms`.
 - [ ] Konto: scan the QR with the phone, finish the login; profile name appears; Log ud (second OK within 4 s).
 - [ ] Logged in: Forside gets Se videre / Min liste rows; add a title with LIST, remove with 0 twice; position of a title left after > 30 s is in Se videre and "Fortsætter fra ..." shows on replay.
+- [ ] OK on an episode / film / any tile in Se videre plays at once; on a series it opens the page; held OK on such a tile has Afspil and Åbn programside; the player's menu "Gå til programsiden" opens the page; Indstillinger › OK på et afsnit › Åbn programsiden gives the page first. Each start logs `start: ... ok->picture N ms (...)`.
 - [ ] Quick Right Right (< 300 ms apart) seeks ±30 s; held OK opens the panel (Åbn / Afspil / Tilføj til Min liste) when `TV_SMOKE_HOLD_OK` is not set.
 - [ ] Next episode: the end card counts 10 s and plays the next one.
 - [ ] Network down (pull the cable or turn Wi-Fi off): "Ingen internetforbindelse" screen, and everything reloads when it is back.

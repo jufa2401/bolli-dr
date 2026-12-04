@@ -97,6 +97,39 @@ Back from a title whose picture ran: `Cmd::Pause` instead of `Cmd::Stop`, and `v
 `Cmd::Resume` (no load; no resume toast); if the media server does not show it playing within 3 s it is loaded afresh at the held
 position. `MediaHandle::send` / `Media::send` end the hold on any `Play`/`PlayVod`/`Stop`; `App::update` stops it after the minute.
 
+## One-press play and start-up timing (0.7.2, beyond the web app)
+
+**OK plays.** The web app opens the programme page on OK and plays from there. The TV app plays at once where the page has
+nothing to add: `catalog::plays_on_ok(item, list)` is true for an item with an id that is a single title (`episode`, `program`,
+`movie`), and for any title in the user's Se videre row (`list == Some(UserList::Continue)`; not a series or season there). Never for
+series/seasons, links, channels, events, "Se alle" tiles or an item without an id. The shell decides in `App::open_tile`: playing
+goes through `App::play` (logged out: the login opens first, as for Afspil); otherwise `App::open_page` is what `openItem` always was.
+`Action::OpenIn(item, list)` carries the row's list from Forside/pages and grids; `Action::Open` (search, detail rows) has none.
+`Action::OpenPage` (the player's "Gå til programsiden", the live player's programme page, the panel's "Åbn programside")
+never plays.
+
+**Held OK.** On a tile that OK plays, the panel's first buttons are Afspil and Åbn programside (a title with no page of its own
+only Afspil), then Tilføj til Min liste / Fjern fra ... . Other tiles: Åbn, as before.
+
+**Setting.** Indstillinger › OK på et afsnit, store key `okOnEpisode` = `play` (default) | `page`. `page` restores the web app's
+behaviour everywhere (also the panel's Åbn). Read at each press (`Settings::ok_plays`), so a change applies at once. The desktop
+app does not show the row.
+
+**Start-up timing.** One log line per playback start (a title, an episode after another, a retry, a live zap):
+
+    start: <title> ok->picture N ms (fetch N ms, load N ms, loadCompleted N ms)
+
+- `ok->picture`: the key press (`starttiming::mark_key`, every key) to the media server's first decoded picture
+- `fetch`: the key press to the load command handed to the media server. VOD: playback info, stream choice and the HLS check;
+  live: only the hand-over
+- `load`: the command to the media server's reply to `load` (`Status::loaded_ms`)
+- `loadCompleted`: the command to the media server's `loadCompleted` event (`Status::load_completed_ms`)
+
+`ok->picture` = `fetch` + the media thread's picture time (`picture after N ms`); `load` and `loadCompleted` overlap it, they are
+not added. A key older than 2 s does not count (an episode that follows another, a channel at start-up): the start counts from
+itself. A title held loaded (Back, then Afspil within a minute) has no load of its own: `(fetch n/a, load n/a, loadCompleted n/a)`.
+Read it on the TV with `grep '^ *[0-9.]* start:' /tmp/bolli-native.log`. The older `zap DR1: N ms` line stays.
+
 ## Unverified on the TV (media server)
 
 No real VOD run happened on the TV (stopped by the user). A media-server load needs a persistent client with the
