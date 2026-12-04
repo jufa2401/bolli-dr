@@ -1,0 +1,41 @@
+[package]
+name = "bolli-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Bolli DR desktop app (GPUI) for macOS and Wayland Linux"
+
+[[bin]]
+name = "bolli-desktop"
+path = "src/main.rs"
+
+# Its own workspace: desktop/ never joins native/'s Cargo.lock or target dir.
+[workspace]
+
+[dependencies]
+# GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
+# the default set includes `x11`; without it the Linux platform builds Wayland only.
+gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSGeometry", "NSArray", "NSValue", "NSKeyValueObserving", "NSDate", "NSError"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSGraphics"] }
+objc2-quartz-core = { version = "0.3", features = ["CALayer", "CATransaction", "objc2-core-graphics"] }
+objc2-core-graphics = { version = "0.3", features = ["CGColor"] }
+objc2-av-foundation = { version = "0.3", features = ["AVPlayer", "AVPlayerItem", "AVPlayerLayer", "AVAsset", "AVPlayerItemTrack", "AVTime", "AVAssetResourceLoader", "AVAnimation", "AVMediaSelection", "AVMediaSelectionGroup", "AVMediaFormat", "objc2-quartz-core", "objc2-core-media"] }
+objc2-core-media = { version = "0.3", features = ["CMTime"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gstreamer = "0.25"
+gstreamer-video = "0.25"
+# The same wayland-client/backend GPUI uses (client_system: C libwayland), to add the video holder subsurface
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+libc = "0.2"
+
+[profile.release]
+strip = "debuginfo"
