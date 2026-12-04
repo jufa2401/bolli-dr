@@ -387,7 +387,7 @@ impl Screen for LiveScreen {
         self.text_w = bw;
         // The box's column ends at the right margin, where `preview_box` puts the video
         let list_w = ui.vw - bw - theme::PAD_F - 32.0;
-        let mut list = div().id("channels").w(px(list_w)).h_full().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap(px(8.0)).pl(theme::PAD).pt(px(16.0)).pb(px(40.0));
+        let mut list = div().id("channels").w(px(list_w)).h_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(8.0)).pl(theme::PAD).pt(px(16.0)).pb(px(40.0));
         if rows.is_empty() {
             let text = live.error.clone().unwrap_or_else(|| "Henter kanalerne …".into());
             list = list.child(div().text_size(px(19.0)).text_color(theme::white(0.6)).child(text));

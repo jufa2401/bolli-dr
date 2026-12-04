@@ -367,7 +367,7 @@ impl Screen for GuideScreen {
             })
             .collect();
         let head = div().flex().h(px(28.0)).child(div().w(px(LOGO_W))).child(div().relative().w(px(track_w)).h_full().overflow_hidden().children(marks));
-        let mut rows = div().id("guide").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap(px(ROW_GAP));
+        let mut rows = div().id("guide").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(ROW_GAP));
         if live.state.channels.is_empty() {
             rows = rows.child(div().text_size(px(19.0)).text_color(theme::white(0.6)).child(live.error.clone().unwrap_or_else(|| "Henter kanalerne …".into())));
         }

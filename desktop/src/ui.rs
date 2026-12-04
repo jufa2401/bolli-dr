@@ -336,7 +336,7 @@ pub fn strip(ui: &mut Ui, title: &str, items: &[Item], kind: RowKind, row: usize
         .child(
             div()
                 .id(SharedString::from(format!("{prefix}-strip-{row}")))
-                .overflow_x_scroll()
+                .overflow_x_scroll().restrict_scroll_to_axis()
                 .track_scroll(scroll)
                 .flex()
                 .gap(if kind == RowKind::Text { px(12.0) } else { theme::TILE_GAP })

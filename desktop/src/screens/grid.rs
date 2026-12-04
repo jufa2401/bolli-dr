@@ -176,7 +176,7 @@ impl Screen for GridScreen {
             self.cols = cols;
             self.set_index(i);
         }
-        let mut lines = div().id("grid").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap(px(26.0)).px(theme::PAD).pb(px(48.0));
+        let mut lines = div().id("grid").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(26.0)).px(theme::PAD).pb(px(48.0));
         let (fr, fc) = self.focus.get();
         for (r, chunk) in self.items.chunks(self.cols).enumerate() {
             let tiles: Vec<AnyElement> = chunk.iter().enumerate().map(|(c, it)| ui::tile(ui, it, kind, (r, c) == (fr, fc), format!("grid-{r}-{c}"), r, c)).collect();

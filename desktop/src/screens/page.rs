@@ -334,7 +334,7 @@ impl Screen for PageScreen {
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
-        let mut page = div().id("page").size_full().overflow_y_scroll().track_scroll(&self.page_scroll).flex().flex_col().gap(px(28.0)).pt(px(8.0)).pb(px(48.0));
+        let mut page = div().id("page").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.page_scroll).flex().flex_col().gap(px(28.0)).pt(px(8.0)).pb(px(48.0));
         if let Some(s) = &self.status {
             page = page.child(ui::note(s.clone()));
         }

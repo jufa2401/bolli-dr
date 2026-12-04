@@ -168,7 +168,7 @@ impl Screen for SettingsScreen {
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
         let (fr, fc) = self.focus.get();
-        let mut list = div().id("settings").size_full().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap(px(26.0)).px(theme::PAD).pt(px(24.0)).pb(px(48.0));
+        let mut list = div().id("settings").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(26.0)).px(theme::PAD).pt(px(24.0)).pb(px(48.0));
         for (r, row) in rows().into_iter().enumerate() {
             if row.is_about() {
                 let (title, paras) = settings::about();

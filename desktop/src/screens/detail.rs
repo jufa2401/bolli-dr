@@ -516,7 +516,7 @@ impl Screen for DetailScreen {
                     .child(div().text_size(px(19.0)).line_height(px(27.0)).text_color(theme::white(0.85)).line_clamp(4).child(item.description.clone()))
                     .child(div().pt(px(14.0)).flex().gap(px(12.0)).children(buttons)),
             );
-        let mut page = div().id("detail").size_full().overflow_y_scroll().track_scroll(&self.page_scroll).flex().flex_col().gap(px(26.0)).pb(px(48.0)).child(hero);
+        let mut page = div().id("detail").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.page_scroll).flex().flex_col().gap(px(26.0)).pb(px(48.0)).child(hero);
         if let Some(sr) = row_of(Zone::Seasons) {
             let selected = self.season_index;
             let tabs: Vec<AnyElement> = self
@@ -542,7 +542,7 @@ impl Screen for DetailScreen {
                 })
                 .collect();
             let scroll = self.scrolls.get(sr);
-            page = page.child(div().id("seasons").overflow_x_scroll().track_scroll(&scroll).flex().gap(px(10.0)).px(theme::PAD).children(tabs));
+            page = page.child(div().id("seasons").overflow_x_scroll().restrict_scroll_to_axis().track_scroll(&scroll).flex().gap(px(10.0)).px(theme::PAD).children(tabs));
         }
         if let Some(er) = row_of(Zone::Episodes) {
             let scroll = self.scrolls.get(er);

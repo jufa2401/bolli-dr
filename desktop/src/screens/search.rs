@@ -222,7 +222,7 @@ impl Screen for SearchScreen {
             .child(div().w(px(2.0)).h(px(28.0)).bg(theme::white(0.8)));
         let status = self.model.status().to_string();
         let (fr, fc) = self.focus.get();
-        let mut list = div().id("results").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.scroll).flex().flex_col().gap(px(24.0)).pb(px(40.0));
+        let mut list = div().id("results").flex_1().min_h_0().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(24.0)).pb(px(40.0));
         for i in 0..self.rows.len() {
             let scroll = self.scrolls.get(i);
             let (title, kind, items) = &self.rows[i];
