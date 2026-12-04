@@ -337,6 +337,10 @@ impl Screen for LivePlayerScreen {
         }
     }
 
+    fn controls_shown(&self, mono_ms: u64) -> bool {
+        mono_ms < self.info_until || !self.problem.is_empty()
+    }
+
     fn mouse_moved(&mut self, env: &mut Env) -> bool {
         let was = env.mono_ms < self.info_until;
         self.info_until = env.mono_ms + INFO_MS;

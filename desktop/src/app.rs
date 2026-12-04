@@ -93,6 +93,10 @@ pub struct BolliApp {
     login_ended: Arc<AtomicBool>,
     _keep_alive: Option<KeepAlive>,
     startup: Startup,
+    /// Where the mouse last was: a move event at the same spot (GPUI sends some on redraws) does not show the bar
+    last_mouse: Option<(f32, f32)>,
+    /// The pointer is hidden over a full-screen player whose bar has gone (shown again by the next real move)
+    cursor_hidden: bool,
     _tasks: Vec<Task<()>>,
 }
 
@@ -152,6 +156,8 @@ impl BolliApp {
             _keep_alive: services.map(|s| s.auth.keep_alive()),
             startup,
             opts,
+            last_mouse: None,
+            cursor_hidden: false,
             _tasks: Vec::new(),
         };
         app.switch_section(section, window, cx);
@@ -430,6 +436,14 @@ impl BolliApp {
         let (r, more) = self.with_top(|s, env| s.update(env));
         changed |= r.unwrap_or(false);
         actions.extend(more);
+        let mono = self.mono();
+        let bar_gone = self.top().is_some_and(|s| s.full_screen() && !s.controls_shown(mono));
+        if bar_gone && !self.cursor_hidden {
+            self.cursor_hidden = true;
+            hide_pointer_until_moved();
+        } else if !bar_gone {
+            self.cursor_hidden = false;
+        }
         if let Some((_, until)) = &self.toast
             && self.mono() >= *until
         {
@@ -579,7 +593,12 @@ impl BolliApp {
         cx.notify();
     }
 
-    fn mouse_moved(&mut self, cx: &mut Context<Self>) {
+    fn mouse_moved(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
+        if !real_move(self.last_mouse, (x, y)) {
+            return;
+        }
+        self.last_mouse = Some((x, y));
+        self.cursor_hidden = false;
         if !self.top().is_some_and(|s| s.full_screen()) {
             return;
         }
@@ -696,7 +715,9 @@ impl Render for BolliApp {
             .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|app, ev: &KeyDownEvent, window, cx| app.on_key(ev, window, cx)))
-            .on_mouse_move(cx.listener(|app, _: &MouseMoveEvent, _, cx| app.mouse_moved(cx)))
+            .on_mouse_move(cx.listener(|app, ev: &MouseMoveEvent, _, cx| {
+                app.mouse_moved(f32::from(ev.position.x), f32::from(ev.position.y), cx)
+            }))
             .text_color(theme::white(1.0))
             .flex()
             .flex_col()
@@ -722,5 +743,33 @@ mod tests {
         assert_eq!(channel_id_of(&Item { path: "/kanal/dr1_20875".into(), ..Default::default() }), "20875");
         assert_eq!(channel_id_of(&Item { id: "20876".into(), ..Default::default() }), "20876");
         assert_eq!(channel_id_of(&Item { path: "/kanal/x".into(), ..Default::default() }), "");
+    }
+}
+
+/// Moves of under 3 px (or none: GPUI repeats the last position on redraws) are not the user moving the mouse
+fn real_move(last: Option<(f32, f32)>, now: (f32, f32)) -> bool {
+    match last {
+        None => true,
+        Some((x, y)) => (now.0 - x).abs() >= 3.0 || (now.1 - y).abs() >= 3.0,
+    }
+}
+
+/// Hides the pointer over the picture until the mouse moves (GPUI has no hidden cursor style)
+fn hide_pointer_until_moved() {
+    #[cfg(target_os = "macos")]
+    objc2_app_kit::NSCursor::setHiddenUntilMouseMoves(true);
+}
+
+#[cfg(test)]
+mod pointer_tests {
+    use super::real_move;
+
+    #[test]
+    fn only_real_mouse_moves_show_the_bar() {
+        assert!(real_move(None, (10.0, 10.0)));
+        assert!(!real_move(Some((10.0, 10.0)), (10.0, 10.0)), "a redraw's repeat of the same spot");
+        assert!(!real_move(Some((10.0, 10.0)), (11.5, 9.0)), "jitter");
+        assert!(real_move(Some((10.0, 10.0)), (14.0, 10.0)));
+        assert!(real_move(Some((10.0, 10.0)), (10.0, 6.0)));
     }
 }

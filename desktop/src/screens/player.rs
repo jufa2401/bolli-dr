@@ -937,6 +937,10 @@ impl Screen for VodScreen {
         false
     }
 
+    fn controls_shown(&self, mono_ms: u64) -> bool {
+        self.osd_shown(mono_ms)
+    }
+
     fn mouse_moved(&mut self, env: &mut Env) -> bool {
         let was = self.osd_visible;
         self.osd_until = env.mono_ms + OSD_MS;

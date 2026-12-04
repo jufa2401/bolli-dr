@@ -216,6 +216,10 @@ pub trait Screen {
     }
     /// A click on a seek bar at `share` (0..1) of its length
     fn seek_share(&mut self, _share: f32, _env: &mut Env) {}
+    /// A full-screen player: whether its bar / info is on screen now (`mono_ms`); when it is not, the pointer hides
+    fn controls_shown(&self, _mono_ms: u64) -> bool {
+        true
+    }
     /// The mouse moved anywhere (a player shows its bar)
     fn mouse_moved(&mut self, _env: &mut Env) -> bool {
         false
