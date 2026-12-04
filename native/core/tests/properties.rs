@@ -189,6 +189,17 @@ proptest! {
         prop_assert_eq!(danish_time::parse_iso(&date), Some(day));
     }
 
+    #[test]
+    fn danish_clock_helpers_never_panic(ms in any::<i64>(), now in any::<i64>()) {
+        let t = danish_time::danish_time(ms);
+        prop_assert!((1..=12).contains(&t.month) && (1..=31).contains(&t.day) && t.hour < 24 && t.minute < 60 && t.second < 61 && t.weekday < 7, "{t:?}");
+        let _ = danish_time::danish_clock(ms);
+        let _ = danish_time::danish_day_start(ms);
+        let _ = danish_time::utc_date(ms);
+        prop_assert!(danish_time::utc_hour(ms) < 24);
+        let _ = danish_time::danish_when(ms, now);
+    }
+
     /// The Danish wall clock of an instant, turned back into an instant, is that instant (to the minute); in the
     /// repeated autumn hour it is the first of the two
     #[test]
