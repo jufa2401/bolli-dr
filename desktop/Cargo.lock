@@ -700,53 +700,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "justin-dr-core"
-version = "0.7.0"
-dependencies = [
- "aes-gcm",
- "getrandom 0.4.3",
- "jiff",
- "m3u8-rs",
- "percent-encoding",
- "qrcodegen",
- "serde",
- "serde_json",
- "ureq",
- "url",
-]
-
-[[package]]
-name = "justin-dr"
-version = "0.5.2"
-dependencies = [
- "block2 0.6.2",
- "justin-dr-core",
- "dirs 6.0.0",
- "futures",
- "gpui-kit",
- "gstreamer",
- "gstreamer-video",
- "keepawake",
- "keyring",
- "libc",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-av-foundation",
- "objc2-av-kit",
- "objc2-core-foundation",
- "objc2-core-graphics",
- "objc2-core-media",
- "objc2-foundation 0.3.2",
- "objc2-media-player",
- "objc2-quartz-core 0.3.2",
- "raw-window-handle",
- "serde_json",
- "souvlaki",
- "wayland-backend",
- "wayland-client",
-]
-
-[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3745,6 +3698,53 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "justin-dr"
+version = "0.6.0"
+dependencies = [
+ "block2 0.6.2",
+ "dirs 6.0.0",
+ "futures",
+ "gpui-kit",
+ "gstreamer",
+ "gstreamer-video",
+ "justin-dr-core",
+ "keepawake",
+ "keyring",
+ "libc",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-av-foundation",
+ "objc2-av-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-foundation 0.3.2",
+ "objc2-media-player",
+ "objc2-quartz-core 0.3.2",
+ "raw-window-handle",
+ "serde_json",
+ "souvlaki",
+ "wayland-backend",
+ "wayland-client",
+]
+
+[[package]]
+name = "justin-dr-core"
+version = "0.7.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.4.3",
+ "jiff",
+ "m3u8-rs",
+ "percent-encoding",
+ "qrcodegen",
+ "serde",
+ "serde_json",
+ "ureq",
+ "url",
 ]
 
 [[package]]
