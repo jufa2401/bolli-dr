@@ -10,7 +10,7 @@
 
 // The platform-independent code is the `bolli-core` crate; these re-exports keep `crate::api::...` and friends
 // as the paths the TV app's modules use
-pub use bolli_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, session, settings, subtitles, vod};
+pub use bolli_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, session, settings, starttiming, subtitles, vod};
 
 mod app;
 mod datadir;

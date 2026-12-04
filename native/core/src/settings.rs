@@ -28,6 +28,14 @@ pub enum RemoteKind {
     Lg,
 }
 
+/// What OK does on a tile that is a single playable title (an episode, a film or other standalone programme) and on
+/// any tile in Se videre: play it, or open the programme's page first (as the web app does)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OkOnEpisode {
+    Play,
+    Page,
+}
+
 /// foreign: only where another language than Danish is spoken; all: Danish for everything
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Subtitles {
@@ -80,6 +88,7 @@ macro_rules! string_enum {
 
 string_enum!(LivePage { List = "list", Guide = "guide" });
 string_enum!(RemoteKind { Gtv = "gtv", Lg = "lg" });
+string_enum!(OkOnEpisode { Play = "play", Page = "page" });
 string_enum!(Subtitles { Off = "off", Foreign = "foreign", All = "all" });
 string_enum!(Access { Off = "off", Spoken = "spoken", Described = "described", Signed = "signed", Syn = "syn" });
 string_enum!(Quality { Auto = "auto", P1080 = "1080", P720 = "720", P540 = "540" });
@@ -182,6 +191,7 @@ pub enum SettingId {
     Subtitles,
     Access,
     Quality,
+    OkOnEpisode,
     Theme,
     About,
 }
@@ -216,7 +226,7 @@ const LIVE_PAGE_CHOICES: &[Choice] = &[
 ];
 
 const REMOTE_CHOICES: &[Choice] = &[
-    choice("gtv", "Google TV", "Pilene, OK og Tilbage. Hold OK nede for mere: beskrivelse, Min liste og Se videre."),
+    choice("gtv", "Google TV", "Pilene, OK og Tilbage. Hold OK nede for mere: beskrivelse, programsiden, Min liste og Se videre."),
     choice("lg", "LG", "Også talknapper, farveknapper, LIST, GUIDE og CH +/–, som på LG's fjernbetjening."),
     Choice { value: "", label: "Vis fjernbetjeningen", text: Some("Knapperne og hvad de gør, der hvor du er."), action: Some(ChoiceAction::ShowRemote) },
 ];
@@ -243,6 +253,11 @@ const QUALITY_CHOICES: &[Choice] = &[
     choice("540", "540p", "Til et svagt net."),
 ];
 
+const OK_ON_EPISODE_CHOICES: &[Choice] = &[
+    choice("play", "Afspil med det samme", "OK på et afsnit, en film eller noget i Se videre starter det. Hold OK nede for at åbne programsiden."),
+    choice("page", "Åbn programsiden", "OK åbner altid programsiden først, hvor Afspil står. Som på DR's egen app."),
+];
+
 /// The themes (theme.ts `themes()`): the web app has one
 const THEME_CHOICES: &[Choice] = &[plain("bolli", "Bolli")];
 
@@ -265,6 +280,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { id: SettingId::Subtitles, label: "Undertekster", key: keys::SUBTITLES, default: "foreign", choices: SUBTITLE_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Access, label: "Tilgængelighed", key: keys::ACCESS, default: "off", choices: ACCESS_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Quality, label: "Kvalitet", key: keys::QUALITY, default: "auto", choices: QUALITY_CHOICES, effect: Effect::None },
+    Setting { id: SettingId::OkOnEpisode, label: "OK på et afsnit", key: keys::OK_ON_EPISODE, default: "play", choices: OK_ON_EPISODE_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Theme, label: "Tema", key: keys::THEME, default: "bolli", choices: THEME_CHOICES, effect: Effect::Reload },
     Setting { id: SettingId::About, label: "Om Bolli DR", key: "", default: "", choices: &[], effect: Effect::None },
 ];
@@ -330,6 +346,16 @@ impl Settings {
         self.wish(keys::ACCESS, Access::parse, Access::Off)
     }
 
+    /// OK on a single title or in Se videre: what it does (beyond the web app, which always opens the page)
+    pub fn ok_on_episode(&self) -> OkOnEpisode {
+        self.wish(keys::OK_ON_EPISODE, OkOnEpisode::parse, OkOnEpisode::Play)
+    }
+
+    /// OK on a single title plays it at once (the default)
+    pub fn ok_plays(&self) -> bool {
+        self.ok_on_episode() == OkOnEpisode::Play
+    }
+
     pub fn wished_quality(&self) -> Quality {
         self.wish(keys::QUALITY, Quality::parse, Quality::Auto)
     }
@@ -381,6 +407,7 @@ impl Settings {
             SettingId::Subtitles => self.wished_subtitles().as_str().to_string(),
             SettingId::Access => self.wished_access().as_str().to_string(),
             SettingId::Quality => self.wished_quality().as_str().to_string(),
+            SettingId::OkOnEpisode => self.ok_on_episode().as_str().to_string(),
             SettingId::Theme => self.theme_id(),
             SettingId::About => VERSION.to_string(),
         }
@@ -441,9 +468,9 @@ mod tests {
     #[test]
     fn rows_in_the_web_apps_order_with_danish_labels() {
         let labels: Vec<_> = SETTINGS.iter().map(|s| s.label).collect();
-        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "Tema", "Om Bolli DR"]);
+        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Bolli DR"]);
         let keys: Vec<_> = SETTINGS.iter().map(|s| s.key).collect();
-        assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "theme", ""]);
+        assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "okOnEpisode", "theme", ""]);
     }
 
     #[test]
@@ -542,6 +569,28 @@ mod tests {
         assert_eq!(Access::Signed.among(&[Access::Spoken]), Access::Off);
         assert_eq!(Access::Off.among(&[Access::Spoken]), Access::Off);
         assert_eq!((Quality::Auto.height(), Quality::P540.height()), (1080, 540));
+    }
+
+    #[test]
+    fn ok_on_an_episode_plays_at_once_by_default_and_the_choice_is_kept() {
+        let store = Arc::new(Store::in_memory());
+        let s = Settings::new(store.clone());
+        assert_eq!((s.ok_on_episode(), s.ok_plays()), (OkOnEpisode::Play, true));
+        assert_eq!(s.value_label(SettingId::OkOnEpisode), "Afspil med det samme");
+        assert_eq!(s.set(SettingId::OkOnEpisode, "page"), Effect::None);
+        assert_eq!((s.ok_on_episode(), s.ok_plays()), (OkOnEpisode::Page, false));
+        assert_eq!(store.load::<String>("okOnEpisode").as_deref(), Some("page"));
+        assert_eq!((s.value_label(SettingId::OkOnEpisode).as_str(), s.current_choice(SettingId::OkOnEpisode)), ("Åbn programsiden", Some(1)));
+        // An unknown value changes nothing; junk in the store is the default
+        assert_eq!(s.set(SettingId::OkOnEpisode, "never"), Effect::None);
+        assert!(!s.ok_plays());
+        store.save("okOnEpisode", &"nope");
+        assert!(s.ok_plays());
+        // Survives a restart
+        let dir = crate::api::store::testutil::tempdir("okonepisode");
+        let path = dir.join("store.json");
+        Settings::new(Arc::new(Store::open(&path))).set(SettingId::OkOnEpisode, "page");
+        assert!(!Settings::new(Arc::new(Store::open(&path))).ok_plays());
     }
 
     #[test]

@@ -14,7 +14,7 @@ use crate::ui::Ui;
 
 /// The rows the desktop shows, in the page's order
 pub fn shown_settings() -> Vec<&'static settings::Setting> {
-    settings::SETTINGS.iter().filter(|s| !matches!(s.id, SettingId::Remote | SettingId::ColourKeys)).collect()
+    settings::SETTINGS.iter().filter(|s| !matches!(s.id, SettingId::Remote | SettingId::ColourKeys | SettingId::OkOnEpisode)).collect()
 }
 
 pub struct SettingsScreen {

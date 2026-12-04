@@ -88,7 +88,7 @@ pub fn place_help(place: HelpPlace) -> PlaceHelp {
             title: "På siden",
             lines: &[
                 ("Pilene", "flyt mellem fliserne"),
-                ("OK", "åbn"),
+                ("OK", "afspil afsnit og film, åbn serier"),
                 ("LIST", "flisen på Min liste"),
                 ("0 to gange", "fjern flisen fra Se videre / Min liste"),
                 ("↑ fra øverst", "menuen"),
@@ -98,7 +98,7 @@ pub fn place_help(place: HelpPlace) -> PlaceHelp {
             title: "På siden",
             lines: &[
                 ("Pilene", "flyt mellem fliserne"),
-                ("OK", "åbn"),
+                ("OK", "afspil afsnit og film, åbn serier"),
                 ("LIST", "flisen på Min liste"),
                 ("0 to gange", "fjern flisen fra Se videre / Min liste"),
             ],
@@ -157,7 +157,7 @@ pub const ALL_PLACES: [HelpPlace; 12] = [
 /// Google TV's remote has no GUIDE key: its help opens from Indstillinger, so it lists the whole remote
 pub const GTV_HELP: [Line; 4] = [
     ("Pilene og OK", "flyt og vælg"),
-    ("Hold OK nede", "mere om det, du står på: beskrivelse, Min liste, Se videre"),
+    ("Hold OK nede", "mere om det, du står på: beskrivelse, programsiden, Min liste, Se videre"),
     ("↑ / ↓ i afspilleren", "infobjælken / menuen med undertekster"),
     ("Mikrofonen i Søg", "sig, hvad du søger efter"),
 ];

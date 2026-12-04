@@ -137,6 +137,11 @@ mod key_tests {
 pub enum Action {
     /// OK on a tile: a "Se alle" grid, a channel, a link's page, a programme (main.ts openItem)
     Open(Item),
+    /// OK on a tile of a row of the user's lists (`Some`: Se videre / Min liste): as `Open`, but a title in Se videre
+    /// plays at once
+    OpenIn(Item, Option<crate::api::catalog::UserList>),
+    /// The programme's own page, never its playback (\"Åbn programside\", the player's \"Gå til programsiden\")
+    OpenPage(Item),
     /// A screen on top of the current one
     Push(Box<dyn View>),
     /// As the Back key: pop the top screen, else to Forside, else exit

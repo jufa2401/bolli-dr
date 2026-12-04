@@ -46,7 +46,7 @@ export class FakeTv implements Tv {
     this.s.running = true;
     this.s.log = [];
     Object.assign(this.s, { mode: "browse", focus: "menu", menu: 0, tile: 0, menuOpen: false, held: null, vod: null, paused: false, ch: 0 });
-    for (const l of ["start 0.7.1 APPID=Some(\"org.bolli.dr.native\")", "luna ready as com.webos.media.client.x", "screensaver: registered as bolli", "first frame", "video window 1 placed: true"]) this.put(l);
+    for (const l of ["start 0.7.2 APPID=Some(\"org.bolli.dr.native\")", "luna ready as com.webos.media.client.x", "screensaver: registered as bolli", "first frame", "video window 1 placed: true"]) this.put(l);
     this.put("page /: 12 rows");
   }
 

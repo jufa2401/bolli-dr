@@ -167,7 +167,7 @@ describe("a full run against the fake TV", () => {
     expect(fake.s.running).toBe(false);
     expect(report.teardown?.errors).toEqual([]);
     expect(report.teardown?.restored).toContain(`${ORIGINAL} is in front`);
-    expect(report.appVersion).toBe("0.7.1");
+    expect(report.appVersion).toBe("0.7.2");
   });
 
   test("the title hunt skips a tile that is no title, then finds a clear and an encrypted one", async () => {

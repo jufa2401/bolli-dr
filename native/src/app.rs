@@ -6,7 +6,7 @@
 
 use crate::api::account::PersonalEvent;
 use crate::api::auth::{KeepAlive, text as login_text};
-use crate::api::catalog::{self, Item, opens_detail};
+use crate::api::catalog::{self, Item, UserList, opens_detail};
 use crate::dr::{self, Channel};
 use crate::jobs::{self, Jobs, Pending};
 use crate::keys::{KeyPump, RawKey};
@@ -460,6 +460,8 @@ impl App {
     }
 
     fn key(&mut self, env: &mut Env, key: Key) {
+        // Every start (a title, a zap) is timed from the press that caused it
+        crate::starttiming::mark_key();
         let used = self.route(env, key);
         // A held OK nobody uses acts as OK (core/keys.ts: `if (!press(KEY.HOLD)) press(KEY.OK)`)
         if key == Key::Hold && !used {
@@ -618,7 +620,7 @@ impl App {
     /// A button of the held-OK panel (the panel is closed): what OK, LIST or 0 would do on the tile
     fn perform_hold(&mut self, env: &mut Env, action: HoldAction) {
         match action {
-            HoldAction::Open(item) => self.open_item(env, item),
+            HoldAction::Open(item) | HoldAction::OpenPage(item) => self.open_page(env, item),
             HoldAction::Play(item) => self.play(env, Box::new(VodPlayerView::new(item, Vec::new()))),
             HoldAction::AddToList(item) => {
                 self.hold_actions.list_key(ctx!(env, &self.live), &item);
@@ -734,6 +736,21 @@ impl App {
 
     /// OK on a tile (main.ts openItem)
     fn open_item(&mut self, env: &mut Env, item: Item) {
+        self.open_tile(env, item, None);
+    }
+
+    /// OK on a tile (`list`: the user's list its row is, if any): a single playable title, or anything in Se videre,
+    /// plays at once unless Indstillinger › \"OK på et afsnit\" says to open the page first; everything else opens
+    fn open_tile(&mut self, env: &mut Env, item: Item, list: Option<UserList>) {
+        if catalog::plays_on_ok(&item, list) && session::settings().ok_plays() {
+            self.play(env, Box::new(VodPlayerView::new(item, Vec::new())));
+        } else {
+            self.open_page(env, item);
+        }
+    }
+
+    /// What opening an item shows: its list, channel, link or programme page (main.ts `openItem`)
+    fn open_page(&mut self, env: &mut Env, item: Item) {
         if let Some(row) = item.list {
             self.push(env, Box::new(GridView::new(*row)));
         } else if item.kind == "channel" || item.path.starts_with("/kanal/") {
@@ -794,6 +811,8 @@ impl App {
             for a in std::mem::take(&mut env.actions) {
                 match a {
                     Action::Open(item) => self.open_item(env, item),
+                    Action::OpenIn(item, list) => self.open_tile(env, item, list),
+                    Action::OpenPage(item) => self.open_page(env, item),
                     Action::Push(v) => self.push(env, v),
                     Action::Back => self.back(env),
                     Action::Zap(i) => self.open_live(env, Some(i)),

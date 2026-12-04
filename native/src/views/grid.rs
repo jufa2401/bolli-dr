@@ -184,7 +184,7 @@ impl View for GridView {
         match key {
             Key::Ok => {
                 if let Some(item) = self.items.get(self.focus) {
-                    ctx.act(Action::Open(item.clone()));
+                    ctx.act(Action::OpenIn(item.clone(), self.row.list));
                 }
                 true
             }

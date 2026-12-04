@@ -539,6 +539,16 @@ pub fn opens_detail(item: &Item) -> bool {
     !item.path.is_empty() && item.list.is_none() && item.kind != "link" && item.kind != "channel" && !item.path.starts_with("/kanal/")
 }
 
+/// OK on this tile starts playback at once (the TV app's one-press play) instead of opening its page: a single
+/// playable title (an episode, a film or other standalone programme) anywhere, and any title in the user's "Se videre"
+/// (`list`: the row it sits in). Series and seasons, links, channels, events and "Se alle" tiles are never played
+/// from a tile, and nothing without an id (the player's own page links) is.
+pub fn plays_on_ok(item: &Item, list: Option<UserList>) -> bool {
+    let single = matches!(item.kind.as_str(), "episode" | "program" | "movie");
+    let in_continue = list == Some(UserList::Continue) && !matches!(item.kind.as_str(), "show" | "season" | "link" | "channel" | "event" | "more");
+    !item.id.is_empty() && item.list.is_none() && item.event.is_none() && (single || in_continue) && !item.path.starts_with("/kanal/")
+}
+
 /// "58 min" / "1 t 29 min" / "1 t" (detail pages, the player)
 pub fn format_duration(seconds: u32) -> String {
     if seconds == 0 {
@@ -851,6 +861,35 @@ mod tests {
         it.kind = "program".into();
         it.path = "/kanal/dr1_20875".into();
         assert!(!opens_detail(&it));
+    }
+
+    #[test]
+    fn one_press_play_rules() {
+        let it = |kind: &str| Item { id: "7".into(), kind: kind.into(), path: format!("/{kind}/x_7"), ..Default::default() };
+        // A single title plays; a series, a season, a link, a channel or an event keeps its page or list
+        for kind in ["episode", "program", "movie"] {
+            assert!(plays_on_ok(&it(kind), None), "{kind}");
+        }
+        for kind in ["show", "season", "link", "channel", "event", "more", ""] {
+            assert!(!plays_on_ok(&it(kind), None), "{kind}");
+            assert!(!plays_on_ok(&it(kind), Some(UserList::Bookmarks)), "{kind} in Min liste");
+        }
+        // Se videre: any title that can play, not a series, season or link
+        assert!(plays_on_ok(&it("episode"), Some(UserList::Continue)));
+        assert!(plays_on_ok(&it("link-ish"), Some(UserList::Continue)));
+        assert!(!plays_on_ok(&it("show"), Some(UserList::Continue)));
+        for kind in ["season", "link", "channel", "event", "more"] {
+            assert!(!plays_on_ok(&it(kind), Some(UserList::Continue)), "{kind} in Se videre");
+        }
+        // Min liste is not Se videre
+        assert!(plays_on_ok(&it("movie"), Some(UserList::Bookmarks)));
+        assert!(!plays_on_ok(&it("show"), Some(UserList::Bookmarks)));
+        // Never without an id, on a "Se alle" tile or a channel's path
+        assert!(!plays_on_ok(&Item { id: String::new(), ..it("episode") }, None));
+        assert!(!plays_on_ok(&Item { list: Some(Box::default()), ..it("program") }, Some(UserList::Continue)));
+        assert!(!plays_on_ok(&Item { path: "/kanal/dr1_20875".into(), ..it("program") }, None));
+        let ev = Item { event: Some(LiveEvent { start: 0, end: 1, channel_id: "c".into(), vod_id: String::new() }), ..it("program") };
+        assert!(!plays_on_ok(&ev, None));
     }
 
     #[test]

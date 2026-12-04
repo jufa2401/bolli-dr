@@ -547,7 +547,8 @@ impl View for PageView {
             }
             Key::Ok => {
                 if let Some(item) = self.focused_item() {
-                    ctx.act(Action::Open(item));
+                    let list = self.rows.get(self.focus.max(0) as usize).filter(|_| self.focus >= 0).and_then(|r| r.data.list);
+                    ctx.act(Action::OpenIn(item, list));
                 }
                 true
             }

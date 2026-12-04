@@ -120,9 +120,22 @@ pub struct Tuner {
     /// What was last loaded (a stall loads it again), and when the zap started and for which channel (`noteZap`)
     last_load: Option<(String, u32)>,
     zap: Option<(String, u64)>,
+    /// The key press that caused the zap came this long before it (ms), for the start-up timing line
+    zap_lead_ms: u64,
     /// A picture that stands still is loaded again at the live edge (live-player.ts `watchStill`)
     still: StillWatch,
     pub perf: PerfLog,
+}
+
+/// The parts of a zap's start-up line: a live stream is known, so fetching is only the key press's lead; the rest
+/// is the media server's own times from the command
+fn zap_times(lead_ms: u64, st: &Status) -> crate::starttiming::StartTimes {
+    crate::starttiming::StartTimes {
+        fetch: lead_ms,
+        picture_after_command: st.picture_ms.unwrap_or(0),
+        load: st.loaded_ms,
+        load_completed: st.load_completed_ms,
+    }
 }
 
 fn play(url: &str, max_height: u32) -> Cmd {
@@ -154,6 +167,7 @@ impl Tuner {
                 };
                 self.last_load = Some((url.to_string(), height));
                 self.zap = Some((c.title.clone(), now));
+                self.zap_lead_ms = crate::starttiming::key_lead_ms();
                 self.still.reset();
                 Some(play(url, height))
             }
@@ -190,6 +204,7 @@ impl Tuner {
         if running {
             if let Some((title, at)) = self.zap.take() {
                 crate::log(&self.perf.note_zap(&title, now.saturating_sub(at)));
+                crate::log(&crate::starttiming::start_line(&title, &zap_times(self.zap_lead_ms, st)));
             }
         }
         if let Some(again) = self.still.tick(now, running && !st.paused, st.position_ms) {
@@ -648,6 +663,17 @@ mod tests {
         assert_eq!(t.perf.zaps[0].0, d.channels[0].title);
         assert!((300..=1500).contains(&t.perf.zaps[0].1), "{:?}", t.perf.zaps);
         assert!(t.perf.stalls.is_empty());
+    }
+
+    #[test]
+    fn a_zaps_start_line_has_the_media_servers_times() {
+        let st = Status { picture_ms: Some(900), loaded_ms: Some(60), load_completed_ms: Some(700), ..Default::default() };
+        assert_eq!(
+            crate::starttiming::start_line("DR1", &zap_times(25, &st)),
+            "start: DR1 ok->picture 925 ms (fetch 25 ms, load 60 ms, loadCompleted 700 ms)"
+        );
+        let none = zap_times(0, &Status::default());
+        assert_eq!((none.load, none.load_completed), (None, None));
     }
 
     #[test]

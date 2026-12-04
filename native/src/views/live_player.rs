@@ -135,7 +135,7 @@ impl LivePlayerView {
                 drop(hub);
                 if let Some((path, title)) = page.filter(|(p, _)| !p.is_empty()) {
                     ctx.act(Action::Back);
-                    ctx.act(Action::Open(Item { kind: "episode".into(), path, title, ..Default::default() }));
+                    ctx.act(Action::OpenPage(Item { kind: "episode".into(), path, title, ..Default::default() }));
                 }
             }
         }

@@ -28,6 +28,7 @@ use crate::ui::pmenu::{Entry, PlayerMenu, PmKey};
 use crate::ui::subs;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::starttiming::StartTimes;
 use crate::vod::{self, Reporter, SeekKeys, Watched};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -351,6 +352,32 @@ pub struct VodPlayerView {
     /// The title Back left is still loaded: it continues at this position (ms) without loading, and when the media
     /// server does not show it playing by the deadline (ms on this view's clock) it is loaded as usual
     continuing: Option<(u64, u64)>,
+    /// The start being timed: its log line comes with the first picture
+    timing: Option<StartMarks>,
+}
+
+/// What the view knows of a start for its timing line (ms on the view's clock)
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StartMarks {
+    /// The key press that began it came this long before `begin`
+    lead_ms: u64,
+    begun_ms: u64,
+    /// When the load command went to the media server
+    command_ms: Option<u64>,
+}
+
+impl StartMarks {
+    /// The parts of the line when the picture shows at `now_ms`: `picture`, `loaded` and `completed` are the media
+    /// server's own times from its command (the picture falls back to the view's clock when it reported none)
+    fn times(&self, now_ms: u64, picture: Option<u64>, loaded: Option<u64>, completed: Option<u64>) -> StartTimes {
+        let command = self.command_ms.unwrap_or(self.begun_ms);
+        StartTimes {
+            fetch: self.lead_ms + command.saturating_sub(self.begun_ms),
+            picture_after_command: picture.unwrap_or_else(|| now_ms.saturating_sub(command)),
+            load: loaded,
+            load_completed: completed,
+        }
+    }
 }
 
 impl VodPlayerView {
@@ -405,6 +432,7 @@ impl VodPlayerView {
             back_pressed: false,
             opening: false,
             continuing: None,
+            timing: None,
         }
     }
 
@@ -451,6 +479,7 @@ impl VodPlayerView {
         self.countdown.stop();
         self.ended_handled = false;
         // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
+        self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None });
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
         self.seek.cancel();
         self.menu.close();
@@ -507,6 +536,9 @@ impl VodPlayerView {
 
     fn send_play(&mut self, ctx: &mut Ctx, url: String) {
         ctx.media(Cmd::PlayVod { url, start_pos: (self.start_at_s * 1000.0) as u64 });
+        if let Some(t) = self.timing.as_mut() {
+            t.command_ms = Some(self.now_ms);
+        }
         self.sent = true;
         self.gate.sent(self.now_ms);
         self.stall.restart(self.now_ms);
@@ -736,7 +768,7 @@ impl VodPlayerView {
     fn leave_for(&mut self, ctx: &mut Ctx, item: Item) {
         self.opening = true;
         ctx.act(Action::Back);
-        ctx.act(Action::Open(item));
+        ctx.act(Action::OpenPage(item));
     }
 
     // ---- the end
@@ -919,6 +951,15 @@ impl View for VodPlayerView {
                 if moving && !self.running {
                     // The picture runs: the bar shows the key hints instead of "Henter …"
                     self.running = true;
+                    if let Some(t) = self.timing.take() {
+                        // A held title continues without a load of its own: only the whole is known
+                        let line = if self.continuing.is_some() {
+                            crate::starttiming::held_line(&self.item.title, t.lead_ms + now.saturating_sub(t.begun_ms))
+                        } else {
+                            crate::starttiming::start_line(&self.item.title, &t.times(now, st.picture_ms, st.loaded_ms, st.load_completed_ms))
+                        };
+                        crate::log(&line);
+                    }
                     self.show_osd(ctx, false);
                 }
                 if st.position_ms > 0 {
@@ -1160,6 +1201,24 @@ mod tests {
         c.update(10_000, 2100, true);
         assert_eq!(c.at(10_000, true, 60_000), 2100);
         assert_eq!(c.at(10_250, true, 60_000), 2350);
+    }
+
+    #[test]
+    fn the_start_line_counts_from_the_key_press() {
+        // Pressed 30 ms before begin; the load command went 400 ms after begin; the media server's picture came
+        // 1500 ms after the command
+        let marks = StartMarks { lead_ms: 30, begun_ms: 1000, command_ms: Some(1400) };
+        let t = marks.times(2900, Some(1500), Some(80), Some(900));
+        assert_eq!((t.fetch, t.ok_to_picture()), (430, 1930));
+        assert_eq!(
+            crate::starttiming::start_line("Deadline", &t),
+            "start: Deadline ok->picture 1930 ms (fetch 430 ms, load 80 ms, loadCompleted 900 ms)"
+        );
+        // No picture time from the media server: the view's clock stands in
+        let t = marks.times(2900, None, None, None);
+        assert_eq!((t.picture_after_command, t.load, t.load_completed), (1500, None, None));
+        // Never sent: all of it is fetching
+        assert_eq!(StartMarks { lead_ms: 0, begun_ms: 5, command_ms: None }.times(5, None, None, None).fetch, 0);
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub mod keys {
     pub const CHOICE_LATEST: &str = "choiceLatest";
     /// choices.ts: 'auto' | '1080' | '720' | '540'
     pub const QUALITY: &str = "quality";
+    /// settings.ts: 'play' | 'page' (OK on a single title: play at once, or open its page; the TV app's)
+    pub const OK_ON_EPISODE: &str = "okOnEpisode";
     /// theme id
     pub const THEME: &str = "theme";
     /// main.ts: {channels, schedules, savedAt}, Live's last known state

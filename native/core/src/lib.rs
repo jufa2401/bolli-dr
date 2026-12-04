@@ -23,6 +23,7 @@ pub mod prefetch;
 pub mod qr;
 pub mod session;
 pub mod settings;
+pub mod starttiming;
 pub mod subtitles;
 pub mod vod;
 pub mod vodhold;

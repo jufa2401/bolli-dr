@@ -1,9 +1,10 @@
 //! OK held on a tile (Google TV's remote has neither LIST nor 0): its text and what can be done with it, in the panel
-//! (src/dr/ui/actions.ts `holdKey`): Åbn (open it; none on its own page), Tilføj til Min liste, Fjern fra <liste>. Not a
+//! (src/dr/ui/actions.ts `holdKey`): Åbn (open it; none on its own page), Tilføj til Min liste, Fjern fra <liste>. A tile
+//! that OK plays at once (a single title, anything in Se videre) has Afspil and Åbn programside instead of Åbn. Not a
 //! programme (a channel, a link, "Se alle"): no panel, and the held OK acts as OK.
 
 use crate::api::account::listable;
-use crate::api::catalog::{Item, UserList};
+use crate::api::catalog::{Item, UserList, plays_on_ok};
 use crate::misc::toasts::NO_TEXT;
 use crate::session::{to_account, to_account_list};
 use crate::ui::view::{Action, Ctx};
@@ -16,6 +17,8 @@ pub enum HoldAction {
     Open(Item),
     /// An episode plays (as OK does on the detail page's episodes)
     Play(Item),
+    /// Åbn programside: the page of a title that OK plays
+    OpenPage(Item),
     AddToList(Item),
     RemoveFrom(UserList, Item),
 }
@@ -29,8 +32,21 @@ pub enum OpenWith<'a> {
     Open,
     /// "Afspil"
     Play,
+    /// OK plays the tile: "Afspil", and "Åbn programside" so the page is still reachable
+    PlayAndPage,
     #[allow(dead_code)]
     Label(&'a str),
+}
+
+pub const PAGE_LABEL: &str = "Åbn programside";
+
+/// The first button of a tile's panel: where OK plays the tile (`ok_plays`: Indstillinger says so), the panel offers
+/// Afspil and the page; a title without a page of its own has only Afspil. Else as asked.
+pub fn tile_open<'a>(open: OpenWith<'a>, item: &Item, list: Option<UserList>, ok_plays: bool) -> OpenWith<'a> {
+    if open != OpenWith::Open || !ok_plays || !plays_on_ok(item, list) {
+        return open;
+    }
+    if item.path.is_empty() { OpenWith::Play } else { OpenWith::PlayAndPage }
 }
 
 /// `holdKey`: the panel for `item` in a row of `list` (None: not one of the user's lists); None when it is not a programme
@@ -43,6 +59,10 @@ pub fn hold_content(item: &Item, list: Option<UserList>, open: OpenWith) -> Opti
         OpenWith::Nothing => {}
         OpenWith::Open => buttons.push(("Åbn".into(), HoldAction::Open(item.clone()))),
         OpenWith::Play => buttons.push(("Afspil".into(), HoldAction::Play(item.clone()))),
+        OpenWith::PlayAndPage => {
+            buttons.push(("Afspil".into(), HoldAction::Play(item.clone())));
+            buttons.push((PAGE_LABEL.into(), HoldAction::OpenPage(item.clone())));
+        }
         OpenWith::Label(l) => buttons.push((l.into(), HoldAction::Open(item.clone()))),
     }
     if list != Some(UserList::Bookmarks) {
@@ -66,7 +86,8 @@ pub fn hold_content(item: &Item, list: Option<UserList>, open: OpenWith) -> Opti
 
 /// A held OK on `item`: the panel opens (true), or the key is not used (false: the shell acts as OK)
 pub fn hold_key(ctx: &mut Ctx, item: Option<&Item>, list: Option<UserList>, open: OpenWith) -> bool {
-    match item.and_then(|it| hold_content(it, list, open)) {
+    let ok_plays = crate::session::settings().ok_plays();
+    match item.and_then(|it| hold_content(it, list, tile_open(open, it, list, ok_plays))) {
         Some(content) => {
             ctx.act(Action::Hold(content));
             true
@@ -109,6 +130,34 @@ mod tests {
         let c = hold_content(&item("episode"), None, OpenWith::Play).unwrap();
         assert_eq!(labels(&c), ["Afspil", "Tilføj til Min liste"]);
         assert!(matches!(c.buttons[0].1, HoldAction::Play(_)));
+    }
+
+    #[test]
+    fn a_tile_that_ok_plays_has_play_and_the_page() {
+        let it = Item { path: "/episode/deadline_7".into(), ..item("episode") };
+        let open = tile_open(OpenWith::Open, &it, None, true);
+        assert_eq!(open, OpenWith::PlayAndPage);
+        let c = hold_content(&it, None, open).unwrap();
+        assert_eq!(labels(&c), ["Afspil", "Åbn programside", "Tilføj til Min liste"]);
+        assert!(matches!(&c.buttons[0].1, HoldAction::Play(i) if i.id == "7"));
+        assert!(matches!(&c.buttons[1].1, HoldAction::OpenPage(i) if i.id == "7"));
+        // Anything in Se videre, with Fjern fra last
+        let c = hold_content(&item("program"), Some(UserList::Continue), tile_open(OpenWith::Open, &Item { path: "/p/x".into(), ..item("program") }, Some(UserList::Continue), true)).unwrap();
+        assert_eq!(labels(&c), ["Afspil", "Åbn programside", "Tilføj til Min liste", "Fjern fra Se videre"]);
+    }
+
+    #[test]
+    fn the_panel_is_as_before_where_ok_does_not_play() {
+        let ep = Item { path: "/episode/x_7".into(), ..item("episode") };
+        // The setting says open the page
+        assert_eq!(tile_open(OpenWith::Open, &ep, None, false), OpenWith::Open);
+        // A series, and a title that is a button of the detail page's own episodes, keep what they asked
+        let show = Item { path: "/serie/x_7".into(), ..item("show") };
+        assert_eq!(tile_open(OpenWith::Open, &show, None, true), OpenWith::Open);
+        assert_eq!(tile_open(OpenWith::Play, &ep, None, true), OpenWith::Play);
+        assert_eq!(tile_open(OpenWith::Nothing, &ep, None, true), OpenWith::Nothing);
+        // No page of its own: nothing to open
+        assert_eq!(tile_open(OpenWith::Open, &item("episode"), None, true), OpenWith::Play);
     }
 
     #[test]

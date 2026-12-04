@@ -44,6 +44,10 @@ pub struct Status {
     pub started_ms: Option<u64>,
     /// From the zap to the pipeline's first videoInfo (the decoder has the picture)
     pub picture_ms: Option<u64>,
+    /// From the zap to the media server's reply to `load` (the start-up timing line)
+    pub loaded_ms: Option<u64>,
+    /// From the zap to the media server's `loadCompleted` event (the start-up timing line)
+    pub load_completed_ms: Option<u64>,
     pub width: u32,
     pub height: u32,
     pub frame_rate: f32,
@@ -306,6 +310,8 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         if start_pos > 0 && !control("seek", &id, &format!(",\"position\":{start_pos}")) {
                             retry_seek = Some(start_pos);
                         }
+                        let completed = zapped_at.elapsed().as_millis() as u64;
+                        set(&status, |s| s.load_completed_ms = Some(completed));
                         if hold {
                             load = Load::Ready;
                             set(&status, |s| s.state = "pause".into());
@@ -462,6 +468,8 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                         s.error.clear();
                         s.started_ms = None;
                         s.picture_ms = None;
+                        s.loaded_ms = None;
+                        s.load_completed_ms = None;
                         s.vod = !live;
                         s.position_ms = 0;
                         s.duration_ms = 0;
@@ -515,7 +523,9 @@ fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status:
                             continue;
                         }
                     };
-                    crate::log(&format!("load ({} ms) -> {reply}", t0.elapsed().as_millis()));
+                    let loaded = t0.elapsed().as_millis() as u64;
+                    set(&status, |s| s.loaded_ms = Some(loaded));
+                    crate::log(&format!("load ({loaded} ms) -> {reply}"));
                     let v: serde_json::Value = serde_json::from_str(&reply).unwrap_or_default();
                     let Some(id) = v["mediaId"].as_str().map(|s| s.to_string()) else {
                         set(&status, |s| {
