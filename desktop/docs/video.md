@@ -65,8 +65,8 @@ every 5 s with `--stats`.
 - Startup: the player reported Playing 1.5 s after launch (catalog fetch included). AVPlayer starts on a lower
   variant and switches to 1080p50 within about 8 s. The 17 to 31 dropped frames all happen around that switch.
 - **A/V sync was not instrumented.** AVPlayer clocks video to audio itself; nothing looked off. On a 60 Hz display,
-  50 fps content has inherent 5:6 cadence judder; a follow-up is `AVDisplayCriteria`/display mode matching
-  (switch the display to 50 Hz in fullscreen).
+  50 fps content has inherent 5:6 cadence judder: the app now switches the display to 50/100 Hz in full screen when
+  it can (below, "Display refresh rate").
 - **AES-128 on demand works natively.** Title 626929's `/dk/encrypted/` fMP4 master (separate audio
   renditions, `EXT-X-KEY:METHOD=AES-128`, byte-range `EXT-X-MAP`) played straight from DR's address, with no
   proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots/macos-encrypted-vod.jpg`). The TV's
@@ -92,6 +92,86 @@ Same machine and method, 2026-12-04: the full app on bolli-core, title 626929 ("
 AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; bolli-desktop RSS 125 MB. The app
 redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
 position, a frame is drawn about once a second. Screenshots: `screenshots/desktop-vod-*.jpg`.
+
+### Full screen: WindowServer CPU (round 4)
+
+Same machine and method (60 s of `top -l 31 -s 2` from 25 s after launch, first sample dropped, % of one core),
+2026-12-04, display BetterDisplay's virtual "TV4K" at 1920x1080 60 Hz. "Full screen" is macOS's native full-screen
+space (`--fullscreen`, the window's green button / ⌃⌘F), the bar hidden. Live = DR1 1920x1080p50 8.6 Mbit/s;
+on demand = 626929 1920x1080p25 6.5 Mbit/s with DR's subtitles. Runs another agent's app overlapped (a second GPUI
+window on the same screen) were thrown away and run again; every kept run shows a frame rate in every `--stats`
+line (the video was on screen). Each run: `bolli-desktop … --fullscreen --stats --quit-after 100 --size 1920x1080`,
+the mouse left still in the middle of the screen.
+
+| Run | bolli-desktop | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
+|---|---|---|---|---|
+| Live, 1920x1080 window | 5.7 | 4.0 | 5.9 | **38.9** (41.1) |
+| Live, full screen (3 runs) | 6.6 / 5.8 / 6.1 | 4.9 / 4.8 / 5.2 | 6.0 / 5.8 / 5.9 | **19.4 / 18.5 / 18.8** (max 22.7) |
+| Live, full screen, GPUI layer hidden (3 runs) | 6.4 / 6.3 / 6.1 | 5.0 / 5.1 / 4.9 | 5.8 | **18.4 / 18.5 / 18.5** (max 20.2) |
+| Live, full screen, GPUI layer hidden + window opaque | 6.4 | 5.3 | 5.8 | **18.7** (20.5) |
+| Live, full screen, video view moved above GPUI's | 6.4 | 5.3 | 5.8 | **18.6** (20.0) |
+| On demand, 1920x1080 window | 5.1 | 2.7 | 5.4 | **21.5** (23.6) |
+| On demand, full screen (3 runs) | 5.1 / 4.4 / 5.0 | 2.6 / 2.1 / 2.7 | 5.2 / 4.5 / 5.3 | **10.5 / 7.6 / 10.5** (max 11.5) |
+| On demand, full screen, GPUI layer hidden (3 runs) | 5.4 / 5.1 / 4.9 | 2.7 / 2.7 / 2.5 | 5.1 / 5.3 / 5.1 | **10.4 / 10.6 / 9.9** (max 11.7) |
+
+- **Native full screen alone halves WindowServer**: live 38.9 → 18.9 % (mean of 3), on demand 21.5 → 9.5 %. That
+  needs nothing from the app beyond being in a full-screen space (no desktop, wallpaper or other windows to
+  composite). Full screen live 1080p50 now costs about 36 % of one core in total (app 6, decoder 5, audio 6,
+  WindowServer 19), against 57 % in a window.
+- **Hiding GPUI's layer while the bar is gone gave nothing measurable**, so it was **not kept**. The experiment
+  (`BOLLI_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
+  drawn over the picture (bar gone, no subtitle line, no toast): `setHidden:YES` on GPUIView's `CAMetalLayer` (the
+  view stays, so it keeps the keys and the mouse moves that bring the bar back); that plus the window made opaque
+  and black; or the video's view moved above GPUI's. Live: 18.9 % (off, mean of 3) vs 18.5 % (layer hidden, mean
+  of 3), 18.7 % (opaque), 18.6 % (above), all inside the off runs' own spread (18.5–19.4). On demand: 9.5 % (off)
+  vs 10.3 % (hidden). The gap to "zero" that a direct-to-display (independent flip) path would give did not open.
+- Why not, as far as can be told from here: WindowServer only scans a layer out directly when it can put it on a
+  hardware display plane. The mini's only "display" is a BetterDisplay **virtual** screen (`CGVirtualDisplay`, used
+  for Sunshine streaming), whose frames WindowServer renders into a buffer anyway; and macOS put a persistent
+  notification banner ("Steam is running in the background") over the full-screen space in every run, which also
+  forces compositing. Both are worth a re-run on a real HDMI/DisplayPort display before ruling the idea out for
+  good; the experiment was about 40 lines in `avf.rs` and was not committed.
+
+### Picture in picture (round 4)
+
+`AVPictureInPictureController` (AVKit, `objc2-av-kit` 0.3) on the same `AVPlayerLayer`: Vindue › Billede i billede,
+or P in a player, live and on demand (the menu also works for the Live list's preview box; not tried). The controller is created
+with the player: AVKit only allows PiP once the layer has shown frames (`isPictureInPicturePossible`), so a request
+waits up to 5 s for that, then says "Billede i billede kan ikke starte lige nu". While PiP plays, the window shows
+macOS's own "This video is playing in picture in picture" placeholder, the app's state stays `Playing` (the layer is
+not "ready for display" in PiP, which the state check allows for), and the window can be minimised (⌘M) or hidden
+(⌘H). The delegate's `restoreUserInterfaceForPictureInPictureStop` unhides the app, deminiaturises the window and
+brings it forward before the video comes back, so PiP's "back to the app" button returns to the player.
+
+Checked on the mini (`docs/screenshots/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
+P twice (on, back), on demand 626929 through the Vindue menu (CGEvent clicks), then Vindue › Minimer (the window left
+the screen, playback went on in PiP: `--stats` position advancing), then PiP's back button (top right of the PiP
+window, shown after a click in it): log `Pip(Restored)` then `Pip(Stopped)` and the window back on screen at its
+place. The same from the menu while minimised (`stopPictureInPicture` also goes through the restore handler): the
+window came back with the video and DR's subtitles in it. In PiP AVPlayer picks a variant for the small window (768x432 for DR1). There is no PiP button in
+macOS's Now Playing panel: `MPRemoteCommandCenter` has no PiP command, and the panel shows none for any app.
+
+### Display refresh rate (round 4)
+
+Indstillinger › Tilpas skærmens Hz (Til by default; `desktop.matchRefreshRate` in the store, a desktop-only row:
+core's settings and the TV are unchanged). In native full screen, with a video playing, `src/display` switches the
+window's display (GPUI's display id is the `CGDirectDisplayID`) to the lowest mode of at least 48 Hz with the same
+size in points and pixels whose rate is a whole multiple of the video's: 50 Hz (else 100 Hz) for DR's 25 and 50 fps.
+`AVDisplayCriteria`/`AVDisplayManager` exist only on tvOS and visionOS, so this uses CoreGraphics:
+`CGDisplayCopyAllDisplayModes`, then `CGBeginDisplayConfiguration` / `CGConfigureDisplayWithDisplayMode` /
+`CGCompleteDisplayConfiguration(kCGConfigureForAppOnly)`, which macOS undoes by itself when the app quits or
+crashes. Leaving full screen, leaving the player, PiP or switching the setting off puts the old mode back at once.
+
+The rate comes from AVPlayer's measured `currentVideoFrameRate`, which wanders (23–28 for 25 fps on demand, 49–52
+for DR1, lower while playback starts): the median of 20 samples, snapped to 23.976/24/25/29.97/30/50/59.94, and
+only once that has held for 10 more samples (without that, 626929's first window snapped to 23.976).
+
+On the mini it cannot switch: every mode the virtual display lists is 60 Hz. The app logs, once per run,
+`display 4: 50.00 fps video at 60 Hz: no mode at this size fits (rates at 1920x1080: 60)` for DR1 and the same at
+25.00 fps for 626929. **The switch and the restore are therefore untested on hardware**; the mode choice is covered
+by tests (`display::tests`: 50 Hz before 100 Hz, never 25 Hz, same size only, HiDPI stays HiDPI, 60 Hz kept for
+59.94 fps, the snapped median). On a display with a 50 Hz mode at the current size, expect a 1–2 s blank while it
+switches, as with any mode change.
 
 ## Linux (Wayland)
 

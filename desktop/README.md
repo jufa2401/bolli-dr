@@ -9,13 +9,15 @@ its own Cargo workspace (own `Cargo.lock` and `target/`); it never touches `nati
 cargo build --release                             # or scripts/remote-build.sh (below)
 target/release/bolli-desktop                      # Forside
 target/release/bolli-desktop --section live       # any section: forside live kategorier born guide sog konto indstillinger
-target/release/bolli-desktop --play DR1 --stats   # live DR1 full screen, player stats every 5 s
+target/release/bolli-desktop --play DR1 --stats   # live DR1 in the player, player stats every 5 s
+target/release/bolli-desktop --play DR1 --fullscreen --pip   # in macOS full screen, then picture in picture
 target/release/bolli-desktop --help
 ```
 
 Keys: arrows move (menu ↔ rows), Enter opens / plays, Esc or Backspace goes back (Backspace deletes in Søg's
-query), Space pauses, ⌃⌘F (or ⌘F) toggles full screen (F alone in a player), ⌘M minimizes, ⌘H hides, ⌘Q quits; the
-menu bar has the same (Bolli DR › Afslut Bolli DR, Vindue › Fuld skærm til/fra). Typing in Søg goes straight into the
+query), Space pauses, ⌃⌘F (or ⌘F) toggles full screen (F alone in a player), P in a player toggles picture in
+picture, ⌘M minimizes, ⌘H hides, ⌘Q quits; the menu bar has the same (Bolli DR › Afslut Bolli DR, Vindue › Fuld
+skærm til/fra, Vindue › Billede i billede). Typing in Søg goes straight into the
 query. The keyboard's media keys, AirPods and Control Center play / pause, skip ±10 s and go to the next episode (or
 the next channel on live), and the Now Playing panel shows the title, the programme, DR's picture and the time. Mouse: hover focuses, a click opens; in a player a move shows the bar, a click pauses, a click on the bar
 seeks; on Live a click picks the channel for the preview box, a double click or a click on the box goes full screen.
@@ -36,16 +38,18 @@ Built (release, on jufalicious) and run on the Mac mini; screenshots in `docs/sc
 | Guide | All channels on a time line (each channel's 6-hour guide each way), half-hour marks, the now line, the window sliding in half hours, Up/Down at the same time, Enter = core's `pick_programme` (live, on demand, or a toast when it airs), info panel | The guide's preview box |
 | Søg | Typed query (no on-screen keyboard: the desktop has one), 150 ms debounce, Serier / Film / Programmer og afsnit, A-Å letters opening poster grids | Voice |
 | Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs Justin) |
-| Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
+| Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tilpas skærmens Hz (desktop only), Tema, Om; saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
 | Media keys, Now Playing (macOS) | `MPRemoteCommandCenter`: play, pause, play/pause, skip ±10 s, next track (next episode; on live the next channel on air), each logged as `remote command … (MPRemoteCommandCenter)`; `MPNowPlayingInfoCenter`: title, programme line, DR's picture, elapsed / duration (live: the live flag, no clock), playing / paused; cleared when nothing plays. Checked on the mini with media keys (`scripts/media-key.swift`) and the menu bar's Now Playing buttons (`docs/screenshots/macos-nowplaying-*.jpg`) | The live list's preview box sets no Now Playing; previous track is off |
-| App (macOS) | Bundle icon drawn by `scripts/make-icon.swift`, "Bolli DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) (`docs/screenshots/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
+| App (macOS) | Bundle icon drawn by `scripts/make-icon.swift`, "Bolli DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) / Billede i billede (`docs/screenshots/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
+| Picture in picture, display Hz (macOS) | AVKit PiP on the player's layer (live and on demand; the window can be minimised or hidden, PiP's back button brings it and the player back: `docs/screenshots/macos-pip-live.jpg`); in full screen the display switches to 50/100 Hz for 25/50 fps video when it has such a mode, and back on leaving (Indstillinger › Tilpas skærmens Hz, `desktop-indstillinger-hz.jpg`). See [docs/video.md](docs/video.md) | No PiP button in macOS's Now Playing panel (none exists); the Hz switch is untested on hardware (the mini's display is 60 Hz only) |
 
 As on the TV, playing an on-demand title needs the login (DR's apps do the same): logged out, Afspil shows
 "Log ind for at afspille" and the login page; once logged in it goes back to where it was. `--play-path PATH`
 opens a page and plays its title without the login, for measurements and screenshots only.
 
 CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with `top`): bolli-desktop 5.2 % of one
-core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. See [docs/video.md](docs/video.md).
+core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. In macOS full screen WindowServer
+halves (live DR1 1080p50: 38.9 → 18.9 %, on demand 21.5 → 9.5 %). See [docs/video.md](docs/video.md).
 
 Linux: the GStreamer backend is unchanged and compiles by design (cfg-gated), but was not built or run this step.
 On Linux the video holder is only as large as the video rect, so the Live screen's transparent margins would show
@@ -61,14 +65,17 @@ what is under the window there (macOS has a black view under the whole window).
   `settings`) over core's models; `mod.rs` has the `Screen` trait, `Env` and `Action`.
 - `src/nav.rs`: sections, keys and the pure focus model (rows that remember their column); `src/ui.rs`: artwork
   cache, tiles, rows, buttons; `src/player/`: the OS players behind `trait Player`; `src/media/`: media keys and Now
-  Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`).
-- `cargo test --release`: 36 tests (focus model, CLI, layout maths, the ported player/login/guide logic, exact vs
-  quick seeks, remote commands, when Now Playing is sent again).
+  Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`); `src/display/`: the display's refresh rate
+  matched to the video in full screen (CoreGraphics modes on macOS).
+- `cargo test --release`: 40 tests (focus model, CLI, layout maths, the ported player/login/guide logic, exact vs
+  quick seeks, remote commands, when Now Playing is sent again, the display mode and frame rate choice, the
+  settings rows).
 
 ## Building and packaging
 
 - **Build host:** GPUI is not compiled on the Mac mini (8 GB, live services). `scripts/remote-build.sh [build|test|both]`
-  mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/bolli-build/`, refuses to build with under 6 GB
+  mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/bolli-build/` (`$BOLLI_BUILD_DIR` for parallel
+  builds), refuses to build with under 6 GB
   free there, builds release under `nice` (6 jobs), and copies `target/release/bolli-desktop` and `Cargo.lock` back.
   A full build took 3 min 36 s there, an incremental one about 10 s.
 - **App bundle:** `scripts/bundle.sh [BINARY]` makes `dist/Bolli DR.app` (bundle id `org.bolli.dr.desktop`,
