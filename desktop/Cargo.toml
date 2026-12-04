@@ -50,6 +50,10 @@ gstreamer-video = "0.25"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 libc = "0.2"
+# MPRIS (media keys, the desktop's media panel) over zbus, not libdbus
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+# Keeps the display on while a video plays (org.freedesktop.ScreenSaver)
+keepawake = "0.6.1"
 
 [profile.release]
 strip = "debuginfo"
