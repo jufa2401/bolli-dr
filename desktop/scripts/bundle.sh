@@ -5,7 +5,7 @@
 #
 # BINARY defaults to desktop/target/release/bolli-desktop (build it first, e.g. with scripts/remote-build.sh).
 # The bundle id is org.bolli.dr.desktop, which is also the app's data directory under ~/Library/Application Support.
-# The icon is the web app's 130 px Bolli icon, scaled. Signed ad hoc (codesign -s -): a downloaded copy needs
+# The icon (AppIcon.icns, CFBundleIconFile) is drawn by scripts/make-icon.swift at every size. Signed ad hoc (codesign -s -): a downloaded copy needs
 # `xattr -dr com.apple.quarantine "Bolli DR.app"` or right-click > Open the first time.
 set -euo pipefail
 
@@ -16,7 +16,6 @@ binary="${1:-$desktop_dir/target/release/bolli-desktop}"
 dist="$desktop_dir/dist"
 app="$dist/Bolli DR.app"
 zip="$dist/Bolli-DR-macos.zip"
-icon_src="$repo_dir/apps/bolli-dr/icon-bolli-130.png"
 
 if [[ ! -x "$binary" ]]; then
     echo "bundle: no binary at $binary (build it first)" >&2
@@ -33,14 +32,9 @@ rm -rf "$app" "$zip"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$binary" "$app/Contents/MacOS/bolli-desktop"
 
-# The icon: every size iconutil wants, from the one picture there is
+# The icon: drawn at every size iconutil wants (a red rounded square, a play glyph, "DR")
 iconset="$(mktemp -d)/AppIcon.iconset"
-mkdir -p "$iconset"
-for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" "$icon_src" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    double=$((size * 2))
-    sips -z "$double" "$double" "$icon_src" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-done
+swift "$script_dir/make-icon.swift" "$iconset"
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
 

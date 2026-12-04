@@ -11,12 +11,12 @@ use objc2_av_foundation::{
     AVLayerVideoGravityResizeAspect, AVPlayer, AVPlayerItemStatus, AVPlayerLayer, AVPlayerTimeControlStatus,
 };
 use objc2_core_graphics::CGColor;
-use objc2_core_media::CMTime;
+use objc2_core_media::{CMTime, kCMTimeZero};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use objc2_quartz_core::{CALayer, CATransaction};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::{PlayState, Player, PlayerEvent, StateTracker, Stats, VideoRect};
+use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
 
 pub struct AvPlayer {
     mtm: MainThreadMarker,
@@ -32,6 +32,17 @@ pub struct AvPlayer {
 fn seconds(t: CMTime) -> Option<f64> {
     let s = unsafe { t.seconds() };
     s.is_finite().then_some(s)
+}
+
+/// `seekToTime:` lands on a keyframe (seconds off); zero tolerance lands on the time itself
+fn seek_player(p: &AVPlayer, to: f64, how: Seek) {
+    unsafe {
+        let t = CMTime::with_seconds(to.max(0.0), 600);
+        match how {
+            Seek::Fast => p.seekToTime(t),
+            Seek::Exact => p.seekToTime_toleranceBefore_toleranceAfter(t, kCMTimeZero, kCMTimeZero),
+        }
+    }
 }
 
 impl AvPlayer {
@@ -78,10 +89,9 @@ impl AvPlayer {
         let Some(item) = (unsafe { p.currentItem() }) else { return };
         if unsafe { item.status() } == AVPlayerItemStatus::ReadyToPlay {
             self.pending_start = None;
-            unsafe {
-                p.seekToTime(CMTime::with_seconds(start, 600));
-                p.play();
-            }
+            // The resume position exactly, not the keyframe before it
+            seek_player(p, start, Seek::Exact);
+            unsafe { p.play() };
         }
     }
 }
@@ -121,13 +131,13 @@ impl Player for AvPlayer {
         }
     }
 
-    fn seek(&mut self, to: f64) {
+    fn seek(&mut self, to: f64, how: Seek) {
         if self.pending_start.is_some() {
             self.pending_start = Some(to.max(0.0));
             return;
         }
         if let Some(p) = &self.player {
-            unsafe { p.seekToTime(CMTime::with_seconds(to.max(0.0), 600)) }
+            seek_player(p, to, how);
         }
     }
 

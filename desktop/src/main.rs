@@ -3,6 +3,7 @@
 
 mod app;
 mod cli;
+mod media;
 mod nav;
 mod player;
 mod screens;
@@ -13,6 +14,52 @@ use gpui_kit::*;
 
 /// The app's id: the macOS bundle id and data directory, the Wayland app_id
 pub const APP_ID: &str = "org.bolli.dr.desktop";
+
+gpui_kit::actions!(bolli, [Quit, ToggleFullScreen, Minimize, Hide, HideOthers, ShowAll]);
+
+/// The menu bar (the app menu is titled by the bundle's name, "Bolli DR") and its key bindings. ⌃⌘F is the Mac's
+/// full-screen key; ⌘F stays as the app's old one (the first binding is the one the menu shows).
+fn set_up_menus(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    // A menu's action runs while GPUI updates the active window, so the window is changed after that (deferred)
+    cx.on_action(|_: &ToggleFullScreen, cx| {
+        cx.defer(|cx| {
+            if let Some(w) = cx.active_window().or_else(|| cx.windows().into_iter().next()) {
+                let _ = w.update(cx, |_, window, _| window.toggle_fullscreen());
+            }
+        })
+    });
+    cx.on_action(|_: &Minimize, cx| {
+        cx.defer(|cx| {
+            if let Some(w) = cx.active_window() {
+                let _ = w.update(cx, |_, window, _| window.minimize_window());
+            }
+        })
+    });
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-f", ToggleFullScreen, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("alt-cmd-h", HideOthers, None),
+    ]);
+    cx.set_menus(vec![
+        Menu::new("Bolli DR").items([
+            MenuItem::os_submenu("Tjenester", SystemMenuType::Services),
+            MenuItem::separator(),
+            MenuItem::action("Skjul Bolli DR", Hide),
+            MenuItem::action("Skjul andre", HideOthers),
+            MenuItem::action("Vis alle", ShowAll),
+            MenuItem::separator(),
+            MenuItem::action("Afslut Bolli DR", Quit),
+        ]),
+        Menu::new("Vindue").items([MenuItem::action("Minimer", Minimize), MenuItem::separator(), MenuItem::action("Fuld skærm til/fra", ToggleFullScreen)]),
+    ]);
+}
 
 /// Where the store (login, settings, resume positions) lives: ~/Library/Application Support/org.bolli.dr.desktop on
 /// macOS, ~/.local/share/org.bolli.dr.desktop on Linux
@@ -43,6 +90,7 @@ fn main() {
 
     gpui_kit::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
+        set_up_menus(cx);
         let bounds = Bounds::centered(None, size(px(opts.width), px(opts.height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
