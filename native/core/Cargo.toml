@@ -9,18 +9,22 @@ description = "Bolli DR's platform-independent core: DR's API, the models behind
 name = "bolli_core"
 
 [features]
+default = ["hlsproxy"]
 # Public test helpers (`api::schedules::tests`, `api::store::testutil`) for a host crate's own tests
 test-util = []
+# The local decrypting HLS proxy (the TV's media server cannot decrypt DR's AES-128 fMP4). A desktop player that
+# decrypts AES-128 itself (AVPlayer, hlsdemux2) builds without it: `default-features = false`.
+hlsproxy = ["dep:tiny_http", "dep:aes", "dep:cbc"]
 
 [dependencies]
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 serde_json = "1"
 qrcodegen = "1.8"
 serde = { version = "1", features = ["derive"] }
-aes = "0.8"
-cbc = { version = "0.1", features = ["alloc"] }
+aes = { version = "0.8", optional = true }
+cbc = { version = "0.1", features = ["alloc"], optional = true }
 jiff = { version = "1.1.0", default-features = false, features = ["std", "static"] }
 m3u8-rs = "6.0.1"
-tiny_http = "0.12.0"
+tiny_http = { version = "0.12.0", optional = true }
 percent-encoding = "2.3.2"
 url = "2.5.9"

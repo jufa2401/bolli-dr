@@ -9,6 +9,7 @@
 pub mod api;
 pub mod danish_time;
 pub mod hls;
+#[cfg(feature = "hlsproxy")]
 pub mod hlsproxy;
 pub mod jobs;
 pub mod lifecycle;
