@@ -98,7 +98,7 @@ impl Holder {
         if (w, h) != self.size {
             let bytes = w * h * 4;
             // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
-            let fd = unsafe { libc::memfd_create(c"bolli-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
+            let fd = unsafe { libc::memfd_create(c"justin-dr-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
             if fd < 0 {
                 return Err("memfd_create failed".into());
             }
@@ -158,7 +158,7 @@ pub struct GstPlayer {
 impl GstPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
-        if std::env::var("BOLLI_HWDEC").as_deref() != Ok("0") {
+        if std::env::var("JDR_HWDEC").as_deref() != Ok("0") {
             for name in HW_DECODERS {
                 if let Some(f) = gst::ElementFactory::find(name) {
                     f.set_rank(gst::Rank::PRIMARY + 10);
@@ -187,7 +187,7 @@ impl GstPlayer {
             let _ = overlay.set_render_rectangle(0, 0, r.w.round() as i32, r.h.round() as i32);
         }
         playbin.set_property("video-sink", &sink);
-        if let Ok(a) = std::env::var("BOLLI_AUDIO_SINK") {
+        if let Ok(a) = std::env::var("JDR_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
             let audio = gst::parse::bin_from_description(&a, true).map_err(|e| format!("audio sink {a}: {e}"))?;
             playbin.set_property("audio-sink", &audio);
@@ -293,7 +293,7 @@ impl Player for GstPlayer {
         }
         self.rect = Some(r);
         if let Err(e) = self.holder.place(r) {
-            eprintln!("bolli-desktop: video holder: {e}");
+            eprintln!("justin-dr: video holder: {e}");
         }
         if let Some(sink) = &self.sink
             && let Some(overlay) = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>()

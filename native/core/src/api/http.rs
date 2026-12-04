@@ -135,7 +135,7 @@ impl UreqHttp {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_global(Some(TIMEOUT))
             .http_status_as_error(false)
-            .user_agent("Mozilla/5.0 (Web0S; Linux) BolliDR-native/0.2")
+            .user_agent("Mozilla/5.0 (Web0S; Linux) JustinDR-native/0.2")
             .build();
         UreqHttp { agent: config.into() }
     }

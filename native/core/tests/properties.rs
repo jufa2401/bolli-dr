@@ -2,9 +2,9 @@
 //! times, URL encoding, and the JSON parsers on arbitrary JSON. The HLS proxy's own properties are in
 //! `src/hlsproxy/props.rs` (they need its private functions).
 
-use bolli_core::api::{account, catalog, http, playback, schedules, search};
-use bolli_core::danish_time::{self, DAY_MS, HOUR_MS, MIN_MS};
-use bolli_core::{hls, subtitles};
+use justin_dr_core::api::{account, catalog, http, playback, schedules, search};
+use justin_dr_core::danish_time::{self, DAY_MS, HOUR_MS, MIN_MS};
+use justin_dr_core::{hls, subtitles};
 use percent_encoding::percent_decode_str;
 use proptest::prelude::*;
 use serde_json::{Map, Number, Value};

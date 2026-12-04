@@ -1,6 +1,6 @@
 //! Persistent key/value JSON store: the web app's versioned localStorage (src/core/store.ts) as one file.
 //!
-//! Keys are the web app's: `bolli.v1.<key>` (the prefix is the store's version; a change of format bumps it and
+//! Keys are the web app's: `justindr.v1.<key>` (the prefix is the store's version; a change of format bumps it and
 //! the old entries are left alone). The file is one JSON object of those full keys, i.e. a dump of the web
 //! app's localStorage. Like store.ts it never fails: a missing, unreadable or corrupt file is an empty store
 //! (a corrupt one is kept aside as `<file>.corrupt`), a failed write only means the next start has no cache.
@@ -17,8 +17,8 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 /// store.ts's PREFIX
-pub const PREFIX: &str = "bolli.v1.";
-pub const APP_ID: &str = "org.bolli.dr.native";
+pub const PREFIX: &str = "justindr.v1.";
+pub const APP_ID: &str = "org.justin.dr.native";
 
 /// Keys the web app keeps (store.ts `load`/`save` callers), for the other modules
 pub mod keys {
@@ -51,7 +51,7 @@ pub mod keys {
 /// The keys sealed in the file once the host has set a [`Sealer`] (`Store::use_sealer`): DR's login tokens
 pub const SECRET_KEYS: &[&str] = &[keys::SESSION];
 
-/// A secret key's sealed copy in the file: `bolli.v1.session_enc`
+/// A secret key's sealed copy in the file: `justindr.v1.session_enc`
 pub const SEALED_SUFFIX: &str = "_enc";
 
 /// Set once a login an earlier desktop build kept in the OS keychain itself has been looked for (and moved): the old
@@ -121,7 +121,7 @@ impl Store {
         Store { path: Some(path), map: Mutex::new(map), write_error: Mutex::new(None), sealed: Mutex::new(None) }
     }
 
-    /// Writes SECRET_KEYS (the login) to the file sealed by `sealer` from now on (`bolli.v1.session_enc`), and opens
+    /// Writes SECRET_KEYS (the login) to the file sealed by `sealer` from now on (`justindr.v1.session_enc`), and opens
     /// what is sealed there. A plaintext login in the file (an older build's, or one kept while the sealer could not
     /// be had) is newer than any sealed one: it is sealed at once and taken out. `legacy`: the OS keychain an
     /// earlier desktop build kept the login in directly; looked at once (`LEGACY_KEYCHAIN_CHECKED`), its login moves
@@ -373,7 +373,7 @@ pub fn pick_data_dir(candidates: &[PathBuf]) -> PathBuf {
 static GLOBAL: OnceLock<Arc<Store>> = OnceLock::new();
 
 /// Opens the app's store (`<data_dir>/store.json`) as the global one. The host decides where its data lives (the TV
-/// app: its webOS directory; a desktop app: `dirs::data_dir()/bolli-dr`). The first call wins; later ones give the
+/// app: its webOS directory; a desktop app: `dirs::data_dir()/org.justin.dr.desktop`). The first call wins; later ones give the
 /// same store whatever directory they pass. The directory is created on the first write.
 pub fn init_global(data_dir: &Path) -> Arc<Store> {
     GLOBAL.get_or_init(|| Arc::new(Store::open(data_dir.join("store.json")))).clone()
@@ -395,7 +395,7 @@ pub mod testutil {
     /// A fresh empty directory under the scratch temp dir
     pub fn tempdir(name: &str) -> PathBuf {
         static N: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("bolli-test-{}-{}-{name}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
+        let dir = std::env::temp_dir().join(format!("justin-dr-test-{}-{}-{name}", std::process::id(), N.fetch_add(1, Ordering::SeqCst)));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -506,7 +506,7 @@ mod tests {
         let path = dir.join("store.json");
         let s = Store::open(&path);
         s.save(keys::SESSION, &session("r"));
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(raw_file(&path)["justindr.v1.session"]["refreshToken"], "r");
         assert_eq!(s.sealer_name(), None);
     }
 
@@ -520,10 +520,10 @@ mod tests {
         s.use_sealer(sealer(), None).unwrap();
         assert_eq!(s.sealer_name().as_deref(), Some("test sealer"));
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session").is_none(), "{raw}");
-        let sealed = raw["bolli.v1.session_enc"].as_str().unwrap();
+        assert!(raw.get("justindr.v1.session").is_none(), "{raw}");
+        let sealed = raw["justindr.v1.session_enc"].as_str().unwrap();
         assert!(sealed.starts_with("sealed:session:") && !sealed.contains("old-file"), "{sealed}");
-        assert_eq!(raw["bolli.v1.quality"], "720");
+        assert_eq!(raw["justindr.v1.quality"], "720");
         assert_eq!(s.load_value(keys::SESSION), Some(session("old-file")));
         assert_eq!(s.load::<String>(keys::QUALITY).as_deref(), Some("720"));
         // The next start opens it; without the sealer there is no login (the sealed copy is left alone)
@@ -541,11 +541,11 @@ mod tests {
         let s = Store::open(&path);
         s.use_sealer(sealer(), None).unwrap();
         s.save(keys::SESSION, &session("new"));
-        s.save(keys::THEME, &"bolli");
+        s.save(keys::THEME, &"standard");
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session").is_none());
-        assert!(raw["bolli.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
-        assert_eq!(raw["bolli.v1.theme"], "bolli");
+        assert!(raw.get("justindr.v1.session").is_none());
+        assert!(raw["justindr.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
+        assert_eq!(raw["justindr.v1.theme"], "standard");
         // A renewal replaces it
         s.save(keys::SESSION, &session("renewed"));
         let again = Store::open(&path);
@@ -554,7 +554,7 @@ mod tests {
         s.remove(keys::SESSION);
         assert_eq!(s.load_value(keys::SESSION), None);
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session_enc").is_none() && raw.get("bolli.v1.session").is_none(), "{raw}");
+        assert!(raw.get("justindr.v1.session_enc").is_none() && raw.get("justindr.v1.session").is_none(), "{raw}");
         // Logging in again seals the new one
         s.save(keys::SESSION, &session("second"));
         let third = Store::open(&path);
@@ -567,13 +567,13 @@ mod tests {
         for bad in [Value::String("sealed:session:garbage{".into()), Value::String("other-key".into()), serde_json::json!(5)] {
             let dir = tempdir("sealed-corrupt");
             let path = dir.join("store.json");
-            fs::write(&path, serde_json::json!({"bolli.v1.session_enc": bad, "bolli.v1.quality": "540"}).to_string()).unwrap();
+            fs::write(&path, serde_json::json!({"justindr.v1.session_enc": bad, "justindr.v1.quality": "540"}).to_string()).unwrap();
             let s = Store::open(&path);
             s.use_sealer(sealer(), None).unwrap();
             assert_eq!(s.load_value(keys::SESSION), None);
             let raw = raw_file(&path);
-            assert!(raw.get("bolli.v1.session_enc").is_none(), "{raw}");
-            assert_eq!(raw["bolli.v1.quality"], "540");
+            assert!(raw.get("justindr.v1.session_enc").is_none(), "{raw}");
+            assert_eq!(raw["justindr.v1.quality"], "540");
         }
     }
 
@@ -587,7 +587,7 @@ mod tests {
         let s = Store::open(&path);
         assert!(s.use_sealer(broken.clone(), None).unwrap_err().contains("cannot seal"));
         assert_eq!(s.sealer_name(), None);
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(raw_file(&path)["justindr.v1.session"]["refreshToken"], "r");
         assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
     }
 
@@ -602,15 +602,15 @@ mod tests {
         seal.broken.store(true, Ordering::SeqCst);
         s.save(keys::SESSION, &session("renewed"));
         assert_eq!(s.load_value(keys::SESSION), Some(session("renewed")));
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "renewed");
+        assert_eq!(raw_file(&path)["justindr.v1.session"]["refreshToken"], "renewed");
         // Next start: the plaintext one is the newer, sealed over the old
         seal.broken.store(false, Ordering::SeqCst);
         let again = Store::open(&path);
         again.use_sealer(seal.clone(), None).unwrap();
         assert_eq!(again.load_value(keys::SESSION), Some(session("renewed")));
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session").is_none());
-        assert_eq!(seal.open("session", raw["bolli.v1.session_enc"].as_str().unwrap()).unwrap(), serde_json::to_string(&session("renewed")).unwrap());
+        assert!(raw.get("justindr.v1.session").is_none());
+        assert_eq!(seal.open("session", raw["justindr.v1.session_enc"].as_str().unwrap()).unwrap(), serde_json::to_string(&session("renewed")).unwrap());
     }
 
     #[test]
@@ -625,7 +625,7 @@ mod tests {
         plain.save(keys::SESSION, &session("p"));
         plain.remove(keys::SESSION);
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session_enc").is_none() && raw.get("bolli.v1.session").is_none(), "{raw}");
+        assert!(raw.get("justindr.v1.session_enc").is_none() && raw.get("justindr.v1.session").is_none(), "{raw}");
         let next = Store::open(&path);
         next.use_sealer(sealer(), None).unwrap();
         assert_eq!(next.load_value(keys::SESSION), None);
@@ -643,8 +643,8 @@ mod tests {
         s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
         assert_eq!(s.load_value(keys::SESSION), Some(session("from-keychain")));
         let raw = raw_file(&path);
-        assert!(raw["bolli.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
-        assert_eq!(raw["bolli.v1.keychainSessionChecked"], true);
+        assert!(raw["justindr.v1.session_enc"].as_str().unwrap().starts_with("sealed:session:"));
+        assert_eq!(raw["justindr.v1.keychainSessionChecked"], true);
         assert!(keychain.value(keys::SESSION).is_some(), "left in the keychain");
         // Logged out: the item still in the keychain never comes back
         s.remove(keys::SESSION);
@@ -664,7 +664,7 @@ mod tests {
         s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
         assert_eq!(s.load_value(keys::SESSION), Some(session("file")));
         assert_eq!(keychain.value(keys::SESSION), None);
-        assert_eq!(raw_file(&path)["bolli.v1.keychainSessionChecked"], true);
+        assert_eq!(raw_file(&path)["justindr.v1.keychainSessionChecked"], true);
     }
 
     #[test]
@@ -676,26 +676,26 @@ mod tests {
         keychain.unavailable.store(true, Ordering::SeqCst);
         let s = Store::open(&path);
         s.use_sealer(sealer(), Some(keychain.clone())).unwrap();
-        assert!(raw_file(&path).get("bolli.v1.keychainSessionChecked").is_none());
+        assert!(raw_file(&path).get("justindr.v1.keychainSessionChecked").is_none());
         keychain.unavailable.store(false, Ordering::SeqCst);
         keychain.set(keys::SESSION, "{broken").unwrap();
         let again = Store::open(&path);
         again.use_sealer(sealer(), Some(keychain.clone())).unwrap();
         assert_eq!(again.load_value(keys::SESSION), None);
-        assert_eq!(raw_file(&path)["bolli.v1.keychainSessionChecked"], true);
+        assert_eq!(raw_file(&path)["justindr.v1.keychainSessionChecked"], true);
     }
 
     #[cfg(unix)]
     #[test]
     fn the_file_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("bolli-store-mode-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("justin-dr-store-mode-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("store.json");
         fs::create_dir_all(&dir).unwrap();
         fs::write(&path, b"{}").unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
-        write_atomic(&path, "{\"bolli.v1.quality\": \"1080\"}").unwrap();
+        write_atomic(&path, "{\"justindr.v1.quality\": \"1080\"}").unwrap();
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
@@ -725,14 +725,14 @@ mod tests {
         let path = dir.join("store.json");
         Store::open(&path).save("session", &serde_json::json!({"refreshToken": "r"}));
         let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
-        assert_eq!(raw["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(raw["justindr.v1.session"]["refreshToken"], "r");
     }
 
     #[test]
     fn corrupt_file_is_an_empty_store_and_kept_aside() {
         let dir = tempdir("corrupt");
         let path = dir.join("store.json");
-        fs::write(&path, b"{\"bolli.v1.quality\": \"7").unwrap();
+        fs::write(&path, b"{\"justindr.v1.quality\": \"7").unwrap();
         let s = Store::open(&path);
         assert_eq!(s.load::<String>("quality"), None);
         assert!(dir.join("store.json.corrupt").exists());
@@ -759,10 +759,10 @@ mod tests {
     fn other_versions_are_left_alone() {
         let dir = tempdir("versions");
         let path = dir.join("store.json");
-        fs::write(&path, br#"{"bolli.v0.session": 1, "bolli.v1.quality": "1080"}"#).unwrap();
+        fs::write(&path, br#"{"bolli.v0.session": 1, "justindr.v1.quality": "1080"}"#).unwrap();
         let s = Store::open(&path);
         assert_eq!(s.keys(), ["quality"]);
-        s.save("theme", &"bolli");
+        s.save("theme", &"standard");
         let raw: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["bolli.v0.session"], 1);
     }

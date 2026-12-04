@@ -1,24 +1,24 @@
 [package]
-name = "bolli-desktop"
+name = "justin-dr"
 version = "0.5.2"
 edition = "2024"
 publish = false
-description = "Bolli DR desktop app (GPUI) for macOS and Wayland Linux"
+description = "Justin's DR desktop app (GPUI) for macOS and Wayland Linux"
 
 [[bin]]
-name = "bolli-desktop"
+name = "justin-dr"
 path = "src/main.rs"
 
 # Its own workspace: desktop/ never joins native/'s Cargo.lock or target dir.
 [workspace]
 
 # cargo-packager (`cargo install cargo-packager --locked`): packs the prebuilt release binary, compiles nothing.
-# macOS: `scripts/bundle.sh` (dist/Bolli DR.app signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), zipped).
+# macOS: `scripts/bundle.sh` (dist/Justin's DR.app signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), zipped).
 # Linux: `cargo packager --release --formats deb,appimage` (TODO(linux): configured, never built). The version is
 # this file's [package] version.
 [package.metadata.packager]
-product-name = "Bolli DR"
-identifier = "org.bolli.dr.desktop"
+product-name = "Justin's DR"
+identifier = "org.justin.dr.desktop"
 description = "DR's TV and streaming (DRTV) on the desktop"
 category = "Video"
 out-dir = "dist"
@@ -34,10 +34,10 @@ signing-identity = "A2F9977D09E338D1E1E80E510F6BB63FC3793237"
 info-plist-path = "packaging/macos/Info.plist"
 
 [package.metadata.packager.deb]
-package-name = "bolli-dr"
+package-name = "justin-dr"
 section = "video"
 # StartupWMClass = the Wayland app_id, so the dock and Activities match the window to the launcher and its icon
-desktop-template = "packaging/linux/bolli-desktop.desktop"
+desktop-template = "packaging/linux/justin-dr.desktop"
 depends = [
     "libwayland-client0",
     "libxkbcommon0",
@@ -62,7 +62,7 @@ linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdepl
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
 # proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves.
-bolli-core = { path = "../native/core", default-features = false, features = ["safe-storage"] }
+justin-dr-core = { path = "../native/core", default-features = false, features = ["safe-storage"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
@@ -73,7 +73,7 @@ keyring = "4.2"
 
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests
-bolli-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage"] }
+justin-dr-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

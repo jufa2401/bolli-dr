@@ -8,4 +8,4 @@ Exec={{exec}}
 Icon={{icon}}
 Categories={{categories}}
 Terminal=false
-StartupWMClass=org.bolli.dr.desktop
+StartupWMClass=org.justin.dr.desktop

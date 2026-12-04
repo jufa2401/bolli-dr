@@ -228,8 +228,8 @@ mod tests {
         let a = Store::open(&path);
         use_in(&a, keychain.clone()).unwrap();
         let raw = raw_file(&path);
-        assert!(raw.get("bolli.v1.session").is_none());
-        assert!(raw["bolli.v1.session_enc"].as_str().unwrap().starts_with("v1:"));
+        assert!(raw.get("justindr.v1.session").is_none());
+        assert!(raw["justindr.v1.session_enc"].as_str().unwrap().starts_with("v1:"));
         assert!(!raw.to_string().contains("plain"));
         let item = keychain.value(KEY_ITEM).unwrap();
         // B
@@ -243,7 +243,7 @@ mod tests {
         use_in(&c, keychain.clone()).unwrap();
         assert_eq!(c.load_value(keys::SESSION), Some(session("renewed")));
         c.remove(keys::SESSION);
-        assert!(raw_file(&path).get("bolli.v1.session_enc").is_none());
+        assert!(raw_file(&path).get("justindr.v1.session_enc").is_none());
         c.save(keys::SESSION, &session("again"));
         let d = Store::open(&path);
         use_in(&d, keychain.clone()).unwrap();
@@ -266,7 +266,7 @@ mod tests {
         let s = Store::open(&path);
         assert!(use_in(&s, keychain).is_err());
         assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
-        assert_eq!(raw_file(&path)["bolli.v1.session"]["refreshToken"], "r");
+        assert_eq!(raw_file(&path)["justindr.v1.session"]["refreshToken"], "r");
     }
 
     #[test]

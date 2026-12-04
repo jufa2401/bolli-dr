@@ -25,14 +25,14 @@ auth.on_login_ended(move || { /* runs on a worker thread: send a message to the 
 ## store.rs
 `Store::load::<T>(key) -> Option<T>`, `save(key, &T)`, `remove(key)`; never panics/fails (corrupt file ->
 empty store, old file kept as `store.json.corrupt`; write errors only in `last_write_error()`). Keys are the web
-app's, stored as `bolli.v1.<key>` in one JSON file, written atomically (temp + fsync + rename). Key names in
+app's, stored as `justindr.v1.<key>` in one JSON file, written atomically (temp + fsync + rename). Key names in
 `store::keys` (`session`, `livePage`, `remote`, `colourKeys`, `subtitles`, `access`, `choiceLatest`, `quality`,
 `theme`, `live`, `forside`). Every `save` rewrites the whole file: keep large caches (`live`, page keeps) to
 save-on-change.
 
-Data dir (`store::data_dir()`): `$BOLLI_DATA_DIR`, else `$HOME/.local/share/bolli-dr-native`, else the temp dir.
+Data dir (`store::data_dir()`): `$JUSTIN_DR_DATA_DIR`, else `$HOME/.local/share/justin-dr-native`, else the temp dir.
 **TODO(TV), unverified:** that `$HOME` (root's `/home/root`) is writable and persists across app restart and TV
-reboot; if not, `/media/developer/org.bolli.dr.native-data` is the alternative. Do not use the app's install dir.
+reboot; if not, `/media/developer/org.justin.dr.native-data` is the alternative. Do not use the app's install dir.
 
 ## auth.rs (login, DR device flow)
 Login page flow (see views/account.ts; texts in `auth::text`):
@@ -84,7 +84,7 @@ choice. `about()` gives the Om pane. Typed getters for the app/players: `live_pa
 - UI views themselves (account page, settings page, panel, toasts) and `loginChanged` rebuilding of sections.
 - `core/network.ts`-style online check (the `isOnline()` branch of the old-engine error message is webOS 1-2 only; not needed).
 - Request coalescing of identical in-flight cached calls (api/cache.ts shares one download); the cache here only stores results.
-- Theme choice list is the web app's single "Bolli"; extend `THEME_CHOICES` with the native themes.
+- Theme choice list is one choice, "Standard" (the web app's single "Bolli"); extend `THEME_CHOICES` with the native themes.
 
 ## UI wiring (done, UI-account phase)
 - `core/src/session.rs`: `session::init(&data_dir)` at app start (store, saved login, `Account`, `Settings`; `get()`/`logged_in()`/`settings()`/`store()` for the

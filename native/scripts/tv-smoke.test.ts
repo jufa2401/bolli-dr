@@ -177,7 +177,7 @@ describe("a full run against the fake TV", () => {
     // screenshots in the dated folder, one per step at least, and the report next to them
     const files = readdirSync(outDir);
     expect(files).toContain("report.md");
-    expect(files).toContain("bolli-native.log");
+    expect(files).toContain("justin-dr-tv.log");
     expect(files.filter((f) => f.endsWith(".png")).length).toBeGreaterThanOrEqual(report.steps.length - 1);
     expect(existsSync(join(outDir, "01-launch-forside.png"))).toBe(true);
     // the app started once, then the original is back in front

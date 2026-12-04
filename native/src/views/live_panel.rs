@@ -42,7 +42,7 @@ pub enum PanelKey<A = ProgrammeAction> {
     Press(A),
 }
 
-pub use bolli_core::panel::PanelContent;
+pub use justin_dr_core::panel::PanelContent;
 
 /// The panel (src/ui/panel.ts): the Live screens' "MERE" panel (`A` = `ProgrammeAction`) and the shell's held-OK panel
 pub struct InfoPanel<A = ProgrammeAction> {

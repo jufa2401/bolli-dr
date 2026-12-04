@@ -2,8 +2,8 @@
 // opened on the build host). Needs the Screen Recording and Accessibility permissions of the terminal running it.
 //
 //   swiftc -O desktop/scripts/shot.swift -o /tmp/shot
-//   SHOT_PID=1234 /tmp/shot ...  # only the window of that process (when several bolli-desktop run)
-//   /tmp/shot window            # prints "id x y w h" of bolli-desktop's window
+//   SHOT_PID=1234 /tmp/shot ...  # only the window of that process (when several justin-dr run)
+//   /tmp/shot window            # prints "id x y w h" of justin-dr's window
 //   /tmp/shot capture OUT.png   # the window, as a PNG
 //   /tmp/shot scroll X Y DY     # the wheel at X,Y: DY px (negative: rows further down come into view)
 //   /tmp/shot key NAME          # a key for the frontmost app: i escape return space left right up down
@@ -29,7 +29,7 @@ func firstWindow(_ options: CGWindowListOption) -> (id: CGWindowID, rect: CGRect
         if let pid = wantedPid {
             if (w[kCGWindowOwnerPID as String] as? Int) != pid { continue }
         } else {
-            guard let owner = w[kCGWindowOwnerName as String] as? String, owner == "bolli-desktop" || owner == "Bolli DR" else { continue }
+            guard let owner = w[kCGWindowOwnerName as String] as? String, owner == "justin-dr" || owner == "Justin's DR" else { continue }
         }
         guard let b = w[kCGWindowBounds as String] as? [String: CGFloat], let id = w[kCGWindowNumber as String] as? Int else { continue }
         let rect = CGRect(x: b["X"] ?? 0, y: b["Y"] ?? 0, width: b["Width"] ?? 0, height: b["Height"] ?? 0)
@@ -44,7 +44,7 @@ func post(_ type: CGEventType, _ at: CGPoint, _ button: CGMouseButton) {
 
 let args = CommandLine.arguments
 guard args.count >= 2, let win = windowInfo() else {
-    print("usage: shot window | capture OUT.png | click X Y [right|long]   (is bolli-desktop running?)")
+    print("usage: shot window | capture OUT.png | click X Y [right|long]   (is justin-dr running?)")
     exit(2)
 }
 switch args[1] {

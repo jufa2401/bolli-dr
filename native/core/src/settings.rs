@@ -259,14 +259,14 @@ const OK_ON_EPISODE_CHOICES: &[Choice] = &[
 ];
 
 /// The themes (theme.ts `themes()`): the web app has one
-const THEME_CHOICES: &[Choice] = &[plain("bolli", "Bolli")];
+const THEME_CHOICES: &[Choice] = &[plain("standard", "Standard")];
 
 /// Settings in the order of the page
 #[derive(Debug, Clone, Copy)]
 pub struct Setting {
     pub id: SettingId,
     pub label: &'static str,
-    /// The store key (src/core/store.ts's `bolli.v1.<key>`), '' for Om
+    /// The store key (src/core/store.ts's `justindr.v1.<key>`), '' for Om
     pub key: &'static str,
     pub default: &'static str,
     pub choices: &'static [Choice],
@@ -281,8 +281,8 @@ pub const SETTINGS: &[Setting] = &[
     Setting { id: SettingId::Access, label: "Tilgængelighed", key: keys::ACCESS, default: "off", choices: ACCESS_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Quality, label: "Kvalitet", key: keys::QUALITY, default: "auto", choices: QUALITY_CHOICES, effect: Effect::None },
     Setting { id: SettingId::OkOnEpisode, label: "OK på et afsnit", key: keys::OK_ON_EPISODE, default: "play", choices: OK_ON_EPISODE_CHOICES, effect: Effect::None },
-    Setting { id: SettingId::Theme, label: "Tema", key: keys::THEME, default: "bolli", choices: THEME_CHOICES, effect: Effect::Reload },
-    Setting { id: SettingId::About, label: "Om Bolli DR", key: "", default: "", choices: &[], effect: Effect::None },
+    Setting { id: SettingId::Theme, label: "Tema", key: keys::THEME, default: "standard", choices: THEME_CHOICES, effect: Effect::Reload },
+    Setting { id: SettingId::About, label: "Om Justin's DR", key: "", default: "", choices: &[], effect: Effect::None },
 ];
 
 /// The player menus' group headings (choices.ts)
@@ -293,10 +293,10 @@ pub const TITLE: &str = "Indstillinger";
 /// The "Om" pane: title and paragraphs (not Android: LG webOS text)
 pub fn about() -> (String, Vec<&'static str>) {
     (
-        format!("Bolli DR {VERSION}"),
+        format!("Justin's DR {VERSION}"),
         vec![
-            "En hurtig app til DR's live-kanaler og programmer, til LG webOS, Google TV og Android TV.",
-            "Programmer, billeder, navne og logoer er DR's. Bolli DR er ikke en officiel DR-app; log ind med din egen DR-konto.",
+            "En hurtig app til DR's live-kanaler og programmer, til LG webOS og Mac. Bygget på Bolli DR (github.com/aktiwers/bolli-dr).",
+            "Programmer, billeder, navne og logoer er DR's. Justin's DR er ikke en officiel DR-app; log ind med din egen DR-konto.",
             "Tak til Kodi-tilføjelsen for DR TV, yt-dlp, webOS Homebrew og Glasshouse for deres arbejde med DR's og LG's tjenester.",
         ],
     )
@@ -458,7 +458,7 @@ mod tests {
         assert_eq!(s.remote_kind(), RemoteKind::Lg);
         assert!(s.colour_keys());
         assert_eq!((s.wished_subtitles(), s.wished_access(), s.wished_quality()), (Subtitles::Foreign, Access::Off, Quality::Auto));
-        assert_eq!((s.chosen_last(), s.theme_id().as_str()), (ChoiceKind::Access, "bolli"));
+        assert_eq!((s.chosen_last(), s.theme_id().as_str()), (ChoiceKind::Access, "standard"));
         for row in SETTINGS.iter().filter(|r| r.id != SettingId::About) {
             assert_eq!(s.get(row.id), row.default, "{}", row.label);
             assert!(s.current_choice(row.id).is_some(), "{}", row.label);
@@ -468,7 +468,7 @@ mod tests {
     #[test]
     fn rows_in_the_web_apps_order_with_danish_labels() {
         let labels: Vec<_> = SETTINGS.iter().map(|s| s.label).collect();
-        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Bolli DR"]);
+        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Justin's DR"]);
         let keys: Vec<_> = SETTINGS.iter().map(|s| s.key).collect();
         assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "okOnEpisode", "theme", ""]);
     }
@@ -500,7 +500,7 @@ mod tests {
         assert_eq!(s.remote_kind(), RemoteKind::Gtv);
         assert_eq!(s.set(SettingId::Quality, "720"), Effect::None);
         assert_eq!(s.wished_quality().height(), 720);
-        assert_eq!(s.set(SettingId::Theme, "bolli"), Effect::Reload);
+        assert_eq!(s.set(SettingId::Theme, "standard"), Effect::Reload);
         // The web app's store: colourKeys is a bool, the others strings
         assert_eq!(s.set(SettingId::ColourKeys, "off"), Effect::None);
         assert_eq!(store.load::<bool>("colourKeys"), Some(false));
@@ -594,9 +594,18 @@ mod tests {
     }
 
     #[test]
+    fn bolli_dr_theme_value_reads_as_standard() {
+        // Bolli DR stored its one theme as "bolli" (choice "Bolli"); renamed "standard" ("Standard")
+        let s = Settings::new(Arc::new(Store::in_memory()));
+        s.store.save(keys::THEME, &"bolli");
+        assert_eq!(s.theme_id(), "standard");
+        assert_eq!(s.value_label(SettingId::Theme), "Standard");
+    }
+
+    #[test]
     fn about_text() {
         let (title, paras) = about();
-        assert_eq!(title, format!("Bolli DR {VERSION}"));
+        assert_eq!(title, format!("Justin's DR {VERSION}"));
         assert_eq!(paras.len(), 3);
     }
 }

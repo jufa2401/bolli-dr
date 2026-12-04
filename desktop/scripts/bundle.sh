@@ -1,24 +1,24 @@
 #!/opt/homebrew/bin/bash
-# Packs the release binary as "Bolli DR.app" with cargo-packager (config: [package.metadata.packager] in
+# Packs the release binary as "Justin's DR.app" with cargo-packager (config: [package.metadata.packager] in
 # desktop/Cargo.toml), signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), and zips it to
-# desktop/dist/Bolli-DR-macos.zip.
+# desktop/dist/Justins-DR-macos.zip.
 #
 #   desktop/scripts/bundle.sh
 #
-# Needs: the binary in desktop/target/release/bolli-desktop (scripts/remote-build.sh), the cargo-packager CLI
+# Needs: the binary in desktop/target/release/justin-dr (scripts/remote-build.sh), the cargo-packager CLI
 # (`cargo install cargo-packager --locked`; it compiles nothing here), and the identity (scripts/signing-setup.sh,
 # once per Mac). The signature's designated requirement names that certificate, so it is the same for every
-# build (an ad-hoc signature's changes every build). A downloaded copy still needs `xattr -dr com.apple.quarantine "Bolli DR.app"`
+# build (an ad-hoc signature's changes every build). A downloaded copy still needs `xattr -dr com.apple.quarantine "Justin's DR.app"`
 # (or right-click > Open) the first time: the certificate is self-signed and the app is not notarised.
 # No dmg: cargo-packager's dmg step lays out its window with Finder (AppleScript), which opens windows.
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd "$script_dir/.." && pwd)"
-binary="$desktop_dir/target/release/bolli-desktop"
-app="$desktop_dir/dist/Bolli DR.app"
-zip="$desktop_dir/dist/Bolli-DR-macos.zip"
-signing_dir="${BOLLI_SIGNING_DIR:-$HOME/bolli-signing}"
+binary="$desktop_dir/target/release/justin-dr"
+app="$desktop_dir/dist/Justin's DR.app"
+zip="$desktop_dir/dist/Justins-DR-macos.zip"
+signing_dir="${JDR_SIGNING_DIR:-$HOME/bolli-signing}"
 kc="$signing_dir/bolli-signing.keychain-db"
 
 export PATH="$HOME/.cargo/bin:$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"

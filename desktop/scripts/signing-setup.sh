@@ -1,6 +1,6 @@
 #!/opt/homebrew/bin/bash
-# Makes the stable code-signing identity "Bolli DR Local Signing" once, in its own keychain file (not the login
-# keychain), so every build of Bolli DR.app has the same designated requirement (identifier + this certificate),
+# Makes the stable code-signing identity "Bolli DR Local Signing" (its name from before the rename, kept) once, in its own keychain file (not the login
+# keychain), so every build of Justin's DR.app has the same designated requirement (identifier + this certificate),
 # which macOS's permission and keychain ACL checks key on; an ad-hoc signature changes with every build.
 # Not enough for Keychain items without a dialog after an update: with no Team ID (self-signed), an item's
 # partition list holds the build's cdhash (see src/secrets.rs), so the app keeps its login in store.json on macOS.
@@ -8,7 +8,7 @@
 #   desktop/scripts/signing-setup.sh          # create it (does nothing when it exists)
 #   desktop/scripts/signing-setup.sh --check  # say whether it exists and is usable
 #
-# Where: $BOLLI_SIGNING_DIR (default ~/bolli-signing, mode 700):
+# Where: $JDR_SIGNING_DIR (default ~/bolli-signing, mode 700):
 #   bolli-signing.keychain-db  the keychain with the self-signed certificate and its private key
 #   keychain.pass              the keychain's random password (mode 600; never printed)
 # The certificate is self-signed (CN "Bolli DR Local Signing", code signing only, 10 years). It is not trusted
@@ -18,7 +18,7 @@
 set -euo pipefail
 
 NAME="Bolli DR Local Signing"
-dir="${BOLLI_SIGNING_DIR:-$HOME/bolli-signing}"
+dir="${JDR_SIGNING_DIR:-$HOME/bolli-signing}"
 kc="$dir/bolli-signing.keychain-db"
 passfile="$dir/keychain.pass"
 

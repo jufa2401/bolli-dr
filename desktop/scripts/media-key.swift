@@ -3,7 +3,7 @@
 //
 //   swift desktop/scripts/media-key.swift play|next|previous
 //
-// macOS sends the key to the app that last set Now Playing (Bolli DR while it plays). The skip ±10 s commands have
+// macOS sends the key to the app that last set Now Playing (Justin's DR while it plays). The skip ±10 s commands have
 // no key: use the buttons of the Now Playing panel in the menu bar or Control Center. Posting events needs the
 // Accessibility permission for the terminal that runs this.
 import AppKit

@@ -116,7 +116,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bolli-core"
+name = "justin-dr-core"
 version = "0.7.0"
 dependencies = [
  "aes 0.8.4",
@@ -137,10 +137,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "bolli-native"
+name = "justin-dr-tv"
 version = "0.7.4"
 dependencies = [
- "bolli-core",
+ "justin-dr-core",
  "libloading",
  "serde_json",
 ]

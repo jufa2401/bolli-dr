@@ -700,7 +700,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bolli-core"
+name = "justin-dr-core"
 version = "0.7.0"
 dependencies = [
  "aes-gcm",
@@ -716,11 +716,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bolli-desktop"
+name = "justin-dr"
 version = "0.5.2"
 dependencies = [
  "block2 0.6.2",
- "bolli-core",
+ "justin-dr-core",
  "dirs 6.0.0",
  "futures",
  "gpui-kit",

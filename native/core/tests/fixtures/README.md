@@ -21,7 +21,7 @@ HLS URLs (`aka_me_session_id`, `aka_sign`, ...) are replaced by `TOKEN`.
 From `native/`, on a Danish IP (DR geo-blocks streams elsewhere):
 
     python3 core/tests/fixtures/refresh.py
-    cargo insta review          # or: INSTA_UPDATE=always cargo test -p bolli-core --test snapshots
+    cargo insta review          # or: INSTA_UPDATE=always cargo test -p justin-dr-core --test snapshots
 
 A snapshot that fails after a refresh **means DR changed its format** (or the catalogue moved on: home-page rows,
 schedules and titles change daily, so expect a data-only diff then). Read the diff: a field that is now empty or

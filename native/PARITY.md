@@ -1,4 +1,4 @@
-# Bolli DR native: road to feature parity with the web app
+# Justin's DR TV app: road to feature parity with Bolli DR's web app
 
 The web app (`src/`, ~11.9k lines TypeScript, runs in WebAppMgr/Chrome 68) is the spec. The native app
 (`native/`, Rust, armv7 glibc 2.28, SDL2 from the TV) must do everything it does. Tick items off here as they
@@ -140,7 +140,7 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 - [x] Min liste: a "Tilføj til Min liste" button next to Afspil on the detail page, and LIST on a tile (detail, page, grid), 0 twice on a
   "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
   LIST's SDL scancode is unmeasured (candidate 1056 in the table, see Core; `keys.conf` binds the real one)
-- [x] Persistence at start: `session::init()` opens the store (`$BOLLI_DATA_DIR` / `$HOME/.local/share/bolli-dr-native`; TV persistence
+- [x] Persistence at start: `session::init()` opens the store (`$JUSTIN_DR_DATA_DIR` / `$HOME/.local/share/justin-dr-native`; TV persistence
   across restart and reboot unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
 ### Settings (`views/settings.ts`)
@@ -189,7 +189,7 @@ timing, network-back retry, LIST/GUIDE key table. What is left:
 
 ## UI API (how a phase plugs in a screen)
 
-Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `core/` (the `bolli-core` crate shared with the desktop app: `api/` DR's API, `live/`, `misc/` models, settings, session, store, hlsproxy; see `core/README.md`).
+Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `core/` (the `justin-dr-core` crate shared with the desktop app: `api/` DR's API, `live/`, `misc/` models, settings, session, store, hlsproxy; see `core/README.md`).
 
 - **A screen** implements `ui::view::View` (= `core/view.ts`): `draw(ctx)` every frame it is in front,
   `key(ctx, Key) -> bool` (true = used; unused keys go to the shell: Up at the top of a section goes to the menu,
@@ -251,7 +251,7 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
 - Build: `cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28` (PATH needs zig, see
   `~/workspace/bolli-dr-harness/bolli_helpers.py` (serves IPKs from that dir on :8977)), package `bun scripts/package.ts`, install via HBC.
   Helpers: `build_native()`, `install_native()` in that file.
-- TV: `~/bin/tv` (install, launch, close, keys, shot, run, sh). Log: `/tmp/bolli-native.log` on the TV.
+- TV: `~/bin/tv` (install, launch, close, keys, shot, run, sh). Log: `/tmp/justin-dr-tv.log` on the TV.
   Screenshots don't show the video plane.
 - Don't leave the TV in a different state: note the foreground app first, restore it after.
 - One-command TV smoke test (only when Justin asks for a TV test): `bun scripts/tv-smoke.ts` (`--dry-run` first); which items it

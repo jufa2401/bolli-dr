@@ -14,7 +14,7 @@ impl Net {
             .timeout_connect(Some(Duration::from_secs(5)))
             .timeout_recv_response(Some(Duration::from_secs(10)))
             .timeout_recv_body(Some(Duration::from_secs(30)))
-            .user_agent("Mozilla/5.0 (Web0S; Linux) BolliDR-native/0.2")
+            .user_agent("Mozilla/5.0 (Web0S; Linux) JustinDR-native/0.2")
             // Channel hosts stay connected between zaps (one Akamai host per channel)
             .max_idle_age(Duration::from_secs(300))
             .max_idle_connections_per_host(2)

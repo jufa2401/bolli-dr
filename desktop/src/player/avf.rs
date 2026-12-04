@@ -37,7 +37,7 @@ define_class!(
     // SAFETY: NSObject has no subclassing requirements and PipDelegate does not implement Drop
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "BolliPipDelegate"]
+    #[name = "JustinDrPipDelegate"]
     #[ivars = PipIvars]
     struct PipDelegate;
 
@@ -158,7 +158,7 @@ impl AvPlayer {
                 (c, d)
             });
         if pip.is_none() {
-            eprintln!("bolli-desktop: no picture in picture on this Mac");
+            eprintln!("justin-dr: no picture in picture on this Mac");
         }
         Ok(AvPlayer {
             mtm,

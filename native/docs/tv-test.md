@@ -12,13 +12,13 @@ bun test native/scripts                           # unit tests with a fake tv CL
 ```
 
 Env: `TV_BIN` (default `~/bin/tv`), `TV_SMOKE_HOLD_OK` (a shell command for the TV that holds OK; without it the held-OK step is
-skipped, see below). Output: `native/target/tv-smoke/<date>_<time>/` with `NN-<step>-<label>.png`, `bolli-native.log` (the
+skipped, see below). Output: `native/target/tv-smoke/<date>_<time>/` with `NN-<step>-<label>.png`, `justin-dr-tv.log` (the
 app's whole log), `report.md`.
 
 ## What it does
 
 1. `tv fg`: records the foreground app.
-2. Closes (if running) and launches `org.bolli.dr.native` (a fresh `/tmp/bolli-native.log`).
+2. Closes (if running) and launches `org.justin.dr.native` (a fresh `/tmp/justin-dr-tv.log`).
 3. Each step: note the log's line count, send keys with `tv keys` (SSAP buttons, 700 ms apart), wait until the expected log
    lines are there (or the step's timeout), take a screenshot, compare. Every key a step sends must show up as `key <Name> (<scancode>)`
    in the log (missing: fail; a different scancode than measured on the physical remote: warning). A few lines fail any step

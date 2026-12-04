@@ -1,4 +1,4 @@
-// Draws the Bolli DR app icon (a red rounded square, a white play glyph, "DR") at every size an .iconset holds.
+// Draws the Justin's DR app icon (a red rounded square, a white play glyph, "DR") at every size an .iconset holds.
 //
 //   swift desktop/scripts/make-icon.swift OUT.iconset
 //   swift desktop/scripts/make-icon.swift OUT_DIR 80 130     # given pixel sizes as icon-<N>.png (the TV app's icons)

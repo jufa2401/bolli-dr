@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 const root = resolve(import.meta.dir, "..");
 const pkg = readFileSync(join(root, "Cargo.toml"), "utf8");
 const version = /^version = "([^"]+)"/m.exec(pkg)![1];
-const id = "org.bolli.dr.native";
-const bin = resolve(process.argv[2] ?? join(root, "target/armv7-unknown-linux-gnueabi/release/bolli-native"));
+const id = "org.justin.dr.native";
+const bin = resolve(process.argv[2] ?? join(root, "target/armv7-unknown-linux-gnueabi/release/justin-dr-tv"));
 const stage = join(root, "target/ipk");
 const app = join(stage, "data/usr/palm/applications", id);
 
@@ -15,17 +15,17 @@ rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(app, "bin"), { recursive: true });
 mkdirSync(join(stage, "control"), { recursive: true });
 
-cpSync(bin, join(app, "bin/bolli-native"));
-chmodSync(join(app, "bin/bolli-native"), 0o755);
+cpSync(bin, join(app, "bin/justin-dr-tv"));
+chmodSync(join(app, "bin/justin-dr-tv"), 0o755);
 // The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
 for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
   version,
-  vendor: "bolli",
+  vendor: "justin",
   type: "native",
-  main: "bin/bolli-native",
-  title: "Bolli DR Native",
+  main: "bin/justin-dr-tv",
+  title: "Justin's DR",
   icon: "icon-80.png",
   largeIcon: "icon-130.png",
   iconColor: "#0d0d12",
@@ -40,7 +40,7 @@ writeFileSync(join(stage, "control/control"), [
   "Architecture: arm",
   `Installed-Size: ${installedKb}`,
   "Maintainer: jufa2401",
-  "Description: Bolli DR Native",
+  "Description: Justin's DR",
   "webOS-Package-Format-Version: 2",
   "webOS-Packager-Version: x.y.x",
   "",

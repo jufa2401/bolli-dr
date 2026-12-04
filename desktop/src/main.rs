@@ -1,4 +1,4 @@
-//! Bolli DR for the desktop: a GPUI app for macOS and Wayland Linux, on the shared bolli-core (DR's API, the
+//! Justin's DR for the desktop: a GPUI app for macOS and Wayland Linux, on the shared justin-dr-core (DR's API, the
 //! screens' models, the store and the login).
 
 mod app;
@@ -17,11 +17,11 @@ mod ui;
 use gpui_kit::*;
 
 /// The app's id: the macOS bundle id and data directory, the Wayland app_id
-pub const APP_ID: &str = "org.bolli.dr.desktop";
+pub const APP_ID: &str = "org.justin.dr.desktop";
 
-gpui_kit::actions!(bolli, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
+gpui_kit::actions!(justin_dr, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
 
-/// The menu bar (the app menu is titled by the bundle's name, "Bolli DR") and its key bindings. ⌃⌘F is the Mac's
+/// The menu bar (the app menu is titled by the bundle's name, "Justin's DR") and its key bindings. ⌃⌘F is the Mac's
 /// full-screen key; ⌘F stays as the app's old one (the first binding is the one the menu shows).
 fn set_up_menus(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -38,7 +38,7 @@ fn set_up_menus(cx: &mut App) {
     });
     cx.on_action(|_: &TogglePip, cx| {
         cx.defer(|cx| {
-            if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::BolliApp>()) {
+            if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::JustinDrApp>()) {
                 let _ = w.update(cx, |app, _, cx| app.toggle_pip(cx));
             }
         })
@@ -59,14 +59,14 @@ fn set_up_menus(cx: &mut App) {
         KeyBinding::new("alt-cmd-h", HideOthers, None),
     ]);
     cx.set_menus(vec![
-        Menu::new("Bolli DR").items([
+        Menu::new("Justin's DR").items([
             MenuItem::os_submenu("Tjenester", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Skjul Bolli DR", Hide),
+            MenuItem::action("Skjul Justin's DR", Hide),
             MenuItem::action("Skjul andre", HideOthers),
             MenuItem::action("Vis alle", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Afslut Bolli DR", Quit),
+            MenuItem::action("Afslut Justin's DR", Quit),
         ]),
         Menu::new("Vindue").items([
             MenuItem::action("Minimer", Minimize),
@@ -77,21 +77,21 @@ fn set_up_menus(cx: &mut App) {
     ]);
 }
 
-/// Where the store (login, settings, resume positions) lives: ~/Library/Application Support/org.bolli.dr.desktop on
-/// macOS, ~/.local/share/org.bolli.dr.desktop on Linux
+/// Where the store (login, settings, resume positions) lives: ~/Library/Application Support/org.justin.dr.desktop on
+/// macOS, ~/.local/share/org.justin.dr.desktop on Linux
 fn data_dir() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_ID)
 }
 
 fn log_line(line: &str) {
-    eprintln!("bolli-core: {line}");
+    eprintln!("justin-dr-core: {line}");
 }
 
 fn main() {
     let opts = match cli::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("bolli-desktop: {e}\n\n{}", cli::USAGE);
+            eprintln!("justin-dr: {e}\n\n{}", cli::USAGE);
             std::process::exit(2);
         }
     };
@@ -100,21 +100,21 @@ fn main() {
         return;
     }
     log_to_file_when_opened_from_finder();
-    bolli_core::set_log_hook(log_line);
+    justin_dr_core::set_log_hook(log_line);
     // DR's login sealed in store.json (AES-256-GCM) under a key the OS keychain holds (`secrets`, README "Login"); no
     // key: the login stays in the 0600 file in plaintext
-    bolli_core::session::init_with_keychain(&data_dir(), secrets::for_this_os(APP_ID));
+    justin_dr_core::session::init_with_keychain(&data_dir(), secrets::for_this_os(APP_ID));
     if opts.check_login_store {
         std::process::exit(match secrets::check_login_store(&data_dir(), APP_ID) {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("bolli-desktop: login store check failed: {e}");
+                eprintln!("justin-dr: login store check failed: {e}");
                 1
             }
         });
     }
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
-    bolli_core::api::catalog::set_webp(!opts.jpg);
+    justin_dr_core::api::catalog::set_webp(!opts.jpg);
 
     gpui_kit::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
@@ -122,7 +122,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(opts.width), px(opts.height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("Bolli DR".into()), appears_transparent: true, ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("Justin's DR".into()), appears_transparent: true, ..Default::default() }),
             app_id: Some(APP_ID.into()),
             window_min_size: Some(size(px(800.0), px(450.0))),
             // Transparent: the video sits under GPUI's surface and shows where the app paints nothing
@@ -131,8 +131,8 @@ fn main() {
         };
         let o = opts.clone();
         // Not gpui_kit::open_window: its Root may paint a background over the video hole
-        if let Err(e) = cx.open_window(options, move |window, cx| cx.new(|cx| app::BolliApp::new(o, window, cx))) {
-            eprintln!("bolli-desktop: cannot open a window ({e})");
+        if let Err(e) = cx.open_window(options, move |window, cx| cx.new(|cx| app::JustinDrApp::new(o, window, cx))) {
+            eprintln!("justin-dr: cannot open a window ({e})");
             cx.quit();
         }
         cx.on_window_closed(|cx, _| {
@@ -146,19 +146,19 @@ fn main() {
 }
 
 /// Opened from the Dock or Finder, stderr is /dev/null: the log is then written to
-/// `~/Library/Logs/Bolli DR/bolli-desktop.log` (the previous run's is kept as `.1.log`). A terminal, a pipe or a file
+/// `~/Library/Logs/Justin's DR/justin-dr.log` (the previous run's is kept as `.1.log`). A terminal, a pipe or a file
 /// (scripts and tests capturing the log) keep it.
 fn log_to_file_when_opened_from_finder() {
     if !stderr_is_dev_null() {
         return;
     }
     let Some(home) = std::env::var_os("HOME") else { return };
-    let dir = std::path::Path::new(&home).join("Library/Logs/Bolli DR");
+    let dir = std::path::Path::new(&home).join("Library/Logs/Justin's DR");
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let path = dir.join("bolli-desktop.log");
-    let _ = std::fs::rename(&path, dir.join("bolli-desktop.1.log"));
+    let path = dir.join("justin-dr.log");
+    let _ = std::fs::rename(&path, dir.join("justin-dr.1.log"));
     let Ok(file) = std::fs::File::create(&path) else { return };
     use std::os::fd::AsRawFd;
     // SAFETY: both descriptors are open; dup2 makes stderr (and stdout) a copy of the log file's, which `file`

@@ -38,7 +38,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const APP_ID: &str = "org.bolli.dr.native";
+const APP_ID: &str = "org.justin.dr.native";
 /// Texture memory for artwork (the TV has some 300-600 MB free; a 1080p banner is 6.5 MB, a tile 0.3 MB)
 const IMAGE_CAP: usize = 64 * 1024 * 1024;
 /// A section not built yet (and Live, which starts a stream) is switched to once the menu rests on it this long
@@ -1037,7 +1037,7 @@ impl App {
     }
 }
 
-/// The app's icon next to its binary (<app dir>/bin/bolli-native), as the menu's logo
+/// The app's icon next to its binary (<app dir>/bin/justin-dr-tv), as the menu's logo
 fn icon_url() -> String {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent()?.parent().map(|d| d.to_path_buf()));
     dir.map(|d| format!("file://{}/icon-bolli-80.png", d.display())).unwrap_or_default()
@@ -1062,7 +1062,7 @@ pub fn run() -> Result<(), String> {
         let got = (img.init)(sdl::IMG_INIT_JPG | sdl::IMG_INIT_PNG);
         crate::log(&format!("IMG_Init: {got:#x}"));
     }
-    let title = CString::new("Bolli DR").unwrap();
+    let title = CString::new("Justin's DR").unwrap();
     let win = unsafe { (sdl.create_window)(title.as_ptr(), 0, 0, W, H, sdl::WINDOW_FULLSCREEN) };
     if win.is_null() {
         return Err(format!("SDL_CreateWindow: {}", sdl.error()));

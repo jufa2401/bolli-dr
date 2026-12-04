@@ -1,12 +1,12 @@
 [package]
-name = "bolli-core"
+name = "justin-dr-core"
 version = "0.7.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Bolli DR's platform-independent core: DR's API, the models behind the screens, HLS proxy, store (shared by the webOS TV app and the desktop app)"
+description = "The platform-independent core of Justin's DR: DR's API, the models behind the screens, HLS proxy, store (shared by the webOS TV app and the desktop app)"
 
 [lib]
-name = "bolli_core"
+name = "justin_dr_core"
 
 [features]
 default = ["hlsproxy"]

@@ -64,17 +64,17 @@ pub fn switch_for(display: u32, fps: f64) -> Option<Switched> {
     };
     let Some(i) = pick(&cur, &described, fps) else {
         let why = if fits(cur.hz, fps) { "fits already" } else { "no mode at this size fits" };
-        eprintln!("bolli-desktop: display {display}: {fps:.2} fps video at {} Hz: {why} (rates at {}x{}: {})", cur.hz, cur.width, cur.height, rates.join(", "));
+        eprintln!("justin-dr: display {display}: {fps:.2} fps video at {} Hz: {why} (rates at {}x{}: {})", cur.hz, cur.width, cur.height, rates.join(", "));
         return None;
     };
     let to = described[i];
     match set_mode(display, &modes[i]) {
         Ok(()) => {
-            eprintln!("bolli-desktop: display {display}: {} Hz -> {} Hz for {fps:.2} fps video", cur.hz, to.hz);
+            eprintln!("justin-dr: display {display}: {} Hz -> {} Hz for {fps:.2} fps video", cur.hz, to.hz);
             Some(Switched { display, original: current })
         }
         Err(e) => {
-            eprintln!("bolli-desktop: display {display}: switching to {} Hz failed (CGError {})", to.hz, e.0);
+            eprintln!("justin-dr: display {display}: switching to {} Hz failed (CGError {})", to.hz, e.0);
             None
         }
     }
@@ -85,8 +85,8 @@ impl Switched {
     pub fn restore(self) {
         let hz = CGDisplayMode::refresh_rate(Some(&self.original));
         match set_mode(self.display, &self.original) {
-            Ok(()) => eprintln!("bolli-desktop: display {}: back to {hz} Hz", self.display),
-            Err(e) => eprintln!("bolli-desktop: display {}: restoring {hz} Hz failed (CGError {})", self.display, e.0),
+            Ok(()) => eprintln!("justin-dr: display {}: back to {hz} Hz", self.display),
+            Err(e) => eprintln!("justin-dr: display {}: restoring {hz} Hz failed (CGError {})", self.display, e.0),
         }
     }
 }

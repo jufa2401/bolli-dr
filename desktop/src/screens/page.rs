@@ -6,11 +6,11 @@
 //! the rows of stored tiles fetch their own again; other rows: the page is built again once nobody is looking, or at
 //! once when the user has not touched it yet).
 
-use bolli_core::api::catalog::{self, Item, Page, RowKind};
-use bolli_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
-use bolli_core::jobs::Pending;
-use bolli_core::panel::OpenWith;
-use bolli_core::session;
+use justin_dr_core::api::catalog::{self, Item, Page, RowKind};
+use justin_dr_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
+use justin_dr_core::jobs::Pending;
+use justin_dr_core::panel::OpenWith;
+use justin_dr_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -106,7 +106,7 @@ impl PageScreen {
     /// The page stored at the last start, drawn while DR's is not here yet
     fn draw_kept(&mut self) {
         if let Some(k) = self.last_start.take().filter(|_| self.page.is_none()) {
-            eprintln!("bolli-desktop: page {}: the page kept from the last start", self.path);
+            eprintln!("justin-dr: page {}: the page kept from the last start", self.path);
             self.render_page(k.page, Some(k.items));
         }
     }
@@ -168,7 +168,7 @@ impl PageScreen {
         let (Some(key), Some(k)) = (self.keep, self.snapshot(kept::who())) else { return };
         let stored = k.items.iter().flatten().map(|i| i.len()).sum::<usize>();
         session::store().save(key, &k.to_json());
-        eprintln!("bolli-desktop: page {}: kept for the next start ({} rows, {stored} tiles)", self.path, k.page.rows.len());
+        eprintln!("justin-dr: page {}: kept for the next start ({} rows, {stored} tiles)", self.path, k.page.rows.len());
     }
 
     fn scroll_to_focus(&mut self) {
@@ -216,7 +216,7 @@ impl Screen for PageScreen {
         let mut changed = false;
         match self.job.poll() {
             Some(Ok(mut page)) => {
-                eprintln!("bolli-desktop: page {}: {} rows", self.path, page.rows.len());
+                eprintln!("justin-dr: page {}: {} rows", self.path, page.rows.len());
                 if self.page.is_some() {
                     self.freshen(page);
                 } else {
@@ -226,7 +226,7 @@ impl Screen for PageScreen {
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: page {}: {e}", self.path);
+                eprintln!("justin-dr: page {}: {e}", self.path);
                 if self.page.is_none() {
                     if self.last_start.is_some() {
                         self.draw_kept();
@@ -360,8 +360,8 @@ mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::PageScreen;
     use crate::screens::Screen;
-    use bolli_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
-    use bolli_core::api::kept::{KEEP_ROWS, Kept};
+    use justin_dr_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
+    use justin_dr_core::api::kept::{KEEP_ROWS, Kept};
 
     fn item(id: &str) -> Item {
         Item { id: id.into(), kind: "episode".into(), title: format!("Titel {id}"), path: format!("/episode/x_{id}"), ..Default::default() }

@@ -2,7 +2,7 @@
 
 use crate::nav::Section;
 
-pub const USAGE: &str = "bolli-desktop [--section NAME] [--play CHANNEL] [--open PATH] [--play-path PATH] [--size WxH] [--fullscreen] [--pip] [--jpg] [--stats] [--quit-after SECS]
+pub const USAGE: &str = "justin-dr [--section NAME] [--play CHANNEL] [--open PATH] [--play-path PATH] [--size WxH] [--fullscreen] [--pip] [--jpg] [--stats] [--quit-after SECS]
                      [--check-login-store]
 
   --section NAME     open on Forside, Live, Kategorier, Born, Guide, Sog, Konto or Indstillinger

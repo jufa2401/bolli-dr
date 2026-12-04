@@ -49,7 +49,7 @@ process, in % of **one** core (the M1 has 8, so 100 % = 1/8 of the machine). The
 Dropped frames and stalls come from `AVPlayerItem.accessLog` (summed over all events); the app prints them
 every 5 s with `--stats`.
 
-| Run | Variant played | bolli-desktop | VTDecoderXPCService | coreaudiod | WindowServer | Dropped frames | Stalls |
+| Run | Variant played | justin-dr | VTDecoderXPCService | coreaudiod | WindowServer | Dropped frames | Stalls |
 |---|---|---|---|---|---|---|---|
 | Idle desktop, app not running | – | – | – | 0.0 | 0.3 | – | – |
 | DR1, 1280x720 window | 1280x720p50, 6.1 Mbit/s (AVPlayer caps the variant to the layer size) | 5.9 (max 12.8) | 4.4 | 6.1 | 32.0 | 17, all at start (variant switch) | 0 |
@@ -72,24 +72,24 @@ every 5 s with `--stats`.
   proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots/macos-encrypted-vod.jpg`). The TV's
   decrypting proxy (`native/src/hlsproxy.rs`) is **not needed on macOS**.
 
-Reproduce: `target/release/bolli-desktop --play DR1 --stats --quit-after 100 --size 1920x1080`,
+Reproduce: `target/release/justin-dr --play DR1 --stats --quit-after 100 --size 1920x1080`,
 and in another shell `top -l 31 -s 2 -stats pid,command,cpu -o cpu`.
 
-### On demand in the full app (step 2, bolli-core)
+### On demand in the full app (step 2, justin-dr-core)
 
-Same machine and method, 2026-12-04: the full app on bolli-core, title 626929 ("The Other Bennet Sister" episode
+Same machine and method, 2026-12-04: the full app on justin-dr-core, title 626929 ("The Other Bennet Sister" episode
 1, `/dk/encrypted/` fMP4 AES-128, 1080p25) played from DR's address by
-`target/release/bolli-desktop --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
+`target/release/justin-dr --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
 `top` from 25 s after launch for 60 s (30 samples), subtitles (DR's WebVTT) on, the bar hidden.
 
 | Process | CPU avg (% of one core) | max |
 |---|---|---|
-| bolli-desktop | 5.2 | 11.2 |
+| justin-dr | 5.2 | 11.2 |
 | VTDecoderXPCService | 2.8 | 3.4 |
 | coreaudiod | 5.5 | 5.7 |
 | WindowServer | 21.9 | 24.0 |
 
-AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; bolli-desktop RSS 125 MB. The app
+AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; justin-dr RSS 125 MB. The app
 redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
 position, a frame is drawn about once a second. Screenshots: `screenshots/desktop-vod-*.jpg`.
 
@@ -100,10 +100,10 @@ Same machine and method (60 s of `top -l 31 -s 2` from 25 s after launch, first 
 space (`--fullscreen`, the window's green button / ⌃⌘F), the bar hidden. Live = DR1 1920x1080p50 8.6 Mbit/s;
 on demand = 626929 1920x1080p25 6.5 Mbit/s with DR's subtitles. Runs another agent's app overlapped (a second GPUI
 window on the same screen) were thrown away and run again; every kept run shows a frame rate in every `--stats`
-line (the video was on screen). Each run: `bolli-desktop … --fullscreen --stats --quit-after 100 --size 1920x1080`,
+line (the video was on screen). Each run: `justin-dr … --fullscreen --stats --quit-after 100 --size 1920x1080`,
 the mouse left still in the middle of the screen.
 
-| Run | bolli-desktop | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
+| Run | justin-dr | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
 |---|---|---|---|---|
 | Live, 1920x1080 window | 5.7 | 4.0 | 5.9 | **38.9** (41.1) |
 | Live, full screen (3 runs) | 6.6 / 5.8 / 6.1 | 4.9 / 4.8 / 5.2 | 6.0 / 5.8 / 5.9 | **19.4 / 18.5 / 18.8** (max 22.7) |
@@ -119,7 +119,7 @@ the mouse left still in the middle of the screen.
   composite). Full screen live 1080p50 now costs about 36 % of one core in total (app 6, decoder 5, audio 6,
   WindowServer 19), against 57 % in a window.
 - **Hiding GPUI's layer while the bar is gone gave nothing measurable**, so it was **not kept**. The experiment
-  (`BOLLI_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
+  (`JDR_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
   drawn over the picture (bar gone, no subtitle line, no toast): `setHidden:YES` on GPUIView's `CAMetalLayer` (the
   view stays, so it keeps the keys and the mouse moves that bring the bar back); that plus the window made opaque
   and black; or the video's view moved above GPUI's. Live: 18.9 % (off, mean of 3) vs 18.5 % (layer hidden, mean
@@ -179,15 +179,15 @@ switches, as with any mode change.
 Debian trixie container (GStreamer 1.26.2, Wayland-only gpui-kit: `x11rb` is not in the dependency graph). The
 release build, a headless-sway run and the measurements were stopped this round: the Mac mini doesn't have the
 memory for a container build next to its services, and jufalicious's disk is full. Next: build natively on
-justin-aorus (`CARGO_TARGET_DIR=/mnt/games/.cargo-target/bolli-desktop`) when it is online, then measure DR1
+justin-aorus (`CARGO_TARGET_DIR=/mnt/games/.cargo-target/justin-dr`) when it is online, then measure DR1
 1080p50 there (NVDEC). Design notes:
 
-- Decoders: `playbin3` autoplugs by rank. Unless `BOLLI_HWDEC=0`, `GstPlayer::new` raises the rank of the
+- Decoders: `playbin3` autoplugs by rank. Unless `JDR_HWDEC=0`, `GstPlayer::new` raises the rank of the
   hardware H.264/H.265/AV1 decoders that are present (`nvh264dec`… NVDEC on Justin's NVIDIA PC, `vah264dec`…
   VA-API), with `avdec_h264` (libav, software) as the fallback.
 - AES-128 HLS: hlsdemux2 decrypts `METHOD=AES-128` itself, so the proxy should not be needed here either.
   This is unverified on Linux until it runs against 626929.
-- Headless tests have no audio server: set `BOLLI_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
+- Headless tests have no audio server: set `JDR_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
 - Stats come from waylandsink's `stats` property (`rendered`, `dropped`), the decoder from the pipeline's
   `Decoder/Video` element.
 - Open risk on NVIDIA: NVDEC output must reach waylandsink as dmabuf (or be copied to shm by `videoconvert`).

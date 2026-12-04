@@ -1,4 +1,4 @@
-//! The Bolli DR dark theme (apps/bolli-dr/themes/bolli.css): the web app lays out in 1280x720 CSS pixels, which
+//! The dark theme (Bolli DR's web app: apps/bolli-dr/themes/bolli.css): the web app lays out in 1280x720 CSS pixels, which
 //! are GPUI's logical pixels one to one (the TV app draws the same sizes x1.5 on its 1920x1080 canvas).
 
 use gpui_kit::{Hsla, Pixels, Rgba, px};

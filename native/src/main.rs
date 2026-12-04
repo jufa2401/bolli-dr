@@ -1,4 +1,4 @@
-//! Bolli DR native: the web app (src/, TypeScript) in Rust on the TV's own SDL2, for LG webOS. The UI is drawn
+//! Justin's DR on the TV: Bolli DR's web app (src/, TypeScript) in Rust on the TV's own SDL2, for LG webOS. The UI is drawn
 //! with the TV's SDL2 renderer, LG's fonts (SDL2_ttf) and DR's artwork (SDL2_image), all dlopened (src/sdl.rs);
 //! live channels play through the TV's media server into an exported video window under the app's surface
 //! (media.rs). (Feeding frames to NDL DirectMedia from the app was tried first: its low-delay decoder showed DR's
@@ -6,11 +6,11 @@
 //!
 //! Layout: app.rs the shell (menu, sections, view stack, focus, live playback), ui/ the framework (View trait,
 //! drawing, images, theme, tiles, rows, menu), views/ the screens. DR's API (ports of src/dr/api/*.ts), the models
-//! behind the screens and the store are the `bolli-core` crate (core/), shared with the desktop app.
+//! behind the screens and the store are the `justin-dr-core` crate (core/), shared with the desktop app.
 
-// The platform-independent code is the `bolli-core` crate; these re-exports keep `crate::api::...` and friends
+// The platform-independent code is the `justin-dr-core` crate; these re-exports keep `crate::api::...` and friends
 // as the paths the TV app's modules use
-pub use bolli_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, session, settings, starttiming, subtitles, vod};
+pub use justin_dr_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, session, settings, starttiming, subtitles, vod};
 
 mod app;
 mod datadir;
@@ -29,7 +29,7 @@ mod vodhold;
 use std::io::Write;
 use std::time::Instant;
 
-const LOG: &str = "/tmp/bolli-native.log";
+const LOG: &str = "/tmp/justin-dr-tv.log";
 
 pub fn log(line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {
@@ -44,7 +44,7 @@ fn started() -> &'static Instant {
 
 fn main() {
     started();
-    bolli_core::set_log_hook(log);
+    justin_dr_core::set_log_hook(log);
     // --probe: load the TV's libraries and every symbol, no window (a check over SSH that disturbs nothing)
     if std::env::args().any(|a| a == "--probe") {
         let r = sdl::Sdl::load("libSDL2-2.0.so.0")

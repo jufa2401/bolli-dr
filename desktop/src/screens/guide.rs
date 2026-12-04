@@ -8,12 +8,12 @@
 
 use std::sync::Arc;
 
-use bolli_core::api::catalog::{Images, Item};
-use bolli_core::api::schedules::{self, Programme};
-use bolli_core::danish_time::{MIN_MS, danish_clock};
-use bolli_core::jobs::Pending;
-use bolli_core::live::actions::ProgrammeItem;
-use bolli_core::live::state::PREVIEW_MS;
+use justin_dr_core::api::catalog::{Images, Item};
+use justin_dr_core::api::schedules::{self, Programme};
+use justin_dr_core::danish_time::{MIN_MS, danish_clock};
+use justin_dr_core::jobs::Pending;
+use justin_dr_core::live::actions::ProgrammeItem;
+use justin_dr_core::live::state::PREVIEW_MS;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -204,7 +204,7 @@ impl Screen for GuideScreen {
             if wants_preview(env.live, self.row, p.as_ref(), env.now_ms) {
                 if let Some(c) = env.live.state.channels.get(self.row).cloned() {
                     if let Err(e) = env.video.tune(&stream_url(&c)) {
-                        eprintln!("bolli-desktop: guide preview {}: {e}", c.title);
+                        eprintln!("justin-dr: guide preview {}: {e}", c.title);
                     }
                     self.previewing = Some(self.row);
                 }
@@ -427,7 +427,7 @@ impl Screen for GuideScreen {
             None
         } else {
             // The programme's picture, else the channel's own
-            let url = live.state.channels.get(self.row).map(|c| bolli_core::live::state::preview_image(c, focused_programme.as_ref().map(|(p, _)| p)));
+            let url = live.state.channels.get(self.row).map(|c| justin_dr_core::live::state::preview_image(c, focused_programme.as_ref().map(|(p, _)| p)));
             url.and_then(|u| ui.image(&u))
         };
         // A row with nothing in the window: the channel's name (and what DR says when it is off air)
@@ -450,7 +450,7 @@ impl Screen for GuideScreen {
                 .flex()
                 .flex_col()
                 .gap(px(4.0))
-                .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(format!("{channel}{}  ·  {}", if on { "  ·  Nu" } else { "" }, bolli_core::live::state::programme_when(&p, ui.now_ms))))
+                .child(div().text_size(px(15.0)).text_color(theme::white(0.6)).child(format!("{channel}{}  ·  {}", if on { "  ·  Nu" } else { "" }, justin_dr_core::live::state::programme_when(&p, ui.now_ms))))
                 .child(div().text_size(px(26.0)).font_weight(FontWeight::BOLD).line_clamp(2).child(p.title.clone()))
                 .child(div().text_size(px(15.0)).line_height(px(22.0)).text_color(theme::white(0.8)).line_clamp(4).child(p.description.clone()))
                 .child(div().pt(px(4.0)).text_size(px(13.0)).text_color(theme::white(0.4)).child("i eller højreklik: hele teksten"))
@@ -494,11 +494,11 @@ mod tests {
     use crate::media::Remote;
     use crate::nav::Key;
     use crate::screens::{Action, Env, Live, Screen, Video};
-    use bolli_core::api::schedules::{Channel, Programme};
-    use bolli_core::danish_time::HOUR_MS;
-    use bolli_core::jobs::Jobs;
-    use bolli_core::live::state::LiveState;
-    use bolli_core::net::Net;
+    use justin_dr_core::api::schedules::{Channel, Programme};
+    use justin_dr_core::danish_time::HOUR_MS;
+    use justin_dr_core::jobs::Jobs;
+    use justin_dr_core::live::state::LiveState;
+    use justin_dr_core::net::Net;
 
     const T0: i64 = 1_800_000_000_000;
     const MIN: i64 = 60_000;

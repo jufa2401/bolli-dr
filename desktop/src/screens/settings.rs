@@ -4,8 +4,8 @@
 //! are left out: the desktop has a keyboard and a mouse. The desktop adds its own row, Tilpas skærmens Hz
 //! (`crate::display`), kept in the store beside core's.
 
-use bolli_core::session;
-use bolli_core::settings::{self, Choice, Effect, SettingId};
+use justin_dr_core::session;
+use justin_dr_core::settings::{self, Choice, Effect, SettingId};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -230,7 +230,7 @@ impl Screen for SettingsScreen {
 #[cfg(test)]
 mod tests {
     use super::{Row, rows, shown_settings};
-    use bolli_core::settings::SettingId;
+    use justin_dr_core::settings::SettingId;
 
     #[test]
     fn the_tv_remotes_rows_are_left_out_and_ok_pa_et_afsnit_is_shown() {
@@ -241,7 +241,7 @@ mod tests {
     #[test]
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
-        assert_eq!(labels, vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Bolli DR"]);
+        assert_eq!(labels, vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Justin's DR"]);
         // The store is the in-memory one in tests
         assert_eq!(Row::MatchHz.current(), Some(0));
         Row::MatchHz.set("off");

@@ -1,21 +1,21 @@
 [package]
-name = "bolli-native"
+name = "justin-dr-tv"
 version = "0.7.4"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Native Bolli DR for LG webOS (armv7, SDL2 + NDL DirectMedia from the TV)"
+description = "Justin's DR for LG webOS (armv7, SDL2 + NDL DirectMedia from the TV)"
 
 [workspace]
 members = ["core"]
 
 [dependencies]
-bolli-core = { path = "core" }
+justin-dr-core = { path = "core" }
 libloading = "0.8"
 serde_json = "1"
 
 [dev-dependencies]
 # safe-storage: its tests run with the workspace's (the TV binary itself builds without it)
-bolli-core = { path = "core", features = ["test-util", "safe-storage"] }
+justin-dr-core = { path = "core", features = ["test-util", "safe-storage"] }
 
 [profile.release]
 opt-level = 3

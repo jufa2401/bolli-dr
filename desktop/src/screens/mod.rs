@@ -11,12 +11,12 @@ pub mod player;
 pub mod search;
 pub mod settings;
 
-use bolli_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
-use bolli_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
-use bolli_core::jobs::{Jobs, Pending};
-use bolli_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
-use bolli_core::live::state::LiveState;
-use bolli_core::panel::{OpenWith, PanelContent, hold_content, tile_open};
+use justin_dr_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
+use justin_dr_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
+use justin_dr_core::jobs::{Jobs, Pending};
+use justin_dr_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
+use justin_dr_core::live::state::LiveState;
+use justin_dr_core::panel::{OpenWith, PanelContent, hold_content, tile_open};
 use gpui_kit::AnyElement;
 
 use crate::media::{NowPlaying, Remote};
@@ -62,12 +62,12 @@ pub struct Video {
 impl Video {
     /// Plays `url` from `start` seconds (anew even when it is the same address)
     pub fn play(&mut self, url: &str, start: f64) -> Result<(), String> {
-        // BOLLI_NO_VIDEO=1: no stream is ever started (screenshots and checks that must not decode video)
-        if std::env::var_os("BOLLI_NO_VIDEO").is_some() {
-            return Err("video is off (BOLLI_NO_VIDEO)".into());
+        // JDR_NO_VIDEO=1: no stream is ever started (screenshots and checks that must not decode video)
+        if std::env::var_os("JDR_NO_VIDEO").is_some() {
+            return Err("video is off (JDR_NO_VIDEO)".into());
         }
         let p = self.player.as_mut().ok_or("ingen videoafspiller")?;
-        eprintln!("bolli-desktop: load {url} at {start:.0}s");
+        eprintln!("justin-dr: load {url} at {start:.0}s");
         p.load_at(url, start)?;
         self.url = Some(url.to_string());
         Ok(())
@@ -150,14 +150,14 @@ impl Live {
         let mut changed = false;
         match self.channels_job.poll() {
             Some(Ok(channels)) => {
-                eprintln!("bolli-desktop: {} live channels", channels.len());
+                eprintln!("justin-dr: {} live channels", channels.len());
                 self.state.set_channels(channels);
                 self.loaded = true;
                 self.error = None;
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: channels: {e}");
+                eprintln!("justin-dr: channels: {e}");
                 self.error = Some("Kunne ikke hente kanalerne.".into());
                 changed = true;
             }
@@ -172,7 +172,7 @@ impl Live {
                 self.state.apply_schedules(s, now_ms);
                 changed = true;
             }
-            Some(Err(e)) => eprintln!("bolli-desktop: schedules: {e}"),
+            Some(Err(e)) => eprintln!("justin-dr: schedules: {e}"),
             None => {}
         }
         if self.loaded && !self.schedules_job.waiting() && self.state.needs_schedule_refresh(now_ms)
@@ -342,7 +342,7 @@ impl RowState {
                 true
             }
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: row {}: {e}", self.row.title);
+                eprintln!("justin-dr: row {}: {e}", self.row.title);
                 self.failed = true;
                 true
             }
@@ -357,8 +357,8 @@ impl RowState {
 
 /// The resume store's share watched (0 = none), for the episodes' and tiles' bars
 pub fn progress_of(item: &Item) -> f32 {
-    let w = bolli_core::playstate::resume().get(&item.id);
-    bolli_core::vod::progress(w.as_ref(), item.duration as f64).unwrap_or(0.0) as f32
+    let w = justin_dr_core::playstate::resume().get(&item.id);
+    justin_dr_core::vod::progress(w.as_ref(), item.duration as f64).unwrap_or(0.0) as f32
 }
 
 /// What OK on a tile does: a single playable title (anything in Se videre) plays at once when Indstillinger says so,
@@ -379,7 +379,7 @@ pub fn tile_panel_content(item: &Item, list: Option<UserList>, open: OpenWith, o
 }
 
 pub fn tile_panel(item: &Item, list: Option<UserList>, open: OpenWith) -> Option<Action> {
-    tile_panel_content(item, list, open, bolli_core::session::settings().ok_plays()).map(Action::Panel)
+    tile_panel_content(item, list, open, justin_dr_core::session::settings().ok_plays()).map(Action::Panel)
 }
 
 /// OK on a programme of channel `index` (the shelf, the guide): a coming one says when it airs, the others play
@@ -410,7 +410,7 @@ pub fn programme_action(a: ProgrammeAction) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bolli_core::live::actions::{ProgrammeItem, StartOver};
+    use justin_dr_core::live::actions::{ProgrammeItem, StartOver};
 
     fn item(kind: &str, path: &str) -> Item {
         Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Deadline".into(), ..Default::default() }

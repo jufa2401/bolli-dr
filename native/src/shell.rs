@@ -4,7 +4,7 @@
 //!
 //! The Luna calls (`com.palm.connectionmanager/getStatus`, `com.webos.service.tvpower/power/...ScreenSaverRequest`)
 //! are the web app's, made through `luna.rs`. They could not be tried on a TV when this was written: every reply and
-//! error is logged (`net:` / `screensaver:` / `system:` lines in /tmp/bolli-native.log) so the first run shows whether
+//! error is logged (`net:` / `screensaver:` / `system:` lines in /tmp/justin-dr-tv.log) so the first run shows whether
 //! the TV lets this app's bus name call them.
 
 use crate::luna::{Events, Luna};
@@ -171,7 +171,7 @@ pub fn screensaver_answer(reply: &str, client: &str, watching: bool) -> Option<S
 
 fn run(app_id: &str, tx: &Sender<SysEvent>, watching: &AtomicBool, stop: &AtomicBool) {
     // The media client's name pattern is the one the app's role file is known to let register
-    let name = format!("com.webos.media.client.bollidr.system.{}", std::process::id());
+    let name = format!("com.webos.media.client.justindr.system.{}", std::process::id());
     let luna = match Luna::new(Some(&name)).or_else(|e| {
         crate::log(&format!("system: Luna as {name}: {e}; trying anonymously"));
         Luna::new(None)
@@ -258,11 +258,11 @@ mod tests {
     #[test]
     fn the_tv_is_told_no_while_a_picture_runs() {
         let reply = r#"{"returnValue":true,"timestamp":"12345","clientName":"x"}"#;
-        let on = screensaver_answer(reply, "org.bolli.dr.native.abc", true).unwrap();
+        let on = screensaver_answer(reply, "org.justin.dr.native.abc", true).unwrap();
         let v: serde_json::Value = serde_json::from_str(&on).unwrap();
         assert_eq!(v["ack"], false);
         assert_eq!(v["timestamp"], "12345");
-        assert_eq!(v["clientName"], "org.bolli.dr.native.abc");
+        assert_eq!(v["clientName"], "org.justin.dr.native.abc");
         let off: serde_json::Value = serde_json::from_str(&screensaver_answer(reply, "c", false).unwrap()).unwrap();
         assert_eq!(off["ack"], true);
         // The subscription's own confirmation is no request

@@ -164,7 +164,7 @@ pub const GTV_HELP: [Line; 4] = [
 
 /// Google TV's keys that work everywhere
 pub const EVERYWHERE_GTV: [Line; 2] =
-    [("Tilbage", "et skridt tilbage"), ("Tilbage på Forside", "til Google TV (Bolli DR venter, hvor du var)")];
+    [("Tilbage", "et skridt tilbage"), ("Tilbage på Forside", "til Google TV (Justin's DR venter, hvor du var)")];
 
 pub const COLOURS: [&str; 4] = ["red", "green", "yellow", "blue"];
 

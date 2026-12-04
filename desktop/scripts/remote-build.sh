@@ -5,18 +5,18 @@
 #   desktop/scripts/remote-build.sh test      # mirror the sources, cargo test --release (nothing copied)
 #   desktop/scripts/remote-build.sh both      # test, then build and copy
 #
-# Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $BOLLI_BUILD_HOST:~/$DIR/,
-# so ../native/core resolves as in the repo; 2. refuse to build when the host has less than $BOLLI_MIN_FREE_GB
-# free; 3. build there under nice; 4. scp target/release/bolli-desktop back to desktop/target/release/ here (and
+# Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $JDR_BUILD_HOST:~/$DIR/,
+# so ../native/core resolves as in the repo; 2. refuse to build when the host has less than $JDR_MIN_FREE_GB
+# free; 3. build there under nice; 4. scp target/release/justin-dr back to desktop/target/release/ here (and
 # Cargo.lock, which the build may have updated).
 # Nothing is launched on the build host. Its ~/$DIR/desktop/target is kept for incremental builds.
 set -euo pipefail
 
-HOST="${BOLLI_BUILD_HOST:-jufalicious}"
-MIN_FREE_GB="${BOLLI_MIN_FREE_GB:-6}"
-JOBS="${BOLLI_BUILD_JOBS:-6}"
-# One build directory per worktree when several builds run at once (BOLLI_BUILD_DIR=bolli-build-pip)
-DIR="${BOLLI_BUILD_DIR:-bolli-build}"
+HOST="${JDR_BUILD_HOST:-jufalicious}"
+MIN_FREE_GB="${JDR_MIN_FREE_GB:-6}"
+JOBS="${JDR_BUILD_JOBS:-6}"
+# One build directory per worktree when several builds run at once (JDR_BUILD_DIR=justin-dr-build-pip)
+DIR="${JDR_BUILD_DIR:-justin-dr-build}"
 MODE="${1:-build}"
 
 case "$MODE" in
@@ -58,8 +58,8 @@ if [[ "$MODE" == build || "$MODE" == both ]]; then
     echo "remote-build: cargo build --release"
     remote "build --release"
     mkdir -p "$desktop_dir/target/release"
-    scp -q "$HOST:$DIR/desktop/target/release/bolli-desktop" "$desktop_dir/target/release/bolli-desktop"
+    scp -q "$HOST:$DIR/desktop/target/release/justin-dr" "$desktop_dir/target/release/justin-dr"
     # Cargo may have resolved new dependencies there: the lock file comes back with the binary
     scp -q "$HOST:$DIR/desktop/Cargo.lock" "$desktop_dir/Cargo.lock"
-    echo "remote-build: $desktop_dir/target/release/bolli-desktop"
+    echo "remote-build: $desktop_dir/target/release/justin-dr"
 fi

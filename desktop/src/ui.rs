@@ -7,11 +7,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bolli_core::api::catalog::{self, Item, RowKind};
+use justin_dr_core::api::catalog::{self, Item, RowKind};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::BolliApp;
+use crate::app::JustinDrApp;
 use crate::player::PlayState;
 use crate::screens::Live;
 use crate::theme;
@@ -58,7 +58,7 @@ impl Images {
         let (tx, rx) = mpsc::channel::<String>();
         let rx = Arc::new(Mutex::new(rx));
         let done = Arc::new(Mutex::new(Vec::new()));
-        let net = bolli_core::net::Net::new();
+        let net = justin_dr_core::net::Net::new();
         for i in 0..workers {
             let (rx, done, net, wake) = (rx.clone(), done.clone(), net.clone(), wake.clone());
             let _ = std::thread::Builder::new().name(format!("img{i}")).spawn(move || {
@@ -117,7 +117,7 @@ impl Images {
                 Err(e) => {
                     let tries = self.failed.get(&url).map_or(0, |f| f.0) + 1;
                     let again = retry_after(tries).map(|d| Instant::now() + d);
-                    eprintln!("bolli-desktop: image {url}: {e} (try {tries}{})", if again.is_some() { ", again soon" } else { ", giving up" });
+                    eprintln!("justin-dr: image {url}: {e} (try {tries}{})", if again.is_some() { ", again soon" } else { ", giving up" });
                     self.failed.insert(url, (tries, again));
                 }
             }
@@ -148,7 +148,7 @@ impl Images {
 
 /// Everything a screen's `render` gets
 pub struct Ui<'a, 'b> {
-    pub cx: &'a mut Context<'b, BolliApp>,
+    pub cx: &'a mut Context<'b, JustinDrApp>,
     pub images: &'a mut Images,
     /// The window's size in logical pixels
     pub vw: f32,
@@ -357,7 +357,7 @@ impl Scrolls {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{art_url, sniff, tile_size};
-    use bolli_core::api::catalog::{Images as Art, Item, RowKind};
+    use justin_dr_core::api::catalog::{Images as Art, Item, RowKind};
     use gpui_kit::ImageFormat;
 
     #[test]

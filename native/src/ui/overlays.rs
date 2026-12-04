@@ -9,7 +9,7 @@ use super::theme::{F_TOAST, H, W};
 const F_TITLE: super::gfx::Font = font(60, true);
 const F_TEXT: super::gfx::Font = font(32, false);
 const TITLE: &str = "Ingen internetforbindelse";
-const TEXT: &str = "Tjek tv'ets netværk. Bolli DR fortsætter af sig selv, når forbindelsen er tilbage.";
+const TEXT: &str = "Tjek tv'ets netværk. Justin's DR fortsætter af sig selv, når forbindelsen er tilbage.";
 
 /// The toast: frosted glass in the web app (a see-through dark tint with a light sheen, a bright top edge and a soft
 /// edge); 720 wide (x 1.5), 48 from the bottom, the text centred and wrapped

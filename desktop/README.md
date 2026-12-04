@@ -1,35 +1,35 @@
-# Bolli DR desktop
+# Justin's DR desktop
 
 A GPUI app (Longbridge's GPUI Kit: `gpui-kit =0.12.0`, gpui-pre 0.3.15, gpui-component 0.12) for macOS and Wayland
-Linux, on the shared `bolli-core` crate (`../native/core`: DR's API, the screens' models, the store, the login),
+Linux, on the shared `justin-dr-core` crate (`../native/core`: DR's API, the screens' models, the store, the login),
 the same core as the webOS TV app. The TV app is the spec: the screens port its behaviour, drawn with GPUI. This is
 its own Cargo workspace (own `Cargo.lock` and `target/`); it never touches `native/`'s.
 
 ```sh
 cargo build --release                             # or scripts/remote-build.sh (below)
-target/release/bolli-desktop                      # Forside
-target/release/bolli-desktop --section live       # any section: forside live kategorier born guide sog konto indstillinger
-target/release/bolli-desktop --play DR1 --stats   # live DR1 in the player, player stats every 5 s
-target/release/bolli-desktop --play DR1 --fullscreen --pip   # in macOS full screen, then picture in picture
-target/release/bolli-desktop --help
+target/release/justin-dr                      # Forside
+target/release/justin-dr --section live       # any section: forside live kategorier born guide sog konto indstillinger
+target/release/justin-dr --play DR1 --stats   # live DR1 in the player, player stats every 5 s
+target/release/justin-dr --play DR1 --fullscreen --pip   # in macOS full screen, then picture in picture
+target/release/justin-dr --help
 ```
 
 Keys: arrows move (menu ↔ rows), Enter opens / plays, Esc or Backspace goes back (Backspace deletes in Søg's
 query), Space pauses, ⌃⌘F (or ⌘F) toggles full screen (F alone in a player), P in a player toggles picture in
-picture, ⌘M minimizes, ⌘H hides, ⌘Q quits; the menu bar has the same (Bolli DR › Afslut Bolli DR, Vindue › Fuld
+picture, ⌘M minimizes, ⌘H hides, ⌘Q quits; the menu bar has the same (Justin's DR › Afslut Justin's DR, Vindue › Fuld
 skærm til/fra, Vindue › Billede i billede). Typing in Søg goes straight into the
 query. The keyboard's media keys, AirPods and Control Center play / pause, skip ±10 s and go to the next episode (or
 the next channel on live), and the Now Playing panel shows the title, the programme, DR's picture and the time. Mouse: hover focuses, a click opens; in a player a move shows the bar, a click pauses, a click on the bar
 seeks; on Live a click picks the channel for the preview box, a double click or a click on the box goes full screen.
 
-Data (settings, resume positions, kept pages): `~/Library/Application Support/org.bolli.dr.desktop/store.json` on macOS
-(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere), owner-only (0600).
+Data (settings, resume positions, kept pages): `~/Library/Application Support/org.justin.dr.desktop/store.json` on macOS
+(`dirs::data_dir()/org.justin.dr.desktop` elsewhere), owner-only (0600).
 
 **Login (DR's tokens):** kept in store.json *sealed* (Chrome's "Safe Storage" pattern): AES-256-GCM (`aes-gcm`
-0.11.1, a random 96-bit nonce per write, the store key as associated data) under `bolli.v1.session_enc`
+0.11.1, a random 96-bit nonce per write, the store key as associated data) under `justindr.v1.session_enc`
 (`v1:` + hex). The 256-bit key is random and lives in the OS keychain as one generic item (service
-`org.bolli.dr.desktop`, account `safe-storage-key`; macOS login keychain, Secret Service on Linux): made at the first
-start, then only ever *read* (bolli-core `api::safe_storage`, `src/secrets.rs`). Why not the login itself in the
+`org.justin.dr.desktop`, account `safe-storage-key`; macOS login keychain, Secret Service on Linux): made at the first
+start, then only ever *read* (justin-dr-core `api::safe_storage`, `src/secrets.rs`). Why not the login itself in the
 Keychain: an update (same Team ID, another cdhash) may read an item an earlier build made, but changing or deleting
 it fails with errSecInvalidOwnerEdit ("Ugyldigt forsøg på at skifte ejer af dette emne"), so the hourly renewal,
 Log ud and a new login would break after every update. Starting up:
@@ -37,7 +37,7 @@ Log ud and a new login would break after every update. Starting up:
   of the file (log: `store: 'session' in the file sealed (…)`);
 - a login an earlier build kept in the Keychain itself (item `session`) is moved into the file once and deleted if
   the keychain allows; macOS does not let a later build delete it, so it is logged once and left, never read again
-  (`bolli.v1.keychainSessionChecked`; `security delete-generic-password -s org.bolli.dr.desktop -a session` removes it);
+  (`justindr.v1.keychainSessionChecked`; `security delete-generic-password -s org.justin.dr.desktop -a session` removes it);
 - no key (no keychain, locked, refused): the login stays in the 0600 file in plaintext (log: `store: no Safe Storage
   key in … , the login stays in the file in plaintext`); a sealed login that does not open (the key item deleted) is
   no login: log in again.
@@ -46,9 +46,9 @@ Checked on the mini with two builds signed with the Apple Development identity (
 update), SecurityAgent polled the whole time and never seen: A made the key and sealed a dummy plaintext login
 (DR then ended it: the logout path), B opened A's sealed login, renewed it, logged out and logged in again
 (`--check-login-store`), and moved an old `session` item in (its delete refused as above, logged once). Linux:
-TODO(linux), the same code on the Secret Service, not run yet. Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
+TODO(linux), the same code on the Secret Service, not run yet. Bundle id and Wayland app_id: `org.justin.dr.desktop`.
 
-## Status (step 2: the sections on bolli-core) — macOS
+## Status (step 2: the sections on justin-dr-core) — macOS
 
 Built (release, on jufalicious) and run on the Mac mini; screenshots in `docs/screenshots/desktop-*.jpg`.
 
@@ -63,18 +63,18 @@ Built (release, on jufalicious) and run on the Mac mini; screenshots in `docs/sc
 | Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs Justin) |
 | Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tilpas skærmens Hz (desktop only), Tema, Om; OK på et afsnit (one press plays or opens the page), saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
 | Media keys, Now Playing (macOS) | `MPRemoteCommandCenter`: play, pause, play/pause, skip ±10 s, next and previous track (the next / previous episode of the season; on live the next / previous channel on air, in the Live list's and the guide's preview box too — they set Now Playing now), each logged as `remote command … (MPRemoteCommandCenter)`; `MPNowPlayingInfoCenter`: title, programme line, DR's picture, elapsed / duration (live: the live flag, no clock), playing / paused; cleared when nothing plays. Checked on the mini with media keys (`scripts/media-key.swift`) and the menu bar's Now Playing buttons (`docs/screenshots/macos-nowplaying-*.jpg`); next and previous track checked on the Live preview with the media keys (the log shows the channel changing and Now Playing following) | Previous track in the player and the guide is unit-tested, not pressed on a real key |
-| Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.bolli_dr`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). **TODO(linux): not built or run** | Everything (no Linux machine to build on) |
-| App (macOS) | Bundle icon drawn by `scripts/make-icon.swift`, "Bolli DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) / Billede i billede (`docs/screenshots/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
+| Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.justin_dr`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). **TODO(linux): not built or run** | Everything (no Linux machine to build on) |
+| App (macOS) | Bundle icon drawn by `scripts/make-icon.swift`, "Justin's DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) / Billede i billede (`docs/screenshots/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
 | Picture in picture, display Hz (macOS) | AVKit PiP on the player's layer (live and on demand; the window can be minimised or hidden, PiP's back button brings it and the player back: `docs/screenshots/macos-pip-live.jpg`); in full screen the display switches to 50/100 Hz for 25/50 fps video when it has such a mode, and back on leaving (Indstillinger › Tilpas skærmens Hz, `desktop-indstillinger-hz.jpg`). See [docs/video.md](docs/video.md) | No PiP button in macOS's Now Playing panel (none exists); the Hz switch is untested on hardware (the mini's display is 60 Hz only) |
 
 As on the TV, playing an on-demand title needs the login (DR's apps do the same): logged out, Afspil shows
 "Log ind for at afspille" and the login page; once logged in it goes back to where it was. `--play-path PATH`
 opens a page and plays its title without the login, for measurements and screenshots only.
-`BOLLI_NO_VIDEO=1` starts no stream at all (screenshots of the lists without decoding video).
+`JDR_NO_VIDEO=1` starts no stream at all (screenshots of the lists without decoding video).
 `scripts/shot.swift` captures the app's window (also when another app is full screen) and sends clicks (right, held),
 the wheel and keys to it, for the screenshots here, run from the mini's own session.
 
-CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with `top`): bolli-desktop 5.2 % of one
+CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with `top`): justin-dr 5.2 % of one
 core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. In macOS full screen WindowServer
 halves (live DR1 1080p50: 38.9 → 18.9 %, on demand 21.5 → 9.5 %). See [docs/video.md](docs/video.md).
 
@@ -96,40 +96,40 @@ what is under the window there (macOS has a black view under the whole window).
   cache, tiles, rows, buttons; `src/player/`: the OS players behind `trait Player`; `src/media/`: media keys and Now
   Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`, Linux MPRIS in `linux.rs`; on macOS the
   objc2 code stays: `souvlaki`'s macOS side lacks the ±10 s skip commands, the live flag and per-title enabling);
-  `src/secrets.rs`: the OS keychain behind bolli-core's `SecretStore`, holding the Safe Storage key (Login above),
+  `src/secrets.rs`: the OS keychain behind justin-dr-core's `SecretStore`, holding the Safe Storage key (Login above),
   and `--check-login-store` (renewal, logout and a new login on the real store, no window);
   `src/display/`: the display's refresh rate matched to the video in full screen (CoreGraphics modes on macOS).
 - `cargo test --release`: see the count in the last build (focus model, CLI, layout maths, the ported player/login/guide
   logic, exact vs quick seeks, remote commands, when Now Playing is sent again, the display mode and frame rate
-  choice, the settings rows, the keychain hook); the sealing and its migrations are bolli-core's tests
+  choice, the settings rows, the keychain hook); the sealing and its migrations are justin-dr-core's tests
   (`api::store`, `api::safe_storage`).
 
 ## Building and packaging
 
 - **Build host:** GPUI is not compiled on the Mac mini (8 GB, live services). `scripts/remote-build.sh [build|test|both]`
-  mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/bolli-build/` (`BOLLI_BUILD_DIR=name` for another directory, so that two worktrees do not share one), refuses to build with under 6 GB
-  free there, builds release under `nice` (6 jobs), and copies `target/release/bolli-desktop` and `Cargo.lock` back.
+  mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/justin-dr-build/` (`JDR_BUILD_DIR=name` for another directory, so that two worktrees do not share one), refuses to build with under 6 GB
+  free there, builds release under `nice` (6 jobs), and copies `target/release/justin-dr` and `Cargo.lock` back.
   A full build took 3 min 36 s there, an incremental one about 10 s.
-- **Packaging:** `cargo-packager` 0.11.8 (`[package.metadata.packager]` in `Cargo.toml`: name "Bolli DR", bundle id
-  `org.bolli.dr.desktop`, version from `[package]`, icons in `icons/`, `packaging/`). It packs the prebuilt release
+- **Packaging:** `cargo-packager` 0.11.8 (`[package.metadata.packager]` in `Cargo.toml`: name "Justin's DR", bundle id
+  `org.justin.dr.desktop`, version from `[package]`, icons in `icons/`, `packaging/`). It packs the prebuilt release
   binary and compiles nothing, so it runs on the mini (`cargo install cargo-packager --locked`, installed there in
   `~/.cargo/bin`).
-  - **macOS:** `scripts/bundle.sh` → `dist/Bolli DR.app` (hardened runtime, timestamped) zipped to
-    `dist/Bolli-DR-macos.zip` (ditto). No dmg: cargo-packager's dmg step drives Finder with AppleScript, which opens
-    windows. A downloaded copy needs `xattr -dr com.apple.quarantine "Bolli DR.app"` (or right-click › Open) the
+  - **macOS:** `scripts/bundle.sh` → `dist/Justin's DR.app` (hardened runtime, timestamped) zipped to
+    `dist/Justins-DR-macos.zip` (ditto). No dmg: cargo-packager's dmg step drives Finder with AppleScript, which opens
+    windows. A downloaded copy needs `xattr -dr com.apple.quarantine "Justin's DR.app"` (or right-click › Open) the
     first time: the app is not notarised.
   - **Signature:** Justin's Apple Development identity (Team J4W88KZ6NY, SHA-1 `A2F9…3237` in `Cargo.toml`;
     renews 2027-04-14), imported into its own keychain file made by `scripts/signing-setup.sh`
     (`~/bolli-signing/bolli-signing.keychain-db`, directory 700, random password in `keychain.pass` 600, never
     printed; not in the login keychain; the search list holds it only while `bundle.sh` signs). The designated
-    requirement is `identifier "org.bolli.dr.desktop" and anchor apple generic and certificate leaf[subject.CN] =
-    "Apple Development: …" and certificate 1[…] /* exists */` for every build (`codesign -d -r- "dist/Bolli DR.app"`),
+    requirement is `identifier "org.justin.dr.desktop" and anchor apple generic and certificate leaf[subject.CN] =
+    "Apple Development: …" and certificate 1[…] /* exists */` for every build (`codesign -d -r- "dist/Justin's DR.app"`),
     and the Team ID lets an update *read* the Keychain item an earlier build made without a prompt (Login above).
     A second Mac (jufalicious) needs the same keychain file and its password to sign.
   - **Linux** (TODO(linux): configured, never built): `cargo packager --release --formats deb,appimage` on a Linux
-    machine after `cargo build --release`. The .deb (`bolli-dr`) installs `bolli-desktop`, the icons in hicolor
-    16-512 and `bolli-desktop.desktop` from `packaging/linux/` with `StartupWMClass=org.bolli.dr.desktop` (the Wayland
+    machine after `cargo build --release`. The .deb (`justin-dr`) installs `justin-dr`, the icons in hicolor
+    16-512 and `justin-dr.desktop` from `packaging/linux/` with `StartupWMClass=org.justin.dr.desktop` (the Wayland
     app_id); the AppImage takes GStreamer's plugins along with linuxdeploy's gstreamer plugin.
   - `scripts/make-icons.sh` redraws `icons/` (AppIcon.icns, PNGs) from `scripts/make-icon.swift`.
-- `bolli-core` is used with `default-features = false`: its decrypting HLS proxy (feature `hlsproxy`, on for the TV)
+- `justin-dr-core` is used with `default-features = false`: its decrypting HLS proxy (feature `hlsproxy`, on for the TV)
   is not in desktop builds.

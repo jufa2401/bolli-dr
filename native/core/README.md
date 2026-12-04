@@ -1,13 +1,13 @@
-# bolli-core
+# justin-dr-core
 
-Bolli DR's platform-independent core, shared by the webOS TV app (`bolli-native`, SDL2, in `native/`) and the desktop
+The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL2, in `native/`) and the desktop
 app. Everything that is not a screen toolkit, a TV service (Luna) or the TV's media server: DR's API, the models
-behind the screens, the HLS proxy, the JSON store, the clock in Danish time. Lib name `bolli_core`, edition 2024, no
-SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo test -p bolli-core`); only std and
+behind the screens, the HLS proxy, the JSON store, the clock in Danish time. Lib name `justin_dr_core`, edition 2024, no
+SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo test -p justin-dr-core`); only std and
 portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
 
     [dependencies]
-    bolli-core = { path = "../native/core", default-features = false }   # desktop crate: no HLS proxy
+    justin-dr-core = { path = "../native/core", default-features = false }   # desktop crate: no HLS proxy
     # add features = ["test-util"] under dev-dependencies for test helpers
 
 Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting HLS proxy and its `tiny_http` / `aes` /
@@ -18,8 +18,8 @@ Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting H
 
 | What | Call | Notes |
 |---|---|---|
-| Data directory | `session::init(&data_dir)` | Opens `<data_dir>/store.json` (login tokens, settings, resume positions, kept Forside) and loads the saved login. The desktop app passes `dirs::data_dir()/bolli-dr`. The dir is created on the first write. First call wins; later calls return the same `&'static Services`. |
-| Log sink | `bolli_core::set_log_hook(fn(&str))` | One line per call, no newline. Without a hook log lines are dropped. |
+| Data directory | `session::init(&data_dir)` | Opens `<data_dir>/store.json` (login tokens, settings, resume positions, kept Forside) and loads the saved login. The desktop app passes `dirs::data_dir()/org.justin.dr.desktop`. The dir is created on the first write. First call wins; later calls return the same `&'static Services`. |
+| Log sink | `justin_dr_core::set_log_hook(fn(&str))` | One line per call, no newline. Without a hook log lines are dropped. |
 | Repaint wake-up (optional) | `jobs::set_wake_hook(\|\| ...)` | Runs on a worker thread when a job finished (after `jobs::WOKE` is set). A GPUI app calls its `cx.notify()` / window-refresh channel from here; `jobs::take_wake()` reads and clears the flag for a loop that polls. |
 
 `session::init` before anything else; before it (host tests) there is no login and settings/store live in memory.
@@ -29,8 +29,8 @@ Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting H
 Blocking calls (HTTP, disk) never belong on the UI thread. Pattern:
 
 ```rust
-let net = bolli_core::net::Net::new();                    // cheap to clone, shares the connection pool
-let jobs = bolli_core::jobs::Jobs::new(net, 4);          // 4 worker threads
+let net = justin_dr_core::net::Net::new();                    // cheap to clone, shares the connection pool
+let jobs = justin_dr_core::jobs::Jobs::new(net, 4);          // 4 worker threads
 let mut page = jobs.run(|net| catalog::get_page(net, "/"));   // -> Pending<Page>
 // each frame, on the UI thread:
 if let Some(result) = page.poll() { /* Result<Page, String> */ }
@@ -86,5 +86,5 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 
 ## Tests
 
-`cargo test -p bolli-core` (396 tests, 2 ignored: live-network checks). Feature `test-util` exposes
+`cargo test -p justin-dr-core` (396 tests, 2 ignored: live-network checks). Feature `test-util` exposes
 `api::schedules::tests` (sample channels, a fake `Fetch`) and `api::store::testutil::tempdir` to a host crate's tests.

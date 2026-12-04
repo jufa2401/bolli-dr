@@ -1,7 +1,7 @@
 #!/opt/homebrew/bin/bash
 # Redraws the committed app icons in desktop/icons/ from scripts/make-icon.swift (macOS only: it draws with AppKit):
 #   AppIcon.icns       the macOS bundle's icon (cargo-packager copies an .icns as is)
-#   <N>x<N>.png        16-512 px for Linux (.deb and AppImage: /usr/share/icons/hicolor/<N>x<N>/apps/bolli-desktop.png)
+#   <N>x<N>.png        16-512 px for Linux (.deb and AppImage: /usr/share/icons/hicolor/<N>x<N>/apps/justin-dr.png)
 # Run it after changing the drawing, and commit the result.
 set -euo pipefail
 

@@ -130,7 +130,7 @@ app does not show the row.
 `ok->picture` = `fetch` + the media thread's picture time (`picture after N ms`); `load` and `loadCompleted` overlap it, they are
 not added. A key older than 2 s does not count (an episode that follows another, a channel at start-up): the start counts from
 itself. A title held loaded (Back, then Afspil within a minute) has no load of its own: `(fetch n/a, load n/a, loadCompleted n/a)`.
-Read it on the TV with `grep '^ *[0-9.]* start:' /tmp/bolli-native.log`. The older `zap DR1: N ms` line stays.
+Read it on the TV with `grep '^ *[0-9.]* start:' /tmp/justin-dr-tv.log`. The older `zap DR1: N ms` line stays.
 
 **Prepared starts (0.7.4).** One press pays the playback-info round trip and the HLS playlist checks before the load command, unless
 they were done while the focus rested. `Action::Prefetch(item, list)` (every row, grid, search and detail row move) now feeds two

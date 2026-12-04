@@ -3,11 +3,11 @@
 //! same way, the row starting at it. The page's own rows follow below. Afspil plays the title (a season: its first
 //! episode); an episode tile plays that episode with its season as the playlist (next episode).
 
-use bolli_core::api::account;
-use bolli_core::api::catalog::{self, Item, Page, RowKind, Season, format_duration};
-use bolli_core::jobs::Pending;
-use bolli_core::panel::OpenWith;
-use bolli_core::{playstate, session};
+use justin_dr_core::api::account;
+use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season, format_duration};
+use justin_dr_core::jobs::Pending;
+use justin_dr_core::panel::OpenWith;
+use justin_dr_core::{playstate, session};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -287,7 +287,7 @@ impl DetailScreen {
             self.prepared = id.clone();
             self.prepare_job = env.jobs.run(move |net| {
                 // Cached 2 minutes: Afspil then starts without asking DR again
-                let _ = playstate::playback_cache().get(net, &bolli_core::session::LoginSession, &id);
+                let _ = playstate::playback_cache().get(net, &justin_dr_core::session::LoginSession, &id);
                 Ok(())
             });
         }
@@ -296,7 +296,7 @@ impl DetailScreen {
     fn add_to_list(&mut self, env: &mut Env) {
         let Some(item) = self.item.clone() else { return };
         if !session::logged_in() {
-            env.toast(bolli_core::api::auth::text::LOGIN_FOR_LIST);
+            env.toast(justin_dr_core::api::auth::text::LOGIN_FOR_LIST);
             return;
         }
         if self.list_job.waiting() {
@@ -339,7 +339,7 @@ impl Screen for DetailScreen {
         let mut changed = false;
         match self.job.poll() {
             Some(Ok(page)) => {
-                eprintln!("bolli-desktop: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
+                eprintln!("justin-dr: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
                 self.render_page(page);
                 if std::mem::take(&mut self.autoplay)
                     && let Some(item) = self.play_target.clone()
@@ -349,7 +349,7 @@ impl Screen for DetailScreen {
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: detail {}: {e}", self.path);
+                eprintln!("justin-dr: detail {}: {e}", self.path);
                 self.status = Some("Kunne ikke hente programmet.".into());
                 changed = true;
             }
@@ -566,7 +566,7 @@ impl Screen for DetailScreen {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{Zone, backdrop_url, episode_start, meta_line, play_label, zones};
-    use bolli_core::api::catalog::{Item, Page, Season};
+    use justin_dr_core::api::catalog::{Item, Page, Season};
 
     #[test]
     fn zones_top_to_bottom() {
@@ -576,7 +576,7 @@ mod tests {
 
     #[test]
     fn the_backdrop_is_the_wallpaper_else_the_tile_at_the_pages_size() {
-        use bolli_core::api::catalog::Images;
+        use justin_dr_core::api::catalog::Images;
         let wall = "https://x/ResizeImage/w?Width=1";
         let item = Item { images: Images { tile: "https://x/ResizeImage/t?Width=1".into(), wallpaper: wall.into(), ..Default::default() }, ..Default::default() };
         let url = backdrop_url(&item, 1280.0);

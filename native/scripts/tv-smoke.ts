@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// tv-smoke: one-command smoke test of the Bolli DR native app on Justin's LG CX, driven through ~/bin/tv.
+// tv-smoke: one-command smoke test of the Justin's DR TV app on Justin's LG CX, driven through ~/bin/tv.
 //
 //   bun native/scripts/tv-smoke.ts --dry-run     print the plan, touch nothing
 //   bun native/scripts/tv-smoke.ts               run it (ONLY when Justin has asked for a TV test)
 //   options: --out <dir>  --max-titles <n>   env: TV_BIN (the tv CLI), TV_SMOKE_HOLD_OK (see docs/tv-test.md)
 //
-// It records the foreground app, launches org.bolli.dr.native, walks key sequences over SSAP (`tv keys`), and after each
-// step reads the app's log (/tmp/bolli-native.log on the TV) for the lines that step must have produced, takes a
+// It records the foreground app, launches org.justin.dr.native, walks key sequences over SSAP (`tv keys`), and after each
+// step reads the app's log (/tmp/justin-dr-tv.log on the TV) for the lines that step must have produced, takes a
 // screenshot, and writes a pass/fail table plus report.md next to the screenshots. A finally block always unloads media,
 // closes the app and relaunches the original foreground app, also on failure and Ctrl-C. Docs: native/docs/tv-test.md.
 //
@@ -16,8 +16,8 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export const APP_ID = "org.bolli.dr.native";
-export const TV_LOG = "/tmp/bolli-native.log";
+export const APP_ID = "org.justin.dr.native";
+export const TV_LOG = "/tmp/justin-dr-tv.log";
 
 // ---------- keys ----------
 
@@ -785,7 +785,7 @@ export class Runner {
     if (this.launched) {
       await attempt("save the app's log", async () => {
         this.logText = await this.dev.fullLog();
-        writeFileSync(join(this.d.outDir, "bolli-native.log"), `${this.logText}\n`);
+        writeFileSync(join(this.d.outDir, "justin-dr-tv.log"), `${this.logText}\n`);
         return "saved";
       });
       // Red = fresh start: the app stops what it plays and leaves the players
@@ -921,7 +921,7 @@ export function renderTable(steps: StepResult[]): string {
 export function renderReport(r: Report): string {
   const n = (s: Status) => r.steps.filter((x) => x.status === s).length;
   const L: string[] = [
-    "# Bolli DR native: TV smoke test", "",
+    "# Justin's DR TV app: smoke test", "",
     `- Run: ${r.startedAt}`,
     `- App: ${APP_ID} ${r.appVersion ?? "(version unknown)"}`,
     `- Foreground app before: ${r.originalApp ?? "unknown"}`,

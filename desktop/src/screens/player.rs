@@ -15,12 +15,12 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use bolli_core::api::catalog::{self, Item};
-use bolli_core::api::playback::{self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
-use bolli_core::jobs::Pending;
-use bolli_core::playstate;
-use bolli_core::subtitles::SubtitleTrack;
-use bolli_core::vod::{self, Reporter, SeekKeys, Watched};
+use justin_dr_core::api::catalog::{self, Item};
+use justin_dr_core::api::playback::{self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
+use justin_dr_core::jobs::Pending;
+use justin_dr_core::playstate;
+use justin_dr_core::subtitles::SubtitleTrack;
+use justin_dr_core::vod::{self, Reporter, SeekKeys, Watched};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -338,9 +338,9 @@ impl VodScreen {
         self.pos = 0.0;
         self.dur = self.item.duration as f64;
         self.show_osd(env, false);
-        eprintln!("bolli-desktop: vod {}: {}", self.item.id, self.item.title);
+        eprintln!("justin-dr: vod {}: {}", self.item.id, self.item.title);
         let fetch_id = id.clone();
-        self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &bolli_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
+        self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &justin_dr_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = env.jobs.run(move |net| catalog::get_next(net, &id));
     }
 
@@ -368,7 +368,7 @@ impl VodScreen {
             return self.fail(env, playback::FAIL_PLAY, true);
         };
         let max = playstate::wishes().quality.max_height();
-        eprintln!("bolli-desktop: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
+        eprintln!("justin-dr: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
         self.prepare = env.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
     }
 
@@ -392,7 +392,7 @@ impl VodScreen {
     }
 
     fn fail(&mut self, env: &mut Env, message: &str, retryable: bool) {
-        eprintln!("bolli-desktop: vod {}: {message}", self.item.id);
+        eprintln!("justin-dr: vod {}: {message}", self.item.id);
         self.problem = message.to_string();
         self.retryable = retryable;
         self.countdown.stop();
@@ -662,7 +662,7 @@ impl VodScreen {
     }
 
     fn seek_to_s(&mut self, env: &mut Env, target: f64, how: Seek) {
-        eprintln!("bolli-desktop: vod {}: seek to {target:.2}s ({how:?})", self.item.id);
+        eprintln!("justin-dr: vod {}: seek to {target:.2}s ({how:?})", self.item.id);
         if self.sent {
             let ended = self.ended;
             if let Some(p) = env.video.p() {
@@ -807,7 +807,7 @@ impl Screen for VodScreen {
         match self.fetch.poll() {
             Some(Ok(pb)) => self.on_playback(env, pb),
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: vod {}: videos: {e}", self.item.id);
+                eprintln!("justin-dr: vod {}: videos: {e}", self.item.id);
                 self.fail(env, playback::FAIL_FETCH, true);
             }
             None => {}
@@ -816,7 +816,7 @@ impl Screen for VodScreen {
             Some(Ok(Prepared::Play(url))) => self.send_play(env, url),
             Some(Ok(Prepared::Failed(f))) => self.next_stream_or_fail(env, f),
             Some(Err(e)) => {
-                eprintln!("bolli-desktop: vod {}: prepare: {e}", self.item.id);
+                eprintln!("justin-dr: vod {}: prepare: {e}", self.item.id);
                 self.next_stream_or_fail(env, Failure::play());
             }
             None => {}
@@ -1144,10 +1144,10 @@ mod tests {
     use crate::media::Remote;
     use crate::player::{PlayState, Player, PlayerEvent, Seek, Stats, VideoRect};
     use crate::screens::{Env, Live, Screen, Video};
-    use bolli_core::api::catalog::Item;
-    use bolli_core::jobs::Jobs;
-    use bolli_core::net::Net;
-    use bolli_core::vod::Watched;
+    use justin_dr_core::api::catalog::Item;
+    use justin_dr_core::jobs::Jobs;
+    use justin_dr_core::net::Net;
+    use justin_dr_core::vod::Watched;
     use std::cell::RefCell;
     use std::rc::Rc;
 

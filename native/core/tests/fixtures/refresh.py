@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Refresh the DR fixtures of the bolli-core snapshot tests from DR's live, ANONYMOUS API and trim them hard.
+"""Refresh the DR fixtures of the justin-dr-core snapshot tests from DR's live, ANONYMOUS API and trim them hard.
 
     python3 core/tests/fixtures/refresh.py        (from native/)
-    cargo insta review                            (or INSTA_UPDATE=always cargo test -p bolli-core --test snapshots)
+    cargo insta review                            (or INSTA_UPDATE=always cargo test -p justin-dr-core --test snapshots)
 
 Needs a Danish IP (DR geo-blocks the streams). Only anonymous requests are made: no token, no cookie, no login.
 The CDN session tokens inside DR's HLS URLs (aka_me_session_id, aka_sign, ...) are replaced by placeholders.
@@ -22,7 +22,7 @@ EPISODE_PATH = "/episode/frank-and-kastaniegaarden_-klar-laeg-an-skyd_622108"
 
 
 def get(url):
-    req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "bolli-fixtures"})
+    req = urllib.request.Request(url, headers={"Accept-Encoding": "gzip", "User-Agent": "justin-dr-fixtures"})
     with urllib.request.urlopen(req, timeout=30) as r:
         data = r.read()
         return (gzip.decompress(data) if r.headers.get("Content-Encoding") == "gzip" else data).decode("utf-8")

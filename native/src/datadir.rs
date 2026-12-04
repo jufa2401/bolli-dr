@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-/// Where the app keeps its data: `BOLLI_DATA_DIR`, else `$HOME/.local/share/bolli-dr-native`, else the temp dir
+/// Where the app keeps its data: `JUSTIN_DR_DATA_DIR`, else `$HOME/.local/share/justin-dr-native`, else the temp dir
 /// (which on the TV is a tmpfs: tokens would not survive a reboot there).
 ///
 /// TODO(TV): not verified on the TV. The app's own directory (/media/developer/apps/usr/palm/applications/...)
@@ -12,12 +12,12 @@ use std::path::PathBuf;
 /// Check that a saved login survives an app restart and a TV reboot.
 pub fn data_dir() -> PathBuf {
     let mut candidates = Vec::new();
-    if let Some(dir) = std::env::var_os("BOLLI_DATA_DIR").filter(|d| !d.is_empty()) {
+    if let Some(dir) = std::env::var_os("JUSTIN_DR_DATA_DIR").filter(|d| !d.is_empty()) {
         candidates.push(PathBuf::from(dir));
     }
     if let Some(home) = std::env::var_os("HOME").filter(|d| !d.is_empty()) {
-        candidates.push(PathBuf::from(home).join(".local/share/bolli-dr-native"));
+        candidates.push(PathBuf::from(home).join(".local/share/justin-dr-native"));
     }
-    candidates.push(std::env::temp_dir().join("bolli-dr-native"));
-    bolli_core::api::store::pick_data_dir(&candidates)
+    candidates.push(std::env::temp_dir().join("justin-dr-native"));
+    justin_dr_core::api::store::pick_data_dir(&candidates)
 }

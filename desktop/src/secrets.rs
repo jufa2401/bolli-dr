@@ -1,19 +1,19 @@
-//! The OS keychain (bolli-core's `SecretStore`) through the `keyring` crate: the login keychain on macOS (generic
-//! passwords, service `org.bolli.dr.desktop`), the Secret Service on Linux (GNOME Keyring, KWallet).
+//! The OS keychain (justin-dr-core's `SecretStore`) through the `keyring` crate: the login keychain on macOS (generic
+//! passwords, service `org.justin.dr.desktop`), the Secret Service on Linux (GNOME Keyring, KWallet).
 //!
 //! It holds one item, account `safe-storage-key`: the random 256-bit key that seals DR's login in store.json
-//! (bolli-core `api::safe_storage`, Chrome's "Safe Storage" pattern). The app makes it once and then only reads it.
+//! (justin-dr-core `api::safe_storage`, Chrome's "Safe Storage" pattern). The app makes it once and then only reads it.
 //! On macOS that is all a later build may do: an update (same Team ID, another cdhash) reads an earlier build's item
 //! without a prompt, but changing or deleting it fails with errSecInvalidOwnerEdit ("Ugyldigt forsøg på at skifte
 //! ejer af dette emne", checked on the mini), so the login itself, renewed hourly and removed at logout, cannot live
 //! there. Builds before 0.5.2 kept the login in an item `session` (Linux; macOS experiments): it is moved into the
-//! file once and deleted if the keychain allows (bolli-core `Store::use_sealer`).
+//! file once and deleted if the keychain allows (justin-dr-core `Store::use_sealer`).
 
 use std::path::Path;
 use std::sync::Arc;
 
-use bolli_core::api::safe_storage;
-use bolli_core::api::store::{SecretStore, Store, keys};
+use justin_dr_core::api::safe_storage;
+use justin_dr_core::api::store::{SecretStore, Store, keys};
 use keyring::{Entry, Error};
 use serde_json::Value;
 
@@ -67,14 +67,14 @@ impl SecretStore for Keychain {
 /// next start would. Ends with the login it began with (none: none). Prints the steps, never the tokens.
 pub fn check_login_store(data_dir: &Path, service: &str) -> Result<(), String> {
     let path = data_dir.join("store.json");
-    let store = bolli_core::session::store();
+    let store = justin_dr_core::session::store();
     let sealer = store.sealer_name().ok_or("the login is not sealed (no Safe Storage key: see the log)")?;
     println!("sealed: {sealer}");
     let next_start = || -> Result<Option<Value>, String> {
         let fresh = Store::open(&path);
         safe_storage::use_in(&fresh, Arc::new(Keychain::new(service)))?;
         let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        if raw.contains("\"bolli.v1.session\"") {
+        if raw.contains("\"justindr.v1.session\"") {
             return Err("a plaintext login is in store.json".into());
         }
         Ok(fresh.load_value(keys::SESSION))

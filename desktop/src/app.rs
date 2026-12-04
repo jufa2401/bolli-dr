@@ -7,16 +7,16 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use bolli_core::api::account::PersonalEvent;
-use bolli_core::api::auth::{KeepAlive, text};
-use bolli_core::api::catalog::{self, Item, UserList};
-use bolli_core::danish_time;
-use bolli_core::jobs::{Jobs, Pending};
-use bolli_core::live::state::EVENT_EARLY_MS;
-use bolli_core::net::Net;
-use bolli_core::prefetch::{self, PrefetchSoon, Target};
-use bolli_core::settings::LivePage;
-use bolli_core::{playstate, session};
+use justin_dr_core::api::account::PersonalEvent;
+use justin_dr_core::api::auth::{KeepAlive, text};
+use justin_dr_core::api::catalog::{self, Item, UserList};
+use justin_dr_core::danish_time;
+use justin_dr_core::jobs::{Jobs, Pending};
+use justin_dr_core::live::state::EVENT_EARLY_MS;
+use justin_dr_core::net::Net;
+use justin_dr_core::prefetch::{self, PrefetchSoon, Target};
+use justin_dr_core::settings::LivePage;
+use justin_dr_core::{playstate, session};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::prelude::*;
@@ -52,7 +52,7 @@ const LONG_PRESS_MS: u64 = 500;
 fn section_screen(s: Section) -> Box<dyn Screen> {
     match s {
         // Forside is kept for the next start and drawn at once then (page.ts `keep`)
-        Section::Forside => Box::new(PageScreen::new("/").keeping(bolli_core::api::store::keys::FORSIDE)),
+        Section::Forside => Box::new(PageScreen::new("/").keeping(justin_dr_core::api::store::keys::FORSIDE)),
         Section::Kategorier | Section::Born => Box::new(PageScreen::new(s.page_path().unwrap_or("/"))),
         // Live-siden: the channel list or the Tv-guide
         Section::Live => match session::settings().live_page() {
@@ -83,7 +83,7 @@ struct Startup {
     pip: bool,
 }
 
-pub struct BolliApp {
+pub struct JustinDrApp {
     opts: Options,
     focus: FocusHandle,
     jobs: Jobs,
@@ -130,7 +130,7 @@ pub struct BolliApp {
     _tasks: Vec<Task<()>>,
 }
 
-impl BolliApp {
+impl JustinDrApp {
     pub fn new(opts: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -146,7 +146,7 @@ impl BolliApp {
         };
         {
             let w = wake.clone();
-            bolli_core::jobs::set_wake_hook(move || w());
+            justin_dr_core::jobs::set_wake_hook(move || w());
         }
         let jobs = Jobs::new(Net::new(), 4);
 
@@ -166,7 +166,7 @@ impl BolliApp {
         }
         let section = opts.section;
         let startup = Startup { play_channel: opts.play.clone(), open: opts.open.clone(), play_path: opts.play_path.clone(), fullscreen: opts.fullscreen, pip: opts.pip };
-        let mut app = BolliApp {
+        let mut app = JustinDrApp {
             focus,
             jobs,
             video: Video::default(),
@@ -443,7 +443,7 @@ impl BolliApp {
 
     /// Logged in or out: DR sends other pages, so what was fetched is forgotten and the catalogue built again
     fn login_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
-        bolli_core::api::cache::cache().clear();
+        justin_dr_core::api::cache::cache().clear();
         playstate::playback_cache().clear();
         searcher().clear();
         self.live.guide_cache.clear();
@@ -468,7 +468,7 @@ impl BolliApp {
     }
 
     fn show_toast(&mut self, t: &str) {
-        eprintln!("bolli-desktop: toast: {t}");
+        eprintln!("justin-dr: toast: {t}");
         self.toast = Some((t.to_string(), self.mono() + TOAST_MS));
     }
 
@@ -478,13 +478,13 @@ impl BolliApp {
         if self.video.player.is_none() {
             match player::create(window) {
                 Ok(p) => self.video.player = Some(p),
-                Err(e) => eprintln!("bolli-desktop: no video player: {e}"),
+                Err(e) => eprintln!("justin-dr: no video player: {e}"),
             }
         }
         let mut pip_events = Vec::new();
         if let Some(p) = self.video.player.as_mut() {
             for ev in p.poll_events() {
-                eprintln!("bolli-desktop: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
+                eprintln!("justin-dr: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
                 if let PlayerEvent::Pip(e) = ev {
                     pip_events.push(e);
                 }
@@ -562,7 +562,7 @@ impl BolliApp {
         for cmd in media::drain() {
             let (used, more) = self.with_top(|s, env| s.remote(cmd, env));
             if used != Some(true) {
-                eprintln!("bolli-desktop: remote command {cmd:?}: nothing to do here");
+                eprintln!("justin-dr: remote command {cmd:?}: nothing to do here");
             }
             changed = true;
             actions.extend(more);
@@ -631,7 +631,7 @@ impl BolliApp {
             if prefetch::memory_ok(available) {
                 let _ = self.images.get(&url);
             } else {
-                eprintln!("bolli-desktop: prefetch: no backdrop ({available:?} kB available)");
+                eprintln!("justin-dr: prefetch: no backdrop ({available:?} kB available)");
             }
         }
     }
@@ -649,7 +649,7 @@ impl BolliApp {
         {
             match self.live.state.channels.iter().position(|c| c.title.eq_ignore_ascii_case(&want)) {
                 Some(i) => actions.push(Action::PlayLive(i)),
-                None => eprintln!("bolli-desktop: --play {want}: no such channel"),
+                None => eprintln!("justin-dr: --play {want}: no such channel"),
             }
         }
     }
@@ -678,7 +678,7 @@ impl BolliApp {
         match self.video.p() {
             Some(p) => {
                 let on = !p.pip_active();
-                eprintln!("bolli-desktop: picture in picture {}", if on { "on" } else { "off" });
+                eprintln!("justin-dr: picture in picture {}", if on { "on" } else { "off" });
                 if let Err(e) = p.set_pip(on) {
                     self.show_toast(&e);
                 }
@@ -691,7 +691,7 @@ impl BolliApp {
     fn print_stats(&self) {
         if let (Some(p), Some(url)) = (&self.video.player, &self.video.url) {
             eprintln!(
-                "bolli-desktop: stats t={:.0}s state={:?} pos={:?} {} url={url}",
+                "justin-dr: stats t={:.0}s state={:?} pos={:?} {} url={url}",
                 self.started.elapsed().as_secs_f32(),
                 p.state(),
                 p.position().map(|x| (x * 10.0).round() / 10.0),
@@ -943,7 +943,7 @@ impl BolliApp {
     }
 }
 
-impl Render for BolliApp {
+impl Render for JustinDrApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
@@ -978,7 +978,7 @@ impl Render for BolliApp {
         let toast = self.toast.as_ref().map(|(t, _)| t.clone());
         let panel = self.panel.as_ref().map(|p| p.render(&mut self.images, cx));
         div()
-            .id("bolli")
+            .id("app")
             .size_full()
             .relative()
             .track_focus(&self.focus)
@@ -1005,7 +1005,7 @@ impl Render for BolliApp {
 #[cfg(test)]
 mod tests {
     use super::channel_id_of;
-    use bolli_core::api::catalog::Item;
+    use justin_dr_core::api::catalog::Item;
 
     #[test]
     fn channel_ids_come_from_the_path_or_id() {

@@ -5,7 +5,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 
-use bolli_core::session;
+use justin_dr_core::session;
 
 /// The store key of the setting (on unless switched off)
 const KEY: &str = "desktop.matchRefreshRate";

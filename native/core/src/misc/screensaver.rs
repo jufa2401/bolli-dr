@@ -35,7 +35,7 @@ fn base36(mut n: u64) -> String {
 
 /// A unique name per start: the app's id and the time (`<id>.<base36 ms>`)
 pub fn client_name(app_id: &str, now_epoch_ms: u64) -> String {
-    format!("{}.{}", if app_id.is_empty() { "bolli" } else { app_id }, base36(now_epoch_ms))
+    format!("{}.{}", if app_id.is_empty() { "justindr" } else { app_id }, base36(now_epoch_ms))
 }
 
 /// The payload of the subscription
@@ -119,9 +119,9 @@ mod tests {
 
     #[test]
     fn client_names_are_unique_per_start() {
-        assert_eq!(client_name("org.bolli.dr.native", 36), "org.bolli.dr.native.10");
+        assert_eq!(client_name("org.justin.dr.native", 36), "org.justin.dr.native.10");
         assert_ne!(client_name("a", 1_800_000_000_000), client_name("a", 1_800_000_000_001));
-        assert_eq!(client_name("", 0), "bolli.0");
+        assert_eq!(client_name("", 0), "justindr.0");
     }
 
     #[test]
