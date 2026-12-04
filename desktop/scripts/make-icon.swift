@@ -1,6 +1,7 @@
 // Draws the Bolli DR app icon (a red rounded square, a white play glyph, "DR") at every size an .iconset holds.
 //
 //   swift desktop/scripts/make-icon.swift OUT.iconset
+//   swift desktop/scripts/make-icon.swift OUT_DIR 80 130     # given pixel sizes as icon-<N>.png (the TV app's icons)
 //
 // Drawn from shapes at each size (not one picture scaled down), so the small sizes stay sharp: under 64 px the
 // "DR" text is left out and the play glyph fills the square. Our own drawing, not DR's logo. bundle.sh runs this
@@ -8,8 +9,8 @@
 import AppKit
 
 let args = CommandLine.arguments
-guard args.count == 2 else {
-    FileHandle.standardError.write("usage: make-icon.swift OUT.iconset\n".data(using: .utf8)!)
+guard args.count >= 2, args.dropFirst(2).allSatisfy({ Int($0).map { $0 > 0 } ?? false }) else {
+    FileHandle.standardError.write("usage: make-icon.swift OUT.iconset | make-icon.swift OUT_DIR PX...\n".data(using: .utf8)!)
     exit(2)
 }
 let out = URL(fileURLWithPath: args[1])
@@ -77,6 +78,14 @@ func draw(_ px: Int) -> NSBitmapImageRep {
     }
     NSGraphicsContext.restoreGraphicsState()
     return rep
+}
+
+let sizes = args.dropFirst(2).compactMap { Int($0) }
+if !sizes.isEmpty {
+    for px in sizes {
+        try draw(px).representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent("icon-\(px).png"))
+    }
+    exit(0)
 }
 
 for (points, scale) in [(16, 1), (16, 2), (32, 1), (32, 2), (128, 1), (128, 2), (256, 1), (256, 2), (512, 1), (512, 2)] {

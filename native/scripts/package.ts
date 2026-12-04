@@ -17,7 +17,8 @@ mkdirSync(join(stage, "control"), { recursive: true });
 
 cpSync(bin, join(app, "bin/bolli-native"));
 chmodSync(join(app, "bin/bolli-native"), 0o755);
-for (const icon of ["icon-bolli-80.png", "icon-bolli-130.png"]) cpSync(join(root, "../apps/bolli-dr", icon), join(app, icon));
+// The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
+for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
   version,
@@ -25,8 +26,8 @@ writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   type: "native",
   main: "bin/bolli-native",
   title: "Bolli DR Native",
-  icon: "icon-bolli-80.png",
-  largeIcon: "icon-bolli-130.png",
+  icon: "icon-80.png",
+  largeIcon: "icon-130.png",
   iconColor: "#0d0d12",
 }, null, 4) + "\n");
 
