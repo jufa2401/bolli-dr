@@ -1,0 +1,54 @@
+---
+source: core/tests/snapshots.rs
+expression: channels
+---
+[
+    Channel {
+        id: "20875",
+        title: "DR1",
+        color: "#FF001E",
+        hls: "https://drlivedr1hls.akamaized.net/hls/live/2113625/drlivedr1/master.m3u8",
+        hls_backup: "https://drlivedr1hls.akamaized.net/hls/live/2113625-b/drlivedr1/master.m3u8",
+        hls_subtitles: "https://drlivedr1texthls.akamaized.net/hls/live/2113624/drlivedr1text/master.m3u8",
+        hls_syn: "https://dr1synhls.akamaized.net/hls/live/20002995/dr1syn/master.m3u8",
+        logo: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='20875'&Width=2160&Height=2160&ImageId='2344194'",
+        image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='20875'&Width=3200&Height=1800&ImageId='16087284'",
+        off_air: "",
+    },
+    Channel {
+        id: "20876",
+        title: "DR2",
+        color: "#00C8FF",
+        hls: "https://drlivedr2hls.akamaized.net/hls/live/2113623/drlivedr2/master.m3u8",
+        hls_backup: "https://drlivedr2hls.akamaized.net/hls/live/2113623-b/drlivedr2/master.m3u8",
+        hls_subtitles: "https://drlivedr2texthls.akamaized.net/hls/live/2113622/drlivedr2text/master.m3u8",
+        hls_syn: "https://dr2synhls.akamaized.net/hls/live/20002996/dr2syn/master.m3u8",
+        logo: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='20876'&Width=2160&Height=2160&ImageId='2344196'",
+        image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='20876'&Width=3200&Height=1800&ImageId='16087278'",
+        off_air: "",
+    },
+    Channel {
+        id: "192099",
+        title: "TVA Live",
+        color: "#444444",
+        hls: "https://drlivedrtvahls.akamaized.net/hls/live/2113613/drlivedrtva/master.m3u8",
+        hls_backup: "https://drlivedrtvahls.akamaized.net/hls/live/2113613-b/drlivedrtva/master.m3u8",
+        hls_subtitles: "https://drlivedrtvatexthls.akamaized.net/hls/live/2113612/drlivedrtvatext/master.m3u8",
+        hls_syn: "",
+        logo: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='192099'&Width=2160&Height=2160&ImageId='16100142'",
+        image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='jpg'&Quality=85&EntityType='Item'&EntityId='192099'&Width=1920&Height=1080&ImageId='49667055'",
+        off_air: "",
+    },
+    Channel {
+        id: "192100",
+        title: "DRTV Ekstra",
+        color: "#FF001E",
+        hls: "https://drlivedrtvb-hls.akamaized.net/hls/live/20002984/drlivedrtvb/master.m3u8",
+        hls_backup: "https://drlivedrtvb-hls.akamaized.net/hls/live/20002984-b/drlivedrtvb/master.m3u8",
+        hls_subtitles: "https://drlivedrtvbtext-hls.akamaized.net/hls/live/20002986/drlivedrtvbtext/master.m3u8",
+        hls_syn: "",
+        logo: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='192100'&Width=2160&Height=2160&ImageId='3620510'",
+        image: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='192100'&Width=3200&Height=1800&ImageId='16087258'",
+        off_air: "Ingen udsendelse lige nu",
+    },
+]

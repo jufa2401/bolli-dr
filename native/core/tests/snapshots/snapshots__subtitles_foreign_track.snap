@@ -1,0 +1,42 @@
+---
+source: core/tests/snapshots.rs
+expression: at
+---
+[
+    (
+        0.0,
+        None,
+    ),
+    (
+        44.88,
+        Some(
+            "Det er trist, men en ung kvinde,\nsom man ikke forventer sig noget af -",
+        ),
+    ),
+    (
+        50.0,
+        Some(
+            "Det er trist, men en ung kvinde,\nsom man ikke forventer sig noget af -",
+        ),
+    ),
+    (
+        51.3,
+        None,
+    ),
+    (
+        52.0,
+        Some(
+            "- bør gøre alt, hvad hun kan,\nfor at gøre sig smuk.",
+        ),
+    ),
+    (
+        59.4,
+        Some(
+            "At være fattig og flot er ulykke nok.",
+        ),
+    ),
+    (
+        1000.0,
+        None,
+    ),
+]

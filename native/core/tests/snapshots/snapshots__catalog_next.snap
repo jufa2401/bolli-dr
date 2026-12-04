@@ -1,0 +1,28 @@
+---
+source: core/tests/snapshots.rs
+expression: "catalog::parse_next(&fixture(\"next.json\"))"
+---
+Some(
+    Item {
+        id: "622112",
+        kind: "episode",
+        title: "Frank & Kastaniegaarden: Efterår i den norske vildmark 1:2",
+        subtitle: "Efterår i den norske vildmark 1:2",
+        description: "Frank har pakket rygsækken for anden gang for at tage op til sin veninde Gea, som udlever sin drøm om at bo et år i de norske fjelde. For to måneder siden hjalp han hende med at etablere lejr, og nu kan han ikke vente med at se, hvordan hun klarer sig. De",
+        path: "/episode/frank-and-kastaniegaarden_-efteraar-i-den-norske-vildmark-1_2_622112",
+        watch_path: "/se/frank-and-kastaniegaarden_-efteraar-i-den-norske-vildmark-1_2_622112",
+        duration: 1685,
+        episode_number: 18,
+        season_number: 0,
+        year: 2026,
+        images: Images {
+            tile: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='622112'&Width=3000&Height=1688&ImageId='82571947'",
+            poster: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='622112'&Width=1440&Height=2160&ImageId='81717071'",
+            wallpaper: "https://prod95-static.dr-massive.com/api/shain/v1/dataservice/ResizeImage/$value?Format='png'&Quality=85&EntityType='Item'&EntityId='622112'&Width=3000&Height=1688&ImageId='82571945'",
+        },
+        list: None,
+        progress: 0.0,
+        show_id: "6954",
+        event: None,
+    },
+)
