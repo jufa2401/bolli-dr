@@ -903,8 +903,5 @@ mod tests {
             let (_, items) = get_row_items(&net, lazy.clone()).unwrap();
             println!("lazy row '{}': {} items", lazy.title, items.len());
         }
-        let hero = &page.rows[0].items[0];
-        println!("banner: {} | {}", hero.title, crate::ui::theme::banner_image(hero));
-        println!("tile: {}", crate::ui::theme::tile_image(&page.rows[1].items.first().unwrap_or(hero), page.rows[1].kind));
     }
 }

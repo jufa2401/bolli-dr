@@ -1,0 +1,44 @@
+//! Bolli DR's core: everything that is not a screen toolkit, a TV service or a media pipeline. DR's API (ports of
+//! `src/dr/api/*.ts`), the models behind the screens (live, guide, search, settings, playback state, key routing),
+//! the HLS proxy, the JSON store and the clock in Danish time. Shared by the webOS TV app (`bolli-native`, SDL2) and
+//! the desktop app. See `README.md` for what to call and from which thread.
+//!
+//! Nothing in here loads SDL, talks to Luna or the TV's media server. What the host provides: a data directory
+//! (`session::init`), a log sink (`set_log_hook`) and, optionally, a wake-up for its main loop (`jobs::set_wake_hook`).
+
+pub mod api;
+pub mod danish_time;
+pub mod hls;
+pub mod hlsproxy;
+pub mod jobs;
+pub mod lifecycle;
+pub mod live;
+pub mod livewatch;
+pub mod misc;
+pub mod net;
+pub mod osk;
+pub mod playstate;
+pub mod prefetch;
+pub mod qr;
+pub mod session;
+pub mod settings;
+pub mod subtitles;
+pub mod vod;
+pub mod vodhold;
+
+use std::sync::OnceLock;
+
+static LOG_HOOK: OnceLock<fn(&str)> = OnceLock::new();
+
+/// Where the core's log lines go (one line each, no newline). Set once at start; later calls are ignored. Without a
+/// hook the lines are dropped.
+pub fn set_log_hook(hook: fn(&str)) {
+    let _ = LOG_HOOK.set(hook);
+}
+
+/// A log line from the core (what the TV app's `log()` is for its own code)
+pub fn log(line: &str) {
+    if let Some(hook) = LOG_HOOK.get() {
+        hook(line);
+    }
+}

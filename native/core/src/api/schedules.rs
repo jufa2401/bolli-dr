@@ -498,8 +498,10 @@ pub fn schedules_from_json(v: &Value) -> Schedules {
         .unwrap_or_default()
 }
 
-#[cfg(test)]
-pub(crate) mod tests {
+/// Sample data and a fake network for tests; public (feature `test-util`) so the TV app's tests can use them
+#[cfg(any(test, feature = "test-util"))]
+#[allow(dead_code)]
+pub mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 

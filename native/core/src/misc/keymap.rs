@@ -2,9 +2,8 @@
 //! `remoteKind`, `applyRemote` in `src/dr/views/settings.ts` and `route`/`numberKey`/`helpPlace` in `src/dr/main.ts`,
 //! as pure functions and data. The UI owns the actual views; this says what each key means where.
 //!
-//! The web app's key codes are LG's (`from_web_code`); the native app gets SDL scancodes (`from_sdl`, the table in
-//! `sdlkeys.rs`: arrows, OK, Back, colours, digits, CH+/- measured on the CX, LG's private codes, and the web app's
-//! LIST / GUIDE codes as unmeasured candidates, overridable from `keys.conf`).
+//! The web app's key codes are LG's (`from_web_code`). The TV app turns SDL scancodes into these keys with its own
+//! table (`misc/sdlkeys.rs` in `bolli-native`); a desktop app maps its toolkit's keys itself.
 
 use crate::misc::keyhelp::{HelpKey, HelpPlace, help_key};
 
@@ -56,12 +55,6 @@ impl Key {
             10084 => Key::Voice,
             _ => return None,
         })
-    }
-
-    /// SDL scancodes as the native app receives them on LG's SDL: the table in `sdlkeys.rs` (measured keys, LG-private
-    /// codes, and the unmeasured LIST / GUIDE candidates); Escape acts as Back
-    pub fn from_sdl(scancode: i32) -> Option<Key> {
-        super::sdlkeys::lookup(scancode)
     }
 
     /// The number on a number key (`digit`)
@@ -518,19 +511,6 @@ mod tests {
         assert_eq!(Key::from_web_code(10013), Some(Key::Hold));
         assert_eq!(Key::from_web_code(10084), Some(Key::Voice));
         assert_eq!(Key::from_web_code(1), None);
-    }
-
-    #[test]
-    fn sdl_codes() {
-        assert_eq!(Key::from_sdl(40), Some(Key::Ok));
-        assert_eq!(Key::from_sdl(30), Some(Key::Digit(1)));
-        assert_eq!(Key::from_sdl(38), Some(Key::Digit(9)));
-        assert_eq!(Key::from_sdl(39), Some(Key::Digit(0)));
-        assert_eq!(Key::from_sdl(482), Some(Key::Back));
-        assert_eq!(Key::from_sdl(41), Some(Key::Back));
-        assert_eq!(Key::from_sdl(75), Some(Key::ChUp));
-        assert_eq!(Key::from_sdl(489), Some(Key::Blue));
-        assert_eq!(Key::from_sdl(0), None);
     }
 
     #[test]

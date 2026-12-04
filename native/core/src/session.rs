@@ -31,10 +31,11 @@ fn build(store: Arc<Store>, http: Arc<dyn Http>) -> Services {
     Services { store, auth, account, settings }
 }
 
-/// Opens the store in the data dir and loads the saved login. Call once at app start (later calls give the same)
-pub fn init() -> &'static Services {
+/// Opens the store in `data_dir` (`<data_dir>/store.json`) and loads the saved login. Call once at app start (later
+/// calls give the same, whatever directory they pass)
+pub fn init(data_dir: &std::path::Path) -> &'static Services {
     SERVICES.get_or_init(|| {
-        let store = store::global();
+        let store = store::init_global(data_dir);
         crate::log(&format!("store: {}", store.path().map(|p| p.display().to_string()).unwrap_or_else(|| "memory".into())));
         build(store, Arc::new(UreqHttp::new()))
     })

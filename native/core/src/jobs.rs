@@ -4,15 +4,26 @@
 use crate::net::Net;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 type Job = Box<dyn FnOnce(&Net) + Send>;
 
 /// Set when a job or an image finished: the main loop draws a frame
 pub static WOKE: AtomicBool = AtomicBool::new(false);
 
+static WAKE_HOOK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+/// Called (from a worker thread) whenever a job or an image finished, after `WOKE` is set: a host whose main loop
+/// sleeps while idle asks its toolkit for a frame here (a desktop app: request a repaint). Set once at start.
+pub fn set_wake_hook(hook: impl Fn() + Send + Sync + 'static) {
+    let _ = WAKE_HOOK.set(Box::new(hook));
+}
+
 pub fn wake() {
     WOKE.store(true, Ordering::Release);
+    if let Some(hook) = WAKE_HOOK.get() {
+        hook();
+    }
 }
 
 pub fn take_wake() -> bool {

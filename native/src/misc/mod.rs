@@ -1,9 +1,5 @@
-//! The non-UI parts of Søg, key routing/help, screensaver, network and toasts (see docs/search-misc.md).
+//! The non-UI parts of Søg, key routing/help, screensaver, network and toasts live in `bolli_core::misc` (see
+//! docs/search-misc.md); the SDL scancode table is the TV's own.
 
-pub mod keyhelp;
-pub mod keymap;
-pub mod netstate;
-pub mod screensaver;
+pub use bolli_core::misc::*;
 pub mod sdlkeys;
-pub mod search_model;
-pub mod toasts;

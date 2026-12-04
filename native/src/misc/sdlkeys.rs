@@ -1,4 +1,4 @@
-//! The remote's keys as LG's SDL delivers them, as one table (`Key::from_sdl` in `keymap.rs` reads it).
+//! The remote's keys as LG's SDL delivers them, as one table (`ui::view::Key::from_sdl` reads it).
 //!
 //! What a key event carries on LG's SDL 2.0.x (the fork shifts `SDL_KeyboardEvent` by four bytes, see `sdl.rs`): the
 //! keysym's first word is the SDL **scancode** (an ordinary one up to 286, LG's own above 300) and the second the SDL
@@ -20,7 +20,7 @@
 //! Scancodes below ~290 are keyboard keys; binding one to a remote button is how a USB keyboard would start doing remote
 //! things, so the candidates stay out of that range.
 
-use super::keymap::Key;
+use bolli_core::misc::keymap::Key;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 
@@ -129,6 +129,19 @@ impl UnknownKeys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sdl_codes() {
+        assert_eq!(lookup(40), Some(Key::Ok));
+        assert_eq!(lookup(30), Some(Key::Digit(1)));
+        assert_eq!(lookup(38), Some(Key::Digit(9)));
+        assert_eq!(lookup(39), Some(Key::Digit(0)));
+        assert_eq!(lookup(482), Some(Key::Back));
+        assert_eq!(lookup(41), Some(Key::Back));
+        assert_eq!(lookup(75), Some(Key::ChUp));
+        assert_eq!(lookup(489), Some(Key::Blue));
+        assert_eq!(lookup(0), None);
+    }
 
     #[test]
     fn measured_keys_resolve() {

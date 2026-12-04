@@ -42,7 +42,7 @@ impl Key {
         if keycode == crate::misc::sdlkeys::KEYCODE_BACK {
             return Key::Back;
         }
-        match crate::misc::keymap::Key::from_sdl(scan) {
+        match crate::misc::sdlkeys::lookup(scan) {
             Some(k) => Key::from_misc(k),
             None => Key::Other(scan),
         }

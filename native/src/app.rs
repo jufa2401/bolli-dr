@@ -145,7 +145,7 @@ impl App {
         let sections = SECTIONS.iter().map(|&(id, label)| Section { id, label }).collect();
         let channels = env.jobs.run(|net: &Net| dr::channels(net));
         // The store, the saved login and the settings, at start; a login stays until the user logs out
-        let services = session::init();
+        let services = session::init(&crate::datadir::data_dir());
         let login_ended = Arc::new(AtomicBool::new(false));
         {
             let (flag, account) = (login_ended.clone(), services.account.clone());
@@ -189,7 +189,7 @@ impl App {
             login_ended,
             _keep_alive: services.auth.keep_alive(),
         };
-        crate::misc::sdlkeys::load_overrides(&crate::api::store::data_dir());
+        crate::misc::sdlkeys::load_overrides(&crate::datadir::data_dir());
         app.live.media = Some(app.media.handle());
         // Google TV's remote: OK held is a key of its own (Indstillinger › Fjernbetjening)
         app.keys.set_hold_ok(app.shell.remote_kind().hold_ok());

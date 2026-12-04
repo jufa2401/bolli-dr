@@ -167,34 +167,22 @@ pub fn pick_data_dir(candidates: &[PathBuf]) -> PathBuf {
     candidates.last().cloned().unwrap_or_else(|| PathBuf::from("."))
 }
 
-/// Where the app keeps its data: `BOLLI_DATA_DIR`, else `$HOME/.local/share/bolli-dr-native`, else the temp dir
-/// (which on the TV is a tmpfs: tokens would not survive a reboot there).
-///
-/// TODO(TV): not verified on the TV. The app's own directory (/media/developer/apps/usr/palm/applications/...)
-/// is replaced by a reinstall and must not be used. A probe earlier showed the app runs as root with
-/// HOME=/home/root, an ext4 partition mounted rw, so `$HOME` should persist; /media/developer
-/// (world-writable, ext4, where other native apps keep `<appid>-data` dirs) is the alternative if it does not.
-/// Check that a saved login survives an app restart and a TV reboot.
-pub fn data_dir() -> PathBuf {
-    let mut candidates = Vec::new();
-    if let Some(dir) = std::env::var_os("BOLLI_DATA_DIR").filter(|d| !d.is_empty()) {
-        candidates.push(PathBuf::from(dir));
-    }
-    if let Some(home) = std::env::var_os("HOME").filter(|d| !d.is_empty()) {
-        candidates.push(PathBuf::from(home).join(".local/share/bolli-dr-native"));
-    }
-    candidates.push(std::env::temp_dir().join("bolli-dr-native"));
-    pick_data_dir(&candidates)
-}
-
 static GLOBAL: OnceLock<Arc<Store>> = OnceLock::new();
 
-/// The app's store (`<data_dir>/store.json`), opened at the first call
-pub fn global() -> Arc<Store> {
-    GLOBAL.get_or_init(|| Arc::new(Store::open(data_dir().join("store.json")))).clone()
+/// Opens the app's store (`<data_dir>/store.json`) as the global one. The host decides where its data lives (the TV
+/// app: its webOS directory; a desktop app: `dirs::data_dir()/bolli-dr`). The first call wins; later ones give the
+/// same store whatever directory they pass. The directory is created on the first write.
+pub fn init_global(data_dir: &Path) -> Arc<Store> {
+    GLOBAL.get_or_init(|| Arc::new(Store::open(data_dir.join("store.json")))).clone()
 }
 
-#[cfg(test)]
+/// The global store once `init_global` (or `session::init`) has run; before that a fresh in-memory one (host
+/// tests: nothing touches a real file by accident)
+pub fn global() -> Arc<Store> {
+    GLOBAL.get().cloned().unwrap_or_else(|| Arc::new(Store::in_memory()))
+}
+
+#[cfg(any(test, feature = "test-util"))]
 pub mod testutil {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};

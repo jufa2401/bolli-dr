@@ -5,42 +5,24 @@
 //! B-frame video choppily, so that player, its TS demuxer and AAC decoder are gone.)
 //!
 //! Layout: app.rs the shell (menu, sections, view stack, focus, live playback), ui/ the framework (View trait,
-//! drawing, images, theme, tiles, rows, menu), views/ the screens, api/ DR's API (ports of src/dr/api/*.ts).
+//! drawing, images, theme, tiles, rows, menu), views/ the screens. DR's API (ports of src/dr/api/*.ts), the models
+//! behind the screens and the store are the `bolli-core` crate (core/), shared with the desktop app.
 
-mod api;
+// The platform-independent code is the `bolli-core` crate; these re-exports keep `crate::api::...` and friends
+// as the paths the TV app's modules use
+pub use bolli_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, session, settings, subtitles, vod};
+
 mod app;
-#[allow(dead_code)]
-mod danish_time;
+mod datadir;
 mod dr;
-mod hls;
-mod hlsproxy;
-mod jobs;
 mod keys;
 mod lifecycle;
-mod livewatch;
-#[allow(dead_code)]
-mod live;
 mod luna;
 mod media;
-#[allow(dead_code)]
 mod misc;
-mod net;
-#[allow(dead_code)]
-mod osk;
-mod playstate;
-mod prefetch;
 mod shell;
-#[allow(dead_code)]
-mod qr;
 mod sdl;
-mod session;
-#[allow(dead_code)]
-mod settings;
-#[allow(dead_code)]
-mod subtitles;
 mod ui;
-#[allow(dead_code)]
-mod vod;
 mod views;
 mod vodhold;
 
@@ -62,6 +44,7 @@ fn started() -> &'static Instant {
 
 fn main() {
     started();
+    bolli_core::set_log_hook(log);
     // --probe: load the TV's libraries and every symbol, no window (a check over SSH that disturbs nothing)
     if std::env::args().any(|a| a == "--probe") {
         let r = sdl::Sdl::load("libSDL2-2.0.so.0")
