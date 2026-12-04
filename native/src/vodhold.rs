@@ -61,10 +61,12 @@ impl Hold {
         self.held = None;
     }
 
+    #[cfg(test)]
     pub fn holds(&self, id: &str) -> bool {
         self.held.as_ref().is_some_and(|h| h.id == id)
     }
 
+    #[cfg(test)]
     pub fn is_held(&self) -> bool {
         self.held.is_some()
     }

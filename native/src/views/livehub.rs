@@ -52,8 +52,7 @@ const RUN_GATE_MS: u64 = 300;
 
 // ---- keys
 
-/// The remote's key as the live models read it. TODO(TV): `live::Key::Hold` (OK held down; the CX remote sends none:
-/// measure it with `tv keys` on a Google TV remote) and LIST / GUIDE (scancodes not measured, see `misc/keymap.rs`).
+/// The remote's key as the live models read it. LIST and GUIDE are the shell's (LIST on a programme is not a live key).
 pub fn live_key(key: Key) -> Option<crate::live::Key> {
     use crate::live::Key as L;
     Some(match key {
@@ -64,6 +63,8 @@ pub fn live_key(key: Key) -> Option<crate::live::Key> {
         Key::Ok => L::Ok,
         Key::Back => L::Back,
         Key::Blue => L::Blue,
+        // OK held (Google TV's remote): the programme's panel, as blue does
+        Key::Hold => L::Hold,
         Key::ChUp => L::ChUp,
         Key::ChDown => L::ChDown,
         _ => return None,
@@ -572,6 +573,7 @@ mod tests {
         assert_eq!(live_key(Key::Blue), Some(L::Blue));
         assert_eq!(live_key(Key::ChDown), Some(L::ChDown));
         assert_eq!(live_key(Key::Back), Some(L::Back));
+        assert_eq!(live_key(Key::Hold), Some(L::Hold));
         assert_eq!(live_key(Key::Digit(3)), None);
         assert_eq!(live_key(Key::Red), None);
         assert_eq!(live_key(Key::Other(1056)), None);

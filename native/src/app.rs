@@ -377,6 +377,13 @@ impl App {
         }
     }
 
+    /// How long the loop may sleep waiting for an event: 50 ms, less when a held OK or the release of the pictures
+    /// is due sooner
+    fn wait_ms(&self) -> i32 {
+        let now = self.now_ms();
+        [self.keys.next_tick(), self.release.next_due()].into_iter().flatten().map(|at| at.saturating_sub(now).max(1)).fold(50, u64::min) as i32
+    }
+
     fn dispatch(&mut self, env: &mut Env, key: Key) {
         self.key(env, key);
         self.act(env);
@@ -1054,7 +1061,7 @@ pub fn run() -> Result<(), String> {
         let mut ev = Event([0; 56]);
         let idle = app.life.hidden() || Instant::now() >= env.redraw_until;
         let mut got = if idle {
-            unsafe { (sdl.wait_event_timeout)(&mut ev, 50) }
+            unsafe { (sdl.wait_event_timeout)(&mut ev, app.wait_ms()) }
         } else {
             unsafe { (sdl.poll_event)(&mut ev) }
         };
