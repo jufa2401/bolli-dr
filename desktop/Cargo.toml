@@ -12,6 +12,48 @@ path = "src/main.rs"
 # Its own workspace: desktop/ never joins native/'s Cargo.lock or target dir.
 [workspace]
 
+# cargo-packager (`cargo install cargo-packager --locked`): packs the prebuilt release binary, compiles nothing.
+# macOS: `scripts/bundle.sh` (dist/Bolli DR.app signed with the stable "Bolli DR Local Signing" identity, zipped).
+# Linux: `cargo packager --release --formats deb,appimage` (TODO(linux): configured, never built). The version is
+# this file's [package] version.
+[package.metadata.packager]
+product-name = "Bolli DR"
+identifier = "org.bolli.dr.desktop"
+description = "DR's TV and streaming (DRTV) on the desktop"
+category = "Video"
+out-dir = "dist"
+icons = ["icons/AppIcon.icns", "icons/*x*.png"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "12.0"
+# From scripts/signing-setup.sh; bundle.sh unlocks its keychain and puts it on the search list while signing
+signing-identity = "Bolli DR Local Signing"
+# Merged over cargo-packager's Info.plist (Danish first, the GPU switch)
+info-plist-path = "packaging/macos/Info.plist"
+
+[package.metadata.packager.deb]
+package-name = "bolli-dr"
+section = "video"
+# StartupWMClass = the Wayland app_id, so the dock and Activities match the window to the launcher and its icon
+desktop-template = "packaging/linux/bolli-desktop.desktop"
+depends = [
+    "libwayland-client0",
+    "libxkbcommon0",
+    "libvulkan1",
+    "libfontconfig1",
+    "libfreetype6",
+    "libgstreamer1.0-0",
+    "libgstreamer-plugins-base1.0-0",
+    "gstreamer1.0-plugins-base",
+    "gstreamer1.0-plugins-good",
+    "gstreamer1.0-plugins-bad",
+    "gstreamer1.0-libav",
+]
+
+[package.metadata.packager.appimage]
+# GStreamer's plugins (hlsdemux2, the decoders) go in with the library, or the host's plugins meet our libgstreamer
+linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh" }
+
 [dependencies]
 # GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
 # the default set includes `x11`; without it the Linux platform builds Wayland only.

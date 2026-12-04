@@ -20,8 +20,18 @@ query. The keyboard's media keys, AirPods and Control Center play / pause, skip 
 the next channel on live), and the Now Playing panel shows the title, the programme, DR's picture and the time. Mouse: hover focuses, a click opens; in a player a move shows the bar, a click pauses, a click on the bar
 seeks; on Live a click picks the channel for the preview box, a double click or a click on the box goes full screen.
 
-Data (login, settings, resume positions): `~/Library/Application Support/org.bolli.dr.desktop/store.json` on macOS
-(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere). Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
+Data (settings, resume positions, kept pages): `~/Library/Application Support/org.bolli.dr.desktop/store.json` on macOS
+(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere), owner-only (0600); on macOS it also holds DR's login tokens.
+On Linux the login is in the Secret Service instead (`keyring`, service `org.bolli.dr.desktop`, account `session`;
+TODO(linux): not run yet): a login in store.json moves there at the next start (log: `store: 'session' moved from
+the file to the Secret Service`) and is taken out of the file; with no Secret Service it stays in the file (log:
+`store: no secret store (…), the login stays in the file`). **Why not the macOS Keychain (yet):** it works (checked on
+the mini: the login moved into the login keychain, `security find-generic-password -s org.bolli.dr.desktop` found it,
+store.json no longer had it), but the next *build* got "Bolli DR wants to access key org.bolli.dr.desktop in your
+keychain" with a password field. An item's partition list names its maker by Team ID, or, for code without one (our
+self-signed identity), by the build's cdhash (`security dump-keychain -a` showed `partition_id cdhash:…`), so a stable
+designated requirement is not enough. Signed with an Apple-issued identity (a Team ID), macOS can use it too: one line
+in `src/secrets.rs` (`for_this_os`). Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
 
 ## Status (step 2: the sections on bolli-core) — macOS
 
@@ -38,6 +48,7 @@ Built (release, on jufalicious) and run on the Mac mini; screenshots in `docs/sc
 | Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs Justin) |
 | Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; OK på et afsnit (one press plays or opens the page), saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
 | Media keys, Now Playing (macOS) | `MPRemoteCommandCenter`: play, pause, play/pause, skip ±10 s, next and previous track (the next / previous episode of the season; on live the next / previous channel on air, in the Live list's and the guide's preview box too — they set Now Playing now), each logged as `remote command … (MPRemoteCommandCenter)`; `MPNowPlayingInfoCenter`: title, programme line, DR's picture, elapsed / duration (live: the live flag, no clock), playing / paused; cleared when nothing plays. Checked on the mini with media keys (`scripts/media-key.swift`) and the menu bar's Now Playing buttons (`docs/screenshots/macos-nowplaying-*.jpg`); next and previous track checked on the Live preview with the media keys (the log shows the channel changing and Now Playing following) | Previous track in the player and the guide is unit-tested, not pressed on a real key |
+| Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.bolli_dr`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). **TODO(linux): not built or run** | Everything (no Linux machine to build on) |
 | App (macOS) | Bundle icon drawn by `scripts/make-icon.swift`, "Bolli DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) (`docs/screenshots/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
 
 As on the TV, playing an on-demand title needs the login (DR's apps do the same): logged out, Afspil shows
@@ -50,7 +61,9 @@ the wheel and keys to it, for the screenshots here, run from the mini's own sess
 CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with `top`): bolli-desktop 5.2 % of one
 core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. See [docs/video.md](docs/video.md).
 
-Linux: the GStreamer backend is unchanged and compiles by design (cfg-gated), but was not built or run this step.
+Linux: the GStreamer backend is unchanged and compiles by design (cfg-gated), but was not built or run this step;
+nor were the Linux sides of the keychain (Secret Service), MPRIS (`souvlaki`), `keepawake` and the .deb / AppImage
+config (all marked `TODO(linux)`).
 On Linux the video holder is only as large as the video rect, so the Live screen's transparent margins would show
 what is under the window there (macOS has a black view under the whole window).
 
@@ -64,8 +77,10 @@ what is under the window there (macOS has a black view under the whole window).
   `settings`) over core's models; `mod.rs` has the `Screen` trait, `Env` and `Action`.
 - `src/nav.rs`: sections, keys and the pure focus model (rows that remember their column); `src/ui.rs`: artwork
   cache, tiles, rows, buttons; `src/player/`: the OS players behind `trait Player`; `src/media/`: media keys and Now
-  Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`).
-- `cargo test --release`: 36 tests (focus model, CLI, layout maths, the ported player/login/guide logic, exact vs
+  Playing (`Screen::remote`, `Screen::now_playing`; macOS in `mac.rs`, Linux MPRIS in `linux.rs`; on macOS the
+  objc2 code stays: `souvlaki`'s macOS side lacks the ±10 s skip commands, the live flag and per-title enabling);
+  `src/secrets.rs`: the OS keychain behind bolli-core's `SecretStore`.
+- `cargo test --release`: 63 tests (focus model, CLI, layout maths, the ported player/login/guide logic, exact vs
   quick seeks, remote commands, when Now Playing is sent again).
 
 ## Building and packaging
@@ -74,9 +89,26 @@ what is under the window there (macOS has a black view under the whole window).
   mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/bolli-build/` (`BOLLI_BUILD_DIR=name` for another directory, so that two worktrees do not share one), refuses to build with under 6 GB
   free there, builds release under `nice` (6 jobs), and copies `target/release/bolli-desktop` and `Cargo.lock` back.
   A full build took 3 min 36 s there, an incremental one about 10 s.
-- **App bundle:** `scripts/bundle.sh [BINARY]` makes `dist/Bolli DR.app` (bundle id `org.bolli.dr.desktop`,
-  `AppIcon.icns` drawn by `scripts/make-icon.swift`: a red rounded square, a white play glyph and "DR", our own
-  drawing, not DR's logo; under 64 px without the text), signs it ad hoc (`codesign -s -`) and zips it to `dist/Bolli-DR-macos.zip`. A downloaded copy
-  needs `xattr -dr com.apple.quarantine "Bolli DR.app"` (or right-click › Open) the first time.
+- **Packaging:** `cargo-packager` 0.11.8 (`[package.metadata.packager]` in `Cargo.toml`: name "Bolli DR", bundle id
+  `org.bolli.dr.desktop`, version from `[package]`, icons in `icons/`, `packaging/`). It packs the prebuilt release
+  binary and compiles nothing, so it runs on the mini (`cargo install cargo-packager --locked`, installed there in
+  `~/.cargo/bin`).
+  - **macOS:** `scripts/bundle.sh` → `dist/Bolli DR.app` (hardened runtime, timestamped) zipped to
+    `dist/Bolli-DR-macos.zip` (ditto). No dmg: cargo-packager's dmg step drives Finder with AppleScript, which opens
+    windows. A downloaded copy needs `xattr -dr com.apple.quarantine "Bolli DR.app"` (or right-click › Open) the
+    first time: the app is not notarised.
+  - **Stable signature:** signed with the self-signed identity "Bolli DR Local Signing", made once per Mac by
+    `scripts/signing-setup.sh` in its own keychain file (`~/bolli-signing/bolli-signing.keychain-db`, directory 700,
+    random password in `keychain.pass` 600, never printed; not in the login keychain; the search list holds it only
+    while `bundle.sh` signs). The designated requirement is then `identifier "org.bolli.dr.desktop" and certificate
+    leaf = H"48ff…bfae"` for every build (`codesign -d -r- "dist/Bolli DR.app"`; two builds with different cdhashes
+    checked), where an ad-hoc one (`codesign -s -`) changes every build. It does *not* make Keychain items
+    prompt-free across updates (no Team ID: see Data above). A second Mac (jufalicious) needs the same identity copied
+    (the keychain file and its password), or its own, which changes the requirement once.
+  - **Linux** (TODO(linux): configured, never built): `cargo packager --release --formats deb,appimage` on a Linux
+    machine after `cargo build --release`. The .deb (`bolli-dr`) installs `bolli-desktop`, the icons in hicolor
+    16-512 and `bolli-desktop.desktop` from `packaging/linux/` with `StartupWMClass=org.bolli.dr.desktop` (the Wayland
+    app_id); the AppImage takes GStreamer's plugins along with linuxdeploy's gstreamer plugin.
+  - `scripts/make-icons.sh` redraws `icons/` (AppIcon.icns, PNGs) from `scripts/make-icon.swift`.
 - `bolli-core` is used with `default-features = false`: its decrypting HLS proxy (feature `hlsproxy`, on for the TV)
   is not in desktop builds.
