@@ -1,0 +1,169 @@
+//! Video playback behind one trait, so the UI does not care which player draws the frames.
+//!
+//! Each OS uses its own player (docs/video.md): AVFoundation (AVPlayer + AVPlayerLayer) on macOS, GStreamer
+//! (playbin3 + waylandsink on a subsurface of the window) on Linux. Both put the video *under* the GPUI
+//! window's content: GPUI's window is transparent, the app leaves a hole where the video goes and draws its OSD and
+//! subtitles over it.
+
+#[cfg(target_os = "macos")]
+mod avf;
+#[cfg(target_os = "linux")]
+mod gst;
+
+use gpui_kit::Window;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayState {
+    Loading,
+    Playing,
+    Paused,
+    Buffering,
+    Ended,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerEvent {
+    State(PlayState),
+    Error(String),
+}
+
+/// Where the video goes, in logical pixels from the window content's top left
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoRect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+/// What the player reports about playback quality (None = the backend cannot tell)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stats {
+    pub dropped_frames: Option<i64>,
+    pub rendered_frames: Option<u64>,
+    pub stalls: Option<i64>,
+    /// bits per second
+    pub indicated_bitrate: Option<f64>,
+    pub observed_bitrate: Option<f64>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    /// The decoder in use, when the backend knows (GStreamer)
+    pub decoder: Option<String>,
+}
+
+impl Stats {
+    pub fn line(&self) -> String {
+        let mut parts = Vec::new();
+        if let (Some(w), Some(h)) = (self.width, self.height) {
+            parts.push(format!("{w}x{h}"));
+        }
+        if let Some(d) = self.dropped_frames {
+            parts.push(format!("dropped={d}"));
+        }
+        if let Some(r) = self.rendered_frames {
+            parts.push(format!("rendered={r}"));
+        }
+        if let Some(s) = self.stalls {
+            parts.push(format!("stalls={s}"));
+        }
+        if let Some(b) = self.indicated_bitrate {
+            parts.push(format!("variant={:.1}Mbit/s", b / 1e6));
+        }
+        if let Some(b) = self.observed_bitrate {
+            parts.push(format!("net={:.1}Mbit/s", b / 1e6));
+        }
+        if let Some(d) = &self.decoder {
+            parts.push(format!("decoder={d}"));
+        }
+        parts.join(" ")
+    }
+}
+
+pub trait Player {
+    /// Start playing an HLS address
+    fn load(&mut self, url: &str) -> Result<(), String>;
+    fn play(&mut self);
+    fn pause(&mut self);
+    fn seek(&mut self, seconds: f64);
+    /// Seconds from the start (for live: of the seekable window)
+    fn position(&self) -> Option<f64>;
+    /// None for live streams
+    fn duration(&self) -> Option<f64>;
+    fn state(&self) -> PlayState;
+    /// Errors and state changes since the last call
+    fn poll_events(&mut self) -> Vec<PlayerEvent>;
+    fn set_video_rect(&mut self, rect: VideoRect);
+    fn stats(&self) -> Stats;
+    fn stop(&mut self);
+
+    fn toggle(&mut self) {
+        if self.state() == PlayState::Paused { self.play() } else { self.pause() }
+    }
+}
+
+/// The OS's player, attached under `window`'s content
+pub fn create(window: &Window) -> Result<Box<dyn Player>, String> {
+    #[cfg(target_os = "macos")]
+    return avf::AvPlayer::new(window).map(|p| Box::new(p) as Box<dyn Player>);
+    #[cfg(target_os = "linux")]
+    return gst::GstPlayer::new(window).map(|p| Box::new(p) as Box<dyn Player>);
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = window;
+        Err("no video player on this OS".into())
+    }
+}
+
+/// Turns polled player states into change events (both backends poll their player)
+#[derive(Debug, Default)]
+pub struct StateTracker {
+    last: Option<PlayState>,
+    last_error: Option<String>,
+}
+
+impl StateTracker {
+    pub fn update(&mut self, state: PlayState, error: Option<String>, out: &mut Vec<PlayerEvent>) {
+        if let Some(e) = error
+            && self.last_error.as_ref() != Some(&e)
+        {
+            self.last_error = Some(e.clone());
+            out.push(PlayerEvent::Error(e));
+        }
+        if self.last != Some(state) {
+            self.last = Some(state);
+            out.push(PlayerEvent::State(state));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracker_reports_changes_once() {
+        let mut t = StateTracker::default();
+        let mut ev = Vec::new();
+        t.update(PlayState::Loading, None, &mut ev);
+        t.update(PlayState::Loading, None, &mut ev);
+        t.update(PlayState::Playing, None, &mut ev);
+        t.update(PlayState::Failed, Some("boom".into()), &mut ev);
+        t.update(PlayState::Failed, Some("boom".into()), &mut ev);
+        assert_eq!(
+            ev,
+            vec![
+                PlayerEvent::State(PlayState::Loading),
+                PlayerEvent::State(PlayState::Playing),
+                PlayerEvent::Error("boom".into()),
+                PlayerEvent::State(PlayState::Failed)
+            ]
+        );
+    }
+
+    #[test]
+    fn stats_line() {
+        let s = Stats { width: Some(1920), height: Some(1080), dropped_frames: Some(2), indicated_bitrate: Some(8_604_736.0), ..Default::default() };
+        assert_eq!(s.line(), "1920x1080 dropped=2 variant=8.6Mbit/s");
+    }
+}
