@@ -1,4 +1,4 @@
-//! The "Bolli" theme (src/dr/ui/themes/default.ts + apps/bolli-dr/themes/bolli.css) in 1920x1080 screen pixels:
+//! The "Standard" theme (Bolli DR's "Bolli": src/dr/ui/themes/default.ts + apps/bolli-dr/themes/bolli.css) in 1920x1080 screen pixels:
 //! the web app lays out in 1280x720 units, so every size here is 1.5 times the web app's.
 
 use super::gfx::{Font, font, rgba};
