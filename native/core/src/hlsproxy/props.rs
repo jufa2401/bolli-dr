@@ -340,6 +340,15 @@ proptest! {
         prop_assert_eq!(media_of(&twice).segments.len(), segs.len());
     }
 
+    /// Byte ranges and media sequence as far as a u64 goes (a hostile or broken upstream): an Err or a playlist, never a panic
+    #[test]
+    fn huge_numbers_do_not_panic(first in any::<u64>(), len in any::<u64>(), second in any::<u64>(), seq in prop_oneof![any::<u64>(), u64::MAX - 3..=u64::MAX]) {
+        let text = format!(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:{seq}\n#EXT-X-KEY:METHOD=AES-128,URI=\"k.key\"\n#EXT-X-MAP:URI=\"i.mp4\",BYTERANGE=\"{len}@{first}\"\n#EXT-X-BYTERANGE:{len}@{first}\n#EXTINF:10,\na.mp4\n#EXT-X-BYTERANGE:{second}\n#EXTINF:10,\na.mp4\n"
+        );
+        let _ = rewrite_media(&text, BASE, PORT);
+    }
+
     /// Anything that is not a media playlist is an Err or a rewrite, never a panic
     #[test]
     fn arbitrary_text_does_not_panic(text in any::<String>()) {

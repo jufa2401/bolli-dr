@@ -214,7 +214,7 @@ pub fn rewrite_media(text: &str, base: &str, port: u16) -> Result<String, String
         if let Some(map) = seg.map.as_mut() {
             let range = map.byte_range.take().map(|r| {
                 let first = r.offset.unwrap_or(0);
-                (first, first + r.length.max(1) - 1)
+                (first, first.saturating_add(r.length.max(1) - 1))
             });
             // An encrypted init section always has its IV on the key line
             let init_key = key.as_ref().and_then(|k| k.iv.map(|iv| (k.url.as_str(), Iv::Explicit(iv))));
@@ -223,12 +223,12 @@ pub fn rewrite_media(text: &str, base: &str, port: u16) -> Result<String, String
         key = change.take().unwrap_or(key);
         let range = seg.byte_range.take().map(|r| {
             let first = r.offset.unwrap_or(end);
-            end = first + r.length;
+            end = first.saturating_add(r.length);
             (first, end.saturating_sub(1).max(first))
         });
         let seg_key = key.as_ref().map(|k| (k.url.as_str(), k.iv.map(Iv::Explicit).unwrap_or(Iv::Sequence(seq))));
         seg.uri = segment_url(port, &resolve(&seg.uri, base), seg_key, range);
-        seq += 1;
+        seq = seq.wrapping_add(1);
     }
     // EXTINF as DR writes it (6 decimals)
     m3u8_rs::WRITE_OPT_FLOAT_PRECISION.store(6, std::sync::atomic::Ordering::Relaxed);
