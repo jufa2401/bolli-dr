@@ -1,15 +1,28 @@
-//! Bolli DR for the desktop: a GPUI app for macOS and Wayland Linux.
+//! Bolli DR for the desktop: a GPUI app for macOS and Wayland Linux, on the shared bolli-core (DR's API, the
+//! screens' models, the store and the login).
 
 mod app;
 mod cli;
-mod dr;
 mod nav;
 mod player;
+mod screens;
 mod theme;
+mod ui;
 
 use gpui_kit::*;
 
-pub const APP_ID: &str = "dk.bolli.desktop";
+/// The app's id: the macOS bundle id and data directory, the Wayland app_id
+pub const APP_ID: &str = "org.bolli.dr.desktop";
+
+/// Where the store (login, settings, resume positions) lives: ~/Library/Application Support/org.bolli.dr.desktop on
+/// macOS, ~/.local/share/org.bolli.dr.desktop on Linux
+fn data_dir() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(std::env::temp_dir).join(APP_ID)
+}
+
+fn log_line(line: &str) {
+    eprintln!("bolli-core: {line}");
+}
 
 fn main() {
     let opts = match cli::parse(std::env::args().skip(1)) {
@@ -23,6 +36,10 @@ fn main() {
         print!("{}", cli::USAGE);
         return;
     }
+    bolli_core::set_log_hook(log_line);
+    bolli_core::session::init(&data_dir());
+    // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
+    bolli_core::api::catalog::set_webp(!opts.jpg);
 
     gpui_kit::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);

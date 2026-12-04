@@ -1,9 +1,11 @@
-//! macOS: AVPlayer drawing into an AVPlayerLayer that sits in an NSView *below* GPUI's view (both are subviews of
-//! the window's contentView; GPUI's window background is transparent). AVFoundation plays DR's HLS natively: live
-//! TS, on-demand fMP4 with separate audio renditions and AES-128 keys, adaptive bitrate, hardware decode.
+//! macOS: AVPlayer drawing into an AVPlayerLayer, in an NSView *below* GPUI's view (both are subviews of the window's
+//! contentView; GPUI's window background is transparent). The view fills the window and is black; the player's
+//! layer sits in it where the video goes (`set_video_rect`: full window, or the Live screen's preview box).
+//! AVFoundation plays DR's HLS natively: live TS, on-demand fMP4 with separate audio renditions and AES-128 keys,
+//! adaptive bitrate, hardware decode.
 
-use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView, NSWindowOrderingMode};
 use objc2_av_foundation::{
     AVLayerVideoGravityResizeAspect, AVPlayer, AVPlayerItemStatus, AVPlayerLayer, AVPlayerTimeControlStatus,
@@ -11,6 +13,7 @@ use objc2_av_foundation::{
 use objc2_core_graphics::CGColor;
 use objc2_core_media::CMTime;
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_quartz_core::{CALayer, CATransaction};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::{PlayState, Player, PlayerEvent, StateTracker, Stats, VideoRect};
@@ -22,6 +25,8 @@ pub struct AvPlayer {
     player: Option<Retained<AVPlayer>>,
     tracker: StateTracker,
     rect: Option<VideoRect>,
+    /// A start position to seek to once the item is ready (then it plays)
+    pending_start: Option<f64>,
 }
 
 fn seconds(t: CMTime) -> Option<f64> {
@@ -38,20 +43,24 @@ impl AvPlayer {
         let gpui_view: &NSView = unsafe { h.ns_view.cast::<NSView>().as_ref() };
         let content = unsafe { gpui_view.superview() }.ok_or("GPUI's view has no superview")?;
 
+        // A black, layer-hosting view over the whole window; the player's layer goes inside it
         let view = NSView::initWithFrame(NSView::alloc(mtm), content.bounds());
         view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        let root = CALayer::new();
         let layer = unsafe { AVPlayerLayer::playerLayerWithPlayer(None) };
         unsafe {
+            root.setBackgroundColor(Some(&CGColor::new_generic_gray(0.0, 1.0)));
             if let Some(g) = AVLayerVideoGravityResizeAspect {
                 layer.setVideoGravity(g);
             }
             layer.setBackgroundColor(Some(&CGColor::new_generic_gray(0.0, 1.0)));
         }
-        view.setLayer(Some(&layer));
+        root.addSublayer(&layer);
+        view.setLayer(Some(&root));
         view.setWantsLayer(true);
         // Below GPUI's view: the OSD and subtitles GPUI draws stay on top of the video
         content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
-        Ok(AvPlayer { mtm, view, layer, player: None, tracker: StateTracker::default(), rect: None })
+        Ok(AvPlayer { mtm, view, layer, player: None, tracker: StateTracker::default(), rect: None, pending_start: None })
     }
 
     fn error(&self) -> Option<String> {
@@ -61,15 +70,39 @@ impl AvPlayer {
         }
         Some(unsafe { item.error() }.map(|e| e.localizedDescription().to_string()).unwrap_or_else(|| "playback failed".into()))
     }
+
+    /// A start position waits for the item to be ready: seek there, then play
+    fn start_when_ready(&mut self) {
+        let Some(start) = self.pending_start else { return };
+        let Some(p) = &self.player else { return };
+        let Some(item) = (unsafe { p.currentItem() }) else { return };
+        if unsafe { item.status() } == AVPlayerItemStatus::ReadyToPlay {
+            self.pending_start = None;
+            unsafe {
+                p.seekToTime(CMTime::with_seconds(start, 600));
+                p.play();
+            }
+        }
+    }
 }
 
 impl Player for AvPlayer {
     fn load(&mut self, url: &str) -> Result<(), String> {
+        self.load_at(url, 0.0)
+    }
+
+    fn load_at(&mut self, url: &str, start: f64) -> Result<(), String> {
         let ns_url = NSURL::URLWithString(&NSString::from_str(url)).ok_or_else(|| format!("bad URL {url}"))?;
         let player = unsafe { AVPlayer::playerWithURL(&ns_url, self.mtm) };
         unsafe {
+            if let Some(old) = &self.player {
+                old.pause();
+            }
             self.layer.setPlayer(Some(&player));
-            player.play();
+        }
+        self.pending_start = (start > 0.0).then_some(start);
+        if self.pending_start.is_none() {
+            unsafe { player.play() };
         }
         self.player = Some(player);
         self.tracker = StateTracker::default();
@@ -89,12 +122,19 @@ impl Player for AvPlayer {
     }
 
     fn seek(&mut self, to: f64) {
+        if self.pending_start.is_some() {
+            self.pending_start = Some(to.max(0.0));
+            return;
+        }
         if let Some(p) = &self.player {
-            unsafe { p.seekToTime(CMTime::with_seconds(to, 600)) }
+            unsafe { p.seekToTime(CMTime::with_seconds(to.max(0.0), 600)) }
         }
     }
 
     fn position(&self) -> Option<f64> {
+        if let Some(s) = self.pending_start {
+            return Some(s);
+        }
         seconds(unsafe { self.player.as_ref()?.currentTime() })
     }
 
@@ -107,6 +147,9 @@ impl Player for AvPlayer {
         let Some(p) = &self.player else { return PlayState::Loading };
         if self.error().is_some() {
             return PlayState::Failed;
+        }
+        if self.pending_start.is_some() {
+            return PlayState::Loading;
         }
         let ready = unsafe { self.layer.isReadyForDisplay() };
         if let (Some(pos), Some(dur)) = (self.position(), self.duration())
@@ -124,9 +167,12 @@ impl Player for AvPlayer {
     }
 
     fn poll_events(&mut self) -> Vec<PlayerEvent> {
+        self.start_when_ready();
         let mut out = Vec::new();
-        let (state, error) = (self.state(), self.error());
-        self.tracker.update(state, error, &mut out);
+        if self.player.is_some() {
+            let (state, error) = (self.state(), self.error());
+            self.tracker.update(state, error, &mut out);
+        }
         out
     }
 
@@ -135,12 +181,13 @@ impl Player for AvPlayer {
             return;
         }
         self.rect = Some(r);
-        let Some(content) = (unsafe { self.view.superview() }) else { return };
-        let h = content.bounds().size.height;
-        // AppKit's contentView is not flipped: y counts from the bottom
-        let y = if content.isFlipped() { r.y as f64 } else { h - (r.y + r.h) as f64 };
-        self.view.setAutoresizingMask(NSAutoresizingMaskOptions::empty());
-        self.view.setFrame(NSRect::new(NSPoint::new(r.x as f64, y), NSSize::new(r.w as f64, r.h as f64)));
+        let h = self.view.bounds().size.height;
+        // The hosting layer is not flipped: y counts from the bottom
+        let y = h - (r.y + r.h) as f64;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.layer.setFrame(NSRect::new(NSPoint::new(r.x as f64, y), NSSize::new(r.w as f64, r.h as f64)));
+        CATransaction::commit();
     }
 
     fn stats(&self) -> Stats {
@@ -171,6 +218,7 @@ impl Player for AvPlayer {
     }
 
     fn stop(&mut self) {
+        self.pending_start = None;
         if let Some(p) = self.player.take() {
             unsafe {
                 p.pause();

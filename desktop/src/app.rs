@@ -1,149 +1,170 @@
-//! The window: section menu, tile rows with DR artwork, keyboard + mouse focus, and the live player with its OSD.
+//! The shell (the TV's app.rs, = main.ts): the section menu, the screen stack, keys and mouse routed to the screen in
+//! front, the actions screens ask for, the live data, the login's events, toasts, and the one video player under the
+//! window.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use bolli_core::api::account::PersonalEvent;
+use bolli_core::api::auth::{KeepAlive, text};
+use bolli_core::api::catalog::{self, Item};
+use bolli_core::danish_time;
+use bolli_core::jobs::Jobs;
+use bolli_core::live::state::EVENT_EARLY_MS;
+use bolli_core::net::Net;
+use bolli_core::settings::LivePage;
+use bolli_core::{playstate, session};
+use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::cli::Options;
-use crate::dr::{self, Row, Tile};
-use crate::nav::{Action, Focus, Key, Nav, Section};
-use crate::player::{self, PlayState, Player, PlayerEvent, VideoRect};
+use crate::nav::{Key, Section};
+use crate::player;
+use crate::screens::account::AccountScreen;
+use crate::screens::detail::DetailScreen;
+use crate::screens::grid::GridScreen;
+use crate::screens::guide::GuideScreen;
+use crate::screens::live::{LivePlayerScreen, LiveScreen};
+use crate::screens::page::PageScreen;
+use crate::screens::player::VodScreen;
+use crate::screens::search::{SearchScreen, searcher};
+use crate::screens::settings::SettingsScreen;
+use crate::screens::{Action, Env, Live, Screen, Video};
 use crate::theme;
+use crate::ui::{Images, Ui, Wake};
 
-/// Tiles fetched per row (the spike draws a strip, not a paged row)
-const ROW_TILES: usize = 16;
-const MAX_ROWS: usize = 10;
+/// Hover is ignored this long after a key (rows scrolling under a resting pointer must not steal the focus)
+const HOVER_AFTER_KEY_MS: u64 = 400;
+const TOAST_MS: u64 = 3500;
 
-/// What a downloaded image is, from its first bytes
-pub fn sniff(bytes: &[u8]) -> Option<ImageFormat> {
-    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
-        Some(ImageFormat::Webp)
-    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some(ImageFormat::Jpeg)
-    } else if bytes.starts_with(b"\x89PNG") {
-        Some(ImageFormat::Png)
-    } else {
-        None
+/// The section's own screen
+fn section_screen(s: Section) -> Box<dyn Screen> {
+    match s {
+        Section::Forside | Section::Kategorier | Section::Born => Box::new(PageScreen::new(s.page_path().unwrap_or("/"))),
+        // Live-siden: the channel list or the Tv-guide
+        Section::Live => match session::settings().live_page() {
+            LivePage::Guide => Box::new(GuideScreen::new()),
+            LivePage::List => Box::new(LiveScreen::new()),
+        },
+        Section::Guide => Box::new(GuideScreen::new()),
+        Section::Sog => Box::new(SearchScreen::new()),
+        Section::Konto => Box::new(AccountScreen::new()),
+        Section::Indstillinger => Box::new(SettingsScreen::new()),
     }
 }
 
-/// Images are downloaded by a few worker threads (GPUI's own HTTP client is a no-op unless the app sets one)
-struct ImageLoader {
-    jobs: mpsc::Sender<String>,
-    done: Arc<Mutex<Vec<(String, Result<Vec<u8>, String>)>>>,
+/// What a click on a channel item opens: the channel's id from its path ("/kanal/dr1_20875") or id
+pub fn channel_id_of(item: &Item) -> String {
+    let src = if item.path.is_empty() { &item.id } else { &item.path };
+    let digits: Vec<char> = src.chars().rev().take_while(|c| c.is_ascii_digit()).collect();
+    digits.into_iter().rev().collect()
 }
 
-impl ImageLoader {
-    fn start(workers: usize) -> Self {
-        let (tx, rx) = mpsc::channel::<String>();
-        let rx = Arc::new(Mutex::new(rx));
-        let done = Arc::new(Mutex::new(Vec::new()));
-        for _ in 0..workers {
-            let (rx, done) = (rx.clone(), done.clone());
-            std::thread::spawn(move || {
-                loop {
-                    let next = rx.lock().map(|r| r.recv());
-                    let Ok(Ok(url)) = next else { break };
-                    let res = dr::get_bytes(&url);
-                    done.lock().unwrap().push((url, res));
-                }
-            });
-        }
-        ImageLoader { jobs: tx, done }
-    }
+/// Starts the app was asked for on the command line, done once the data they need is here
+#[derive(Default)]
+struct Startup {
+    play_channel: Option<String>,
+    open: Option<String>,
+    play_path: Option<String>,
 }
 
 pub struct BolliApp {
     opts: Options,
-    nav: Nav,
     focus: FocusHandle,
-    front: Vec<Row>,
-    channels: Vec<Tile>,
-    status: Option<String>,
-    images: HashMap<String, Arc<Image>>,
-    requested: HashSet<String>,
-    loader: ImageLoader,
-    page_scroll: ScrollHandle,
-    row_scrolls: Vec<ScrollHandle>,
-    player: Option<Box<dyn Player>>,
-    playing: Option<Tile>,
-    play_state: PlayState,
-    play_error: Option<String>,
-    stats_line: String,
+    jobs: Jobs,
+    video: Video,
+    live: Live,
+    images: Images,
+    section: Section,
+    roots: Vec<Option<Box<dyn Screen>>>,
+    stack: Vec<Box<dyn Screen>>,
+    menu_focused: bool,
+    /// The login page pushed for a title (`playItem`): popped once logged in
+    login_page: Option<usize>,
+    toast: Option<(String, u64)>,
     started: Instant,
-    pending_play: Option<String>,
+    last_key_ms: u64,
+    last_stats_ms: u64,
+    events: Option<Receiver<PersonalEvent>>,
+    login_ended: Arc<AtomicBool>,
+    _keep_alive: Option<KeepAlive>,
+    startup: Startup,
     _tasks: Vec<Task<()>>,
 }
-
-type Loaded = Arc<Mutex<Option<(Result<Vec<Row>, String>, Result<Vec<Tile>, String>)>>>;
 
 impl BolliApp {
     pub fn new(opts: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let mut nav = Nav::new(opts.section);
-        if let Some((r, c)) = opts.focus {
-            nav.set_tile(r, c);
+
+        // Workers wake the UI thread when a job or a picture is done
+        let (wake_tx, wake_rx) = unbounded::<()>();
+        let wake_tx = Arc::new(Mutex::new(wake_tx));
+        let wake: Wake = {
+            let tx = wake_tx.clone();
+            Arc::new(move || {
+                let _ = tx.lock().map(|t| t.unbounded_send(()));
+            })
+        };
+        {
+            let w = wake.clone();
+            bolli_core::jobs::set_wake_hook(move || w());
         }
+        let jobs = Jobs::new(Net::new(), 4);
+
+        let services = session::get();
+        let login_ended = Arc::new(AtomicBool::new(false));
+        if let Some(s) = services {
+            let (flag, account, w) = (login_ended.clone(), s.account.clone(), wake.clone());
+            s.auth.on_login_ended(move || {
+                flag.store(true, Ordering::SeqCst);
+                account.login_changed();
+                w();
+            });
+            if s.auth.is_logged_in() {
+                // DR's positions into the resume store
+                let _ = jobs.run(|_| playstate::sync_watched());
+            }
+        }
+        let section = opts.section;
+        let startup = Startup { play_channel: opts.play.clone(), open: opts.open.clone(), play_path: opts.play_path.clone() };
         let mut app = BolliApp {
-            pending_play: opts.play.clone(),
-            opts,
-            nav,
             focus,
-            front: Vec::new(),
-            channels: Vec::new(),
-            status: Some("Henter forsiden …".into()),
-            images: HashMap::new(),
-            requested: HashSet::new(),
-            loader: ImageLoader::start(6),
-            page_scroll: ScrollHandle::new(),
-            row_scrolls: Vec::new(),
-            player: None,
-            playing: None,
-            play_state: PlayState::Loading,
-            play_error: None,
-            stats_line: String::new(),
+            jobs,
+            video: Video::default(),
+            live: Live::default(),
+            images: Images::start(6, wake),
+            section,
+            roots: Section::ALL.iter().map(|_| None).collect(),
+            stack: Vec::new(),
+            menu_focused: true,
+            login_page: None,
+            toast: None,
             started: Instant::now(),
+            last_key_ms: 0,
+            last_stats_ms: 0,
+            events: services.map(|s| s.account.subscribe()),
+            login_ended,
+            _keep_alive: services.map(|s| s.auth.keep_alive()),
+            startup,
+            opts,
             _tasks: Vec::new(),
         };
+        app.switch_section(section, window, cx);
 
-        // Catalog: one background fetch of the front page and the channel list
-        // TODO(bolli-core): bolli-core's catalog + schedules replace this
-        let loaded: Loaded = Arc::new(Mutex::new(None));
-        let slot = loaded.clone();
-        std::thread::spawn(move || {
-            let r = (dr::fetch_front_page(MAX_ROWS, ROW_TILES), dr::fetch_channels());
-            *slot.lock().unwrap() = Some(r);
-        });
-
-        // A 100 ms tick on the UI thread: catalog arrival, downloaded images, player events, stats
+        // The loop: a tick when a worker wakes it or when the screen in front wants one
         app._tasks.push(cx.spawn_in(window, async move |this, cx| {
-            let mut last_stats = Instant::now();
+            let mut rx: UnboundedReceiver<()> = wake_rx;
             loop {
-                cx.background_executor().timer(Duration::from_millis(100)).await;
-                let catalog = loaded.lock().unwrap().take();
-                let ok = this.update_in(cx, |app, window, cx| {
-                    if let Some((front, channels)) = catalog {
-                        app.on_catalog(front, channels, window, cx);
-                    }
-                    app.drain_images(cx);
-                    app.poll_player(cx);
-                    if app.opts.stats && last_stats.elapsed() >= Duration::from_secs(5) {
-                        last_stats = Instant::now();
-                        app.print_stats();
-                    }
-                    if let Some(q) = app.opts.quit_after
-                        && app.started.elapsed() >= Duration::from_secs(q)
-                    {
-                        app.print_stats();
-                        cx.quit();
-                    }
-                });
-                if ok.is_err() {
+                let ms = this.update(cx, |app, _| app.tick_ms()).unwrap_or(1000);
+                let timer = cx.background_executor().timer(Duration::from_millis(ms));
+                futures::future::select(Box::pin(timer), rx.next()).await;
+                while rx.try_recv().is_ok() {}
+                if this.update_in(cx, |app, window, cx| app.tick(window, cx)).is_err() {
                     break;
                 }
             }
@@ -151,141 +172,312 @@ impl BolliApp {
         app
     }
 
-    fn on_catalog(&mut self, front: Result<Vec<Row>, String>, channels: Result<Vec<Tile>, String>, window: &mut Window, cx: &mut Context<Self>) {
-        let mut errors = Vec::new();
-        match front {
-            Ok(rows) => self.front = rows,
-            Err(e) => errors.push(e),
-        }
-        match channels {
-            Ok(c) => self.channels = c,
-            Err(e) => errors.push(e),
-        }
-        self.status = (!errors.is_empty()).then(|| format!("Kunne ikke hente fra DR: {}", errors.join("; ")));
-        eprintln!("bolli-desktop: {} rows, {} channels", self.front.len(), self.channels.len());
-        if let Some(want) = self.pending_play.take() {
-            let tile = if want.starts_with("http") {
-                Some(Tile { id: "url".into(), title: "Video".into(), image: String::new(), path: String::new(), hls: Some(want.clone()) })
-            } else {
-                self.channels.iter().find(|c| c.title.eq_ignore_ascii_case(&want)).cloned()
-            };
-            match tile {
-                Some(t) => self.start_playback(t, window, cx),
-                None => eprintln!("bolli-desktop: --play {want}: no such channel"),
-            }
-        }
-        self.ensure_row_scrolls();
-        cx.notify();
+    fn mono(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
     }
 
-    fn ensure_row_scrolls(&mut self) {
-        let n = self.rows().len();
-        while self.row_scrolls.len() < n {
-            self.row_scrolls.push(ScrollHandle::new());
+    fn tick_ms(&self) -> u64 {
+        let mut ms = self.top().map_or(1000, |s| s.tick_ms()).min(1000);
+        if self.toast.is_some() {
+            ms = ms.min(250);
+        }
+        ms.max(16)
+    }
+
+    fn top(&self) -> Option<&dyn Screen> {
+        match self.stack.last() {
+            Some(s) => Some(s.as_ref()),
+            None => self.roots[self.section.index()].as_deref(),
         }
     }
 
-    /// The rows of the current section
-    fn rows(&self) -> Vec<(String, &[Tile])> {
-        match self.nav.section {
-            Section::Forside => self.front.iter().map(|r| (r.title.clone(), r.tiles.as_slice())).collect(),
-            Section::Live => vec![("Live TV".to_string(), self.channels.as_slice())],
-            _ => Vec::new(),
-        }
-    }
-
-    fn row_lengths(&self) -> Vec<usize> {
-        self.rows().iter().map(|(_, t)| t.len()).collect()
-    }
-
-    fn tile_image_url(&self, tile: &Tile) -> Option<String> {
-        (!tile.image.is_empty()).then(|| {
-            // Physical pixels for a 2x display
-            dr::image_url(&tile.image, (theme::TILE_W * 2.0) as u32, (theme::TILE_H * 2.0) as u32, if self.opts.jpg { "jpg" } else { "webp" })
-        })
-    }
-
-    fn request_image(&mut self, url: &str) {
-        if self.requested.insert(url.to_string()) {
-            let _ = self.loader.jobs.send(url.to_string());
-        }
-    }
-
-    fn drain_images(&mut self, cx: &mut Context<Self>) {
-        let done: Vec<_> = std::mem::take(&mut *self.loader.done.lock().unwrap());
-        if done.is_empty() {
-            return;
-        }
-        for (url, res) in done {
-            match res.map_err(|e| e.to_string()).and_then(|b| sniff(&b).map(|f| (f, b)).ok_or_else(|| "unknown image format".into())) {
-                Ok((format, bytes)) => {
-                    self.images.insert(url, Arc::new(Image::from_bytes(format, bytes)));
-                }
-                Err(e) => eprintln!("bolli-desktop: image {url}: {e}"),
-            }
-        }
-        cx.notify();
-    }
-
-    fn start_playback(&mut self, tile: Tile, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(url) = tile.hls.clone() else {
-            self.status = Some(format!("{} kan ikke afspilles endnu (kun live i dette skridt)", tile.title));
-            cx.notify();
-            return;
+    /// Runs `f` on the screen in front with the app's services; returns its result and the actions it asked for
+    fn with_top<R>(&mut self, f: impl FnOnce(&mut dyn Screen, &mut Env) -> R) -> (Option<R>, Vec<Action>) {
+        let mono_ms = self.mono();
+        let mut env = Env { jobs: &self.jobs, video: &mut self.video, live: &mut self.live, actions: Vec::new(), now_ms: danish_time::now_ms(), mono_ms };
+        let top = match self.stack.last_mut() {
+            Some(s) => Some(s),
+            None => self.roots[self.section.index()].as_mut(),
         };
-        if self.player.is_none() {
+        let r = top.map(|s| f(s.as_mut(), &mut env));
+        (r, env.actions)
+    }
+
+    fn act(&mut self, actions: Vec<Action>, window: &mut Window, cx: &mut Context<Self>) {
+        let mut queue = actions;
+        // Actions may lead to more (a screen shown asks for something at once)
+        for _ in 0..8 {
+            if queue.is_empty() {
+                break;
+            }
+            let mut more = Vec::new();
+            for a in std::mem::take(&mut queue) {
+                more.extend(self.apply(a, window, cx));
+            }
+            queue = more;
+        }
+        self.sync_video();
+        cx.notify();
+    }
+
+    fn apply(&mut self, a: Action, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
+        match a {
+            Action::Open(item) => self.open_item(item),
+            Action::Push(s) => self.push(s),
+            Action::Back => self.back(window, cx),
+            Action::PlayVod { item, playlist, from } => {
+                if session::logged_in() || self.opts.no_login_gate {
+                    self.push(Box::new(VodScreen::new(item, playlist, from)))
+                } else {
+                    // Logged out: the login first (main.ts `playItem`); nothing plays after it
+                    self.show_toast(text::LOGIN_TO_PLAY);
+                    if self.login_page.is_none() {
+                        let out = self.push(Box::new(AccountScreen::new()));
+                        self.login_page = Some(self.stack.len() - 1);
+                        out
+                    } else {
+                        Vec::new()
+                    }
+                }
+            }
+            Action::PlayLive(i) => self.push(Box::new(LivePlayerScreen::new(i))),
+            Action::Toast(t) => {
+                self.show_toast(&t);
+                Vec::new()
+            }
+            Action::LoginChanged => self.login_changed(window, cx),
+            Action::RebuildLive => {
+                self.roots[Section::Live.index()] = None;
+                Vec::new()
+            }
+        }
+    }
+
+    /// The TV's `open_item`: a list's grid, a channel, a live event, a link page, a detail page
+    fn open_item(&mut self, item: Item) -> Vec<Action> {
+        if let Some(row) = item.list.clone() {
+            return self.push(Box::new(GridScreen::new(*row)));
+        }
+        if item.kind == "channel" || item.path.starts_with("/kanal/") {
+            return match self.live.channel_index(&channel_id_of(&item)) {
+                Some(i) => self.push(Box::new(LivePlayerScreen::new(i))),
+                None => {
+                    self.show_toast("Kanalen findes ikke i listen over live-kanaler.");
+                    Vec::new()
+                }
+            };
+        }
+        if let Some(e) = &item.event {
+            let now = danish_time::now_ms();
+            if now >= e.start - EVENT_EARLY_MS && now < e.end {
+                match self.live.channel_index(&e.channel_id) {
+                    Some(i) => return self.push(Box::new(LivePlayerScreen::new(i))),
+                    None => self.show_toast(&format!("\"{}\" sendes nu, men kanalen findes ikke i listen over live-kanaler.", item.title)),
+                }
+            } else if now >= e.end && !e.vod_id.is_empty() {
+                let vod = Item { id: e.vod_id.clone(), kind: "program".into(), title: item.title.clone(), description: item.description.clone(), images: item.images.clone(), ..Default::default() };
+                return vec![Action::PlayVod { item: vod, playlist: Vec::new(), from: None }];
+            } else if now >= e.end {
+                self.show_toast(&format!("\"{}\" er slut, og DR har ikke lagt den ud endnu.", item.title));
+            } else {
+                self.show_toast("Programsider kommer snart.");
+            }
+            return Vec::new();
+        }
+        if item.kind == "link" {
+            return self.push(Box::new(PageScreen::new(&item.path)));
+        }
+        if catalog::opens_detail(&item) {
+            // A page already in front (the player's "Gå til programsiden") is not opened twice
+            if self.top().and_then(|s| s.path()) != Some(item.path.as_str()) {
+                return self.push(Box::new(DetailScreen::new(&item.path)));
+            }
+        }
+        Vec::new()
+    }
+
+    fn push(&mut self, mut screen: Box<dyn Screen>) -> Vec<Action> {
+        let (_, mut out) = self.with_top(|s, env| s.hide(env));
+        let mono_ms = self.mono();
+        let mut env = Env { jobs: &self.jobs, video: &mut self.video, live: &mut self.live, actions: Vec::new(), now_ms: danish_time::now_ms(), mono_ms };
+        screen.show(&mut env);
+        out.extend(env.actions);
+        self.stack.push(screen);
+        self.menu_focused = false;
+        out
+    }
+
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
+        if self.stack.is_empty() {
+            // On a section: the menu, then Forside
+            if !self.menu_focused {
+                self.menu_focused = true;
+            } else if self.section != Section::Forside {
+                self.switch_section(Section::Forside, window, cx);
+            }
+            return Vec::new();
+        }
+        let (_, mut out) = self.with_top(|s, env| s.hide(env));
+        self.stack.pop();
+        if self.login_page.is_some_and(|i| i >= self.stack.len()) {
+            self.login_page = None;
+        }
+        let (_, more) = self.with_top(|s, env| s.show(env));
+        out.extend(more);
+        out
+    }
+
+    fn switch_section(&mut self, s: Section, window: &mut Window, cx: &mut Context<Self>) {
+        let mut out = Vec::new();
+        while !self.stack.is_empty() {
+            let (_, a) = self.with_top(|s, env| s.hide(env));
+            out.extend(a);
+            self.stack.pop();
+        }
+        self.login_page = None;
+        if s != self.section || self.roots[s.index()].is_none() {
+            let (_, a) = self.with_top(|sc, env| sc.hide(env));
+            out.extend(a);
+        }
+        self.section = s;
+        if self.roots[s.index()].is_none() {
+            self.roots[s.index()] = Some(section_screen(s));
+        }
+        let (_, a) = self.with_top(|sc, env| sc.show(env));
+        out.extend(a);
+        self.sync_video();
+        if !out.is_empty() {
+            self.act(out, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// No screen in front shows video: the player stops (the TV's `sync_video`)
+    fn sync_video(&mut self) {
+        let wants = self.top().and_then(|s| s.video_rect(1280.0, 720.0)).is_some();
+        if !wants {
+            self.video.stop();
+        }
+    }
+
+    /// Logged in or out: DR sends other pages, so what was fetched is forgotten and the catalogue built again
+    fn login_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
+        bolli_core::api::cache::cache().clear();
+        playstate::playback_cache().clear();
+        searcher().clear();
+        self.live.guide_cache.clear();
+        if session::logged_in() {
+            let _ = self.jobs.run(|_| playstate::sync_watched());
+        }
+        for s in [Section::Forside, Section::Kategorier, Section::Born] {
+            if s != self.section {
+                self.roots[s.index()] = None;
+            }
+        }
+        // Logged in from the login page on top: back to where the user was
+        if session::logged_in() && self.login_page.is_some_and(|i| i + 1 == self.stack.len()) {
+            self.login_page = None;
+            return self.back(window, cx);
+        }
+        if self.stack.is_empty() && self.section.page_path().is_some() {
+            self.roots[self.section.index()] = None;
+            self.switch_section(self.section, window, cx);
+        }
+        Vec::new()
+    }
+
+    fn show_toast(&mut self, t: &str) {
+        eprintln!("bolli-desktop: toast: {t}");
+        self.toast = Some((t.to_string(), self.mono() + TOAST_MS));
+    }
+
+    /// Every wake-up and timer: data in, the screen in front updated, drawn when something changed
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut changed = false;
+        if self.video.player.is_none() {
             match player::create(window) {
-                Ok(p) => self.player = Some(p),
-                Err(e) => {
-                    self.status = Some(format!("Ingen videoafspiller: {e}"));
-                    cx.notify();
-                    return;
+                Ok(p) => self.video.player = Some(p),
+                Err(e) => eprintln!("bolli-desktop: no video player: {e}"),
+            }
+        }
+        if let Some(p) = self.video.player.as_mut() {
+            for ev in p.poll_events() {
+                eprintln!("bolli-desktop: player {ev:?} at {:.1}s", self.started.elapsed().as_secs_f32());
+            }
+        }
+        changed |= self.images.drain();
+        let now_ms = danish_time::now_ms();
+        changed |= self.live.tick(&self.jobs, now_ms);
+        let mut actions = Vec::new();
+        if let Some(rx) = &self.events {
+            for ev in rx.try_iter().collect::<Vec<_>>() {
+                match ev {
+                    PersonalEvent::LoginChanged => actions.push(Action::LoginChanged),
+                    PersonalEvent::RefreshPersonal | PersonalEvent::ListChanged(_) => {
+                        for s in self.roots.iter_mut().flatten() {
+                            s.refresh_personal();
+                        }
+                        for s in &mut self.stack {
+                            s.refresh_personal();
+                        }
+                    }
                 }
             }
         }
-        let p = self.player.as_mut().unwrap();
-        eprintln!("bolli-desktop: playing {} {url}", tile.title);
-        if let Err(e) = p.load(&url) {
-            self.status = Some(e);
+        if self.login_ended.swap(false, Ordering::SeqCst) {
+            self.show_toast(text::ENDED);
         }
-        self.playing = Some(tile);
-        self.play_state = PlayState::Loading;
-        self.play_error = None;
-        cx.notify();
-    }
-
-    fn stop_playback(&mut self, cx: &mut Context<Self>) {
-        // Dropping the player removes its video surface from the window
-        self.player = None;
-        self.playing = None;
-        cx.notify();
-    }
-
-    fn poll_player(&mut self, cx: &mut Context<Self>) {
-        let Some(p) = self.player.as_mut() else { return };
-        let mut changed = false;
-        for ev in p.poll_events() {
-            eprintln!("bolli-desktop: player {ev:?} at {:.1}s", self.started.elapsed().as_secs_f32());
-            match ev {
-                PlayerEvent::State(s) => self.play_state = s,
-                PlayerEvent::Error(e) => self.play_error = Some(e),
-            }
+        let (r, more) = self.with_top(|s, env| s.update(env));
+        changed |= r.unwrap_or(false);
+        actions.extend(more);
+        if let Some((_, until)) = &self.toast
+            && self.mono() >= *until
+        {
+            self.toast = None;
             changed = true;
         }
-        let line = p.stats().line();
-        if line != self.stats_line {
-            self.stats_line = line;
-            changed = true;
+        self.startup_actions(&mut actions);
+        if !actions.is_empty() {
+            self.act(actions, window, cx);
+        }
+        let mono = self.mono();
+        if self.opts.stats && mono.saturating_sub(self.last_stats_ms) >= 5000 {
+            self.last_stats_ms = mono;
+            self.print_stats();
+        }
+        if let Some(q) = self.opts.quit_after
+            && self.started.elapsed() >= Duration::from_secs(q)
+        {
+            self.print_stats();
+            cx.quit();
         }
         if changed {
             cx.notify();
         }
     }
 
+    /// The command line's --play / --open / --play-path, once their data is here
+    fn startup_actions(&mut self, actions: &mut Vec<Action>) {
+        if let Some(path) = self.startup.open.take() {
+            actions.push(Action::Push(Box::new(DetailScreen::new(&path))));
+        }
+        if let Some(path) = self.startup.play_path.take() {
+            actions.push(Action::Push(Box::new(DetailScreen::new(&path).autoplay())));
+        }
+        if self.live.loaded
+            && let Some(want) = self.startup.play_channel.take()
+        {
+            match self.live.state.channels.iter().position(|c| c.title.eq_ignore_ascii_case(&want)) {
+                Some(i) => actions.push(Action::PlayLive(i)),
+                None => eprintln!("bolli-desktop: --play {want}: no such channel"),
+            }
+        }
+    }
+
     fn print_stats(&self) {
-        if let Some(p) = &self.player {
+        if let (Some(p), Some(url)) = (&self.video.player, &self.video.url) {
             eprintln!(
-                "bolli-desktop: stats t={:.0}s state={:?} pos={:?} {}",
+                "bolli-desktop: stats t={:.0}s state={:?} pos={:?} {} url={url}",
                 self.started.elapsed().as_secs_f32(),
                 p.state(),
                 p.position().map(|x| (x * 10.0).round() / 10.0),
@@ -294,83 +486,127 @@ impl BolliApp {
         }
     }
 
-    fn open(&mut self, row: usize, col: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let tile = self.rows().get(row).and_then(|(_, t)| t.get(col)).cloned();
-        if let Some(t) = tile {
-            self.start_playback(t, window, cx);
-        }
-    }
+    // ---- input
 
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let name = ev.keystroke.key.as_str();
-        if name == "f" {
-            window.toggle_fullscreen();
-            return;
-        }
-        if name == "q" && ev.keystroke.modifiers.platform {
-            cx.quit();
-            return;
-        }
-        let Some(key) = Key::from_name(name) else { return };
-        if self.playing.is_some() {
-            match key {
-                Key::Back => self.stop_playback(cx),
-                Key::Space | Key::Enter => {
-                    if let Some(p) = self.player.as_mut() {
-                        p.toggle();
-                    }
-                }
-                // On demand: 10 s back/forward (live has no duration)
-                Key::Left | Key::Right => {
-                    if let Some(p) = self.player.as_mut()
-                        && p.duration().is_some()
-                        && let Some(pos) = p.position()
-                    {
-                        p.seek(pos + if key == Key::Left { -10.0 } else { 10.0 });
-                    }
-                }
+        let ks = &ev.keystroke;
+        let name = ks.key.as_str();
+        if ks.modifiers.platform {
+            match name {
+                "q" => cx.quit(),
+                "f" => window.toggle_fullscreen(),
                 _ => {}
             }
             return;
         }
-        let rows = self.row_lengths();
-        match self.nav.key(key, &rows) {
-            Action::None | Action::TogglePause => {}
-            Action::Back => {}
-            Action::Moved => self.scroll_to_focus(),
-            Action::Section(s) => {
-                self.nav.set_section(s);
-                self.ensure_row_scrolls();
-            }
-            Action::Open { row, col } => self.open(row, col, window, cx),
+        self.last_key_ms = self.mono();
+        let full = self.top().is_some_and(|s| s.full_screen());
+        if full && name == "f" {
+            window.toggle_fullscreen();
+            return;
         }
+        // Typed text first (Søg; the live player's 1-4), unless it is a navigation key
+        let navigation = matches!(name, "left" | "right" | "up" | "down" | "enter" | "escape" | "backspace" | "tab");
+        if !navigation
+            && !ks.modifiers.control
+            && let Some(ch) = ks.key_char.clone()
+        {
+            let (used, actions) = self.with_top(|s, env| s.typed(&ch, env));
+            if used == Some(true) {
+                self.menu_focused = false;
+                self.act(actions, window, cx);
+                return;
+            }
+        }
+        let Some(key) = Key::from_name(name) else { return };
+        if self.menu_focused && self.stack.is_empty() {
+            match key {
+                Key::Left | Key::Right => {
+                    let i = self.section.index();
+                    let j = if key == Key::Left { i.checked_sub(1) } else { (i + 1 < Section::ALL.len()).then_some(i + 1) };
+                    if let Some(j) = j {
+                        self.switch_section(Section::ALL[j], window, cx);
+                    }
+                }
+                Key::Down | Key::Enter => {
+                    if self.top().is_some_and(|s| s.can_focus()) {
+                        self.menu_focused = false;
+                    }
+                }
+                Key::Back | Key::Delete => {
+                    let a = self.back(window, cx);
+                    self.act(a, window, cx);
+                }
+                Key::Up | Key::Space => {}
+            }
+            cx.notify();
+            return;
+        }
+        let (used, actions) = self.with_top(|s, env| s.key(key, env));
+        if used != Some(true) {
+            match key {
+                Key::Up if self.stack.is_empty() => self.menu_focused = true,
+                Key::Back | Key::Delete => {
+                    let a = self.back(window, cx);
+                    self.act(a, window, cx);
+                }
+                _ => {}
+            }
+        }
+        self.act(actions, window, cx);
+    }
+
+    /// A click on (row, col) of the screen in front
+    pub fn click(&mut self, row: usize, col: usize, double: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu_focused = false;
+        let (_, actions) = self.with_top(|s, env| s.click(row, col, double, env));
+        self.act(actions, window, cx);
+    }
+
+    pub fn hover(&mut self, row: usize, col: usize, cx: &mut Context<Self>) {
+        if self.mono().saturating_sub(self.last_key_ms) < HOVER_AFTER_KEY_MS {
+            return;
+        }
+        let (moved, _) = self.with_top(|s, env| s.hover(row, col, env));
+        if moved == Some(true) {
+            self.menu_focused = false;
+            cx.notify();
+        }
+    }
+
+    pub fn seek_share(&mut self, share: f32, cx: &mut Context<Self>) {
+        let _ = self.with_top(|s, env| s.seek_share(share, env));
         cx.notify();
     }
 
-    fn scroll_to_focus(&mut self) {
-        if let Focus::Tile { row, col } = self.nav.focus {
-            self.page_scroll.scroll_to_item(row);
-            if let Some(h) = self.row_scrolls.get(row) {
-                h.scroll_to_item(col);
-            }
+    fn mouse_moved(&mut self, cx: &mut Context<Self>) {
+        if !self.top().is_some_and(|s| s.full_screen()) {
+            return;
+        }
+        let (r, _) = self.with_top(|s, env| s.mouse_moved(env));
+        if r == Some(true) {
+            cx.notify();
         }
     }
 
-    fn render_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let menu_focused = self.nav.focus == Focus::Menu;
+    // ---- drawing
+
+    fn render_menu(&self, cx: &mut Context<Self>) -> AnyElement {
+        let menu_focused = self.menu_focused;
         div()
             .h(theme::MENU_H)
             .flex_none()
+            .bg(theme::bg())
             .flex()
             .items_center()
             .justify_center()
-            .gap(px(6.0))
+            .gap(px(4.0))
             .children(Section::ALL.into_iter().map(|s| {
-                let current = s == self.nav.section;
+                let current = s == self.section;
                 let lit = current && menu_focused;
                 div()
                     .id(SharedString::from(format!("menu-{}", s.index())))
-                    .px(px(20.0))
+                    .px(px(18.0))
                     .h(px(36.0))
                     .flex()
                     .items_center()
@@ -383,185 +619,40 @@ impl BolliApp {
                     .hover(|d| d.bg(theme::white(0.2)))
                     .cursor_pointer()
                     .child(s.label())
-                    .on_click(cx.listener(move |app, _, _, cx| {
-                        app.nav.set_section(s);
-                        app.ensure_row_scrolls();
-                        cx.notify();
+                    .on_click(cx.listener(move |app, _, window, cx| {
+                        app.switch_section(s, window, cx);
+                        app.menu_focused = true;
                     }))
             }))
-    }
-
-    fn render_tile(&mut self, tile: &Tile, row: usize, col: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let focused = self.nav.focus == (Focus::Tile { row, col });
-        let url = self.tile_image_url(tile);
-        let image = url.as_ref().and_then(|u| self.images.get(u).cloned());
-        if let Some(u) = &url {
-            self.request_image(u);
-        }
-        let frame = div()
-            .w(px(theme::TILE_W))
-            .h(px(theme::TILE_H))
-            .rounded(theme::TILE_RADIUS)
-            .overflow_hidden()
-            .bg(theme::tile_bg())
-            .when_some(image, |d, img_src| d.child(img(img_src).size_full().object_fit(ObjectFit::Cover)));
-        // The ring sits outside the image (the web app's box-shadow), so it shows on light artwork too
-        let ringed = div()
-            .p(theme::RING)
-            .rounded(theme::TILE_RADIUS + theme::RING)
-            .bg(if focused { theme::white(0.9) } else { theme::black(0.0) })
-            .child(frame);
-        div()
-            .id(SharedString::from(format!("tile-{row}-{col}")))
-            .flex_none()
-            .w(px(theme::TILE_W) + theme::RING * 2.0)
-            .flex()
-            .flex_col()
-            .gap(px(6.0))
-            .cursor_pointer()
-            .child(ringed)
-            .child(
-                div()
-                    .px(theme::RING)
-                    .text_size(theme::TILE_TITLE)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme::white(if focused { 1.0 } else { 0.6 }))
-                    .truncate()
-                    .child(tile.title.clone()),
-            )
-            .on_click(cx.listener(move |app, _, window, cx| {
-                app.nav.set_tile(row, col);
-                app.open(row, col, window, cx);
-            }))
-            .on_hover(cx.listener(move |app, hovered: &bool, _, cx| {
-                if *hovered {
-                    app.nav.set_tile(row, col);
-                    cx.notify();
-                }
-            }))
-    }
-
-    fn render_browser(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows: Vec<(String, Vec<Tile>)> = self.rows().into_iter().map(|(t, tiles)| (t, tiles.to_vec())).collect();
-        self.ensure_row_scrolls();
-        let active_row = match self.nav.focus {
-            Focus::Tile { row, .. } => Some(row),
-            Focus::Menu => None,
-        };
-        let mut page = div().id("page").flex_1().min_h_0().overflow_y_scroll().track_scroll(&self.page_scroll).flex().flex_col().gap(px(28.0)).pb(px(40.0));
-        if rows.is_empty() {
-            let text = match self.nav.section {
-                Section::Forside | Section::Live if self.status.is_some() => self.status.clone().unwrap_or_default(),
-                s => format!("{} kommer, når bolli-core er klar.", s.label()),
-            };
-            page = page.child(div().pl(theme::PAD).pt(px(32.0)).text_size(px(19.0)).text_color(theme::white(0.6)).child(text));
-        }
-        for (r, (title, tiles)) in rows.iter().enumerate() {
-            let strip_tiles: Vec<AnyElement> = tiles.iter().enumerate().map(|(c, t)| self.render_tile(t, r, c, cx).into_any_element()).collect();
-            page = page.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(10.0))
-                    .child(
-                        div()
-                            .pl(theme::PAD)
-                            .text_size(theme::ROW_TITLE)
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme::white(if active_row == Some(r) { 1.0 } else { 0.75 }))
-                            .child(title.clone()),
-                    )
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("strip-{r}")))
-                            .overflow_x_scroll()
-                            .track_scroll(&self.row_scrolls[r])
-                            .flex()
-                            .gap(theme::TILE_GAP)
-                            .px(theme::PAD)
-                            .py(px(4.0))
-                            .children(strip_tiles),
-                    ),
-            );
-        }
-        div()
-            .size_full()
-            .bg(theme::bg())
-            .flex()
-            .flex_col()
-            .child(self.render_menu(cx))
-            .when_some(self.status.clone().filter(|_| !rows.is_empty()), |d, s| {
-                d.child(div().pl(theme::PAD).pb(px(8.0)).text_size(px(16.0)).text_color(theme::white(0.6)).child(s))
-            })
-            .child(page)
             .into_any_element()
     }
 
-    /// The player: no background here, so the video under the window shows through; the OSD and a subtitle line
-    /// are drawn over it by GPUI
-    fn render_player(&mut self, window: &mut Window) -> AnyElement {
-        let vs = window.viewport_size();
-        if let Some(p) = self.player.as_mut() {
-            p.set_video_rect(VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width), h: f32::from(vs.height) });
-        }
-        let title = self.playing.as_ref().map(|t| t.title.clone()).unwrap_or_default();
-        // Live has no duration; on demand shows its time instead of the LIVE pill
-        let times = self.player.as_ref().and_then(|p| Some((p.position()?, p.duration()?)));
-        let clock = |s: f64| format!("{}:{:02}", (s / 60.0) as u64, (s % 60.0) as u64);
-        let state = match (&self.play_error, self.play_state) {
-            (Some(e), _) => format!("Fejl: {e}"),
-            (None, PlayState::Loading) => "Indlæser …".into(),
-            (None, PlayState::Buffering) => "Buffer …".into(),
-            (None, PlayState::Paused) => "Pause".into(),
-            (None, PlayState::Playing) => "Afspiller".into(),
-            (None, PlayState::Ended) => "Slut".into(),
-            (None, PlayState::Failed) => "Fejl".into(),
-        };
+    fn render_back_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .size_full()
-            .relative()
+            .h(theme::MENU_H)
+            .flex_none()
+            .bg(theme::bg())
+            .flex()
+            .items_center()
+            // Right of the window's traffic lights
+            .pl(px(84.0))
             .child(
                 div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .px(theme::PAD)
-                    .pt(px(36.0))
-                    .pb(px(28.0))
-                    .bg(theme::black(0.55))
+                    .id("back")
+                    .px(px(16.0))
+                    .h(px(36.0))
                     .flex()
                     .items_center()
-                    .gap(px(16.0))
-                    .when(times.is_none(), |d| {
-                        d.child(div().px(px(10.0)).py(px(3.0)).rounded(px(6.0)).bg(theme::live_red()).text_size(px(15.0)).font_weight(FontWeight::BOLD).text_color(theme::white(1.0)).child("LIVE"))
-                    })
-                    .child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).text_color(theme::white(1.0)).child(title))
-                    .when_some(times, |d, (pos, dur)| d.child(div().text_size(px(17.0)).text_color(theme::white(0.75)).child(format!("{} / {}", clock(pos), clock(dur)))))
-                    .child(div().text_size(px(17.0)).text_color(theme::white(0.75)).child(state))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(14.0)).text_color(theme::white(0.6)).child(self.stats_line.clone())),
-            )
-            .child(
-                div().absolute().bottom(px(64.0)).left_0().right_0().flex().justify_center().child(
-                    div()
-                        .px(px(14.0))
-                        .py(px(4.0))
-                        .bg(theme::black(0.6))
-                        .text_size(theme::SUBTITLE)
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme::white(1.0))
-                        .child("Undertekster tegnes af appen oven på videoen"),
-                ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .bottom(px(20.0))
-                    .right(theme::PAD)
-                    .text_size(px(14.0))
-                    .text_color(theme::white(0.6))
-                    .child("Esc: tilbage · Mellemrum: pause · F: fuld skærm"),
+                    .rounded(px(18.0))
+                    .bg(theme::white(0.1))
+                    .hover(|d| d.bg(theme::white(0.25)))
+                    .cursor_pointer()
+                    .text_size(px(17.0))
+                    .child(format!("‹ {}", self.section.label()))
+                    .on_click(cx.listener(|app, _, window, cx| {
+                        let a = app.back(window, cx);
+                        app.act(a, window, cx);
+                    })),
             )
             .into_any_element()
     }
@@ -569,28 +660,67 @@ impl BolliApp {
 
 impl Render for BolliApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let body = if self.playing.is_some() { self.render_player(window) } else { self.render_browser(cx) };
+        let vs = window.viewport_size();
+        let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
+        self.images.next_frame();
+        let full = self.top().is_some_and(|s| s.full_screen());
+        let rect = self.top().and_then(|s| s.video_rect(vw, vh));
+        if let (Some(p), Some(r)) = (self.video.player.as_mut(), rect)
+            && self.video.url.is_some()
+        {
+            p.set_video_rect(r);
+        }
+        let bar = if full {
+            None
+        } else if self.stack.is_empty() {
+            Some(self.render_menu(cx))
+        } else {
+            Some(self.render_back_bar(cx))
+        };
+        let video_state = self.video.state();
+        let body = {
+            let top = match self.stack.last_mut() {
+                Some(s) => Some(s),
+                None => self.roots[self.section.index()].as_mut(),
+            };
+            let mut ui = Ui { cx: &mut *cx, images: &mut self.images, vw, focused: !self.menu_focused, now_ms: danish_time::now_ms(), live: &self.live, video_state };
+            match top {
+                Some(s) => s.render(&mut ui),
+                None => div().into_any_element(),
+            }
+        };
+        let toast = self.toast.as_ref().map(|(t, _)| t.clone());
         div()
             .id("bolli")
             .size_full()
+            .relative()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|app, ev: &KeyDownEvent, window, cx| app.on_key(ev, window, cx)))
+            .on_mouse_move(cx.listener(|app, _: &MouseMoveEvent, _, cx| app.mouse_moved(cx)))
             .text_color(theme::white(1.0))
-            .child(body)
+            .flex()
+            .flex_col()
+            .when_some(bar, |d, b| d.child(b))
+            .child(div().flex_1().min_h_0().child(body))
+            .when_some(toast, |d, t| {
+                d.child(
+                    div().absolute().bottom(px(48.0)).left_0().right_0().flex().justify_center().child(
+                        div().max_w(px(760.0)).px(px(24.0)).py(px(14.0)).rounded(px(16.0)).bg(theme::panel()).text_size(px(18.0)).child(t),
+                    ),
+                )
+            })
     }
 }
 
 #[cfg(test)]
 mod tests {
-    // Not `super::*`: gpui's glob export has its own `test` attribute
-    use super::sniff;
-    use gpui_kit::ImageFormat;
+    use super::channel_id_of;
+    use bolli_core::api::catalog::Item;
 
     #[test]
-    fn sniffs_image_formats() {
-        assert_eq!(sniff(b"RIFF\0\0\0\0WEBPVP8 "), Some(ImageFormat::Webp));
-        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some(ImageFormat::Jpeg));
-        assert_eq!(sniff(b"\x89PNG\r\n"), Some(ImageFormat::Png));
-        assert_eq!(sniff(b"<html>"), None);
+    fn channel_ids_come_from_the_path_or_id() {
+        assert_eq!(channel_id_of(&Item { path: "/kanal/dr1_20875".into(), ..Default::default() }), "20875");
+        assert_eq!(channel_id_of(&Item { id: "20876".into(), ..Default::default() }), "20876");
+        assert_eq!(channel_id_of(&Item { path: "/kanal/x".into(), ..Default::default() }), "");
     }
 }

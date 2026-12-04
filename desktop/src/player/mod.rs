@@ -28,7 +28,8 @@ pub enum PlayerEvent {
     Error(String),
 }
 
-/// Where the video goes, in logical pixels from the window content's top left
+/// Where the video goes, in logical pixels from the window content's top left (the rest of the window is black
+/// under the UI on macOS)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VideoRect {
     pub x: f32,
@@ -83,6 +84,15 @@ impl Stats {
 pub trait Player {
     /// Start playing an HLS address
     fn load(&mut self, url: &str) -> Result<(), String>;
+    /// Start playing at `start` seconds (an on-demand title's resume position). A backend that cannot seek before
+    /// the stream is ready seeks right after loading.
+    fn load_at(&mut self, url: &str, start: f64) -> Result<(), String> {
+        self.load(url)?;
+        if start > 0.0 {
+            self.seek(start);
+        }
+        Ok(())
+    }
     fn play(&mut self);
     fn pause(&mut self);
     fn seek(&mut self, seconds: f64);
@@ -96,10 +106,6 @@ pub trait Player {
     fn set_video_rect(&mut self, rect: VideoRect);
     fn stats(&self) -> Stats;
     fn stop(&mut self);
-
-    fn toggle(&mut self) {
-        if self.state() == PlayState::Paused { self.play() } else { self.pause() }
-    }
 }
 
 /// The OS's player, attached under `window`'s content

@@ -16,9 +16,17 @@ path = "src/main.rs"
 # GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
 # the default set includes `x11`; without it the Linux platform builds Wayland only.
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
+# DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
+# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves.
+bolli-core = { path = "../native/core", default-features = false }
 serde_json = "1"
-ureq = { version = "3", features = ["json"] }
 raw-window-handle = "0.6"
+futures = "0.3"
+dirs = "6"
+
+[dev-dependencies]
+# Sample channels and schedules for the screens' tests
+bolli-core = { path = "../native/core", default-features = false, features = ["test-util"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

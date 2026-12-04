@@ -1,0 +1,1117 @@
+//! The on-demand player (src/dr/player/vod-player.ts, the TV's views/player.rs) on the OS's player: the title plays
+//! under the window, GPUI draws the bar, the menu, DR's WebVTT subtitles and the end card over it.
+//!
+//! The flow is the TV's: `begin` fetches the title's streams (a worker), `choose` picks the version for the user's
+//! wishes, a worker checks the stream (an HLS master that is DRM, not AES-128, is "only in DR's app"), then it
+//! loads at the resume position. A stream that fails makes way for the next one (HLS, MP4, archive); none left:
+//! "Programmet kan ikke afspilles lige nu". The position goes to the resume store every 30 s, on pause and on
+//! leaving (and to DR with a login); at the end the next episode counts down from 10, or DR's suggestion shows.
+//! Not ported: the TV's stall watch and hold-paused-after-Back (AVPlayer buffers and recovers on its own).
+//!
+//! Keys: Space/Enter pause and play, Left/Right seek (presses add up, quick presses take bigger steps), Up the bar
+//! with the description, Down the menu, Esc/Backspace back. Mouse: moving shows the bar, a click pauses, a click on
+//! the bar seeks.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use bolli_core::api::catalog::{self, Item};
+use bolli_core::api::playback::{self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
+use bolli_core::jobs::Pending;
+use bolli_core::playstate;
+use bolli_core::subtitles::SubtitleTrack;
+use bolli_core::vod::{self, Reporter, SeekKeys, Watched};
+use gpui_kit::prelude::*;
+use gpui_kit::*;
+
+use super::{Action, Env, Screen};
+use crate::nav::Key;
+use crate::player::{PlayState, VideoRect};
+use crate::theme;
+use crate::ui::{self, Ui};
+
+/// The bar hides after this long without a key or a mouse move
+const OSD_MS: u64 = 5000;
+/// A failed or not-yet-ready player state is believed only this long after a load (AVPlayer reports the last
+/// item's state for a moment)
+const GATE_MS: u64 = 800;
+
+// ---- pure bookkeeping (as the TV's)
+
+#[derive(Debug, PartialEq)]
+pub enum Count {
+    None,
+    Show(u32),
+    Play,
+}
+
+/// The end card's countdown to the next episode: 10, 9 ... 1, then it plays
+#[derive(Debug, Default)]
+pub struct Countdown {
+    pub left: Option<u32>,
+    next_at: u64,
+}
+
+impl Countdown {
+    pub fn start(&mut self, now: u64) {
+        self.left = Some(vod::NEXT_COUNTDOWN_S);
+        self.next_at = now + 1000;
+    }
+    pub fn active(&self) -> bool {
+        self.left.is_some()
+    }
+    pub fn stop(&mut self) {
+        self.left = None;
+    }
+    pub fn tick(&mut self, now: u64) -> Count {
+        let Some(left) = self.left else { return Count::None };
+        if now < self.next_at {
+            return Count::None;
+        }
+        self.next_at += 1000;
+        if left <= 1 {
+            self.left = None;
+            Count::Play
+        } else {
+            self.left = Some(left - 1);
+            Count::Show(left - 1)
+        }
+    }
+}
+
+/// Where to start and what to tell the user (vod-player.ts play()). `explicit`: a position asked for (the menu's
+/// "Start forfra", a retry); `again`: a retry after a failure, which starts exactly there without the toast.
+#[derive(Debug, PartialEq)]
+pub struct StartPlan {
+    pub from_s: f64,
+    pub toast: Option<String>,
+}
+
+pub fn plan_start(saved: Option<&Watched>, duration_s: f64, explicit: Option<f64>, again: bool) -> StartPlan {
+    let position = explicit.unwrap_or_else(|| vod::watched_position(saved));
+    let from_s = if again { position } else { vod::start_from(position, duration_s) };
+    StartPlan { from_s, toast: (from_s > 0.0 && !again).then(|| vod::resume_toast(from_s)) }
+}
+
+/// The item after `id` in the list (an episode's season)
+pub fn playlist_next(list: &[Item], id: &str) -> Option<Item> {
+    let i = list.iter().position(|it| it.id == id)?;
+    list.get(i + 1).cloned()
+}
+
+/// What the keys line under the bar says (vod-player.ts keysLine, in desktop keys)
+pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended: bool, paused: bool) -> &'static str {
+    if let Some(retryable) = problem {
+        if retryable { "Enter: prøv igen  ·  Esc: tilbage" } else { "Esc: tilbage" }
+    } else if counting {
+        "Enter: afspil nu  ·  Esc: stop"
+    } else if suggesting {
+        "Enter: se mere  ·  Esc: tilbage"
+    } else if ended {
+        "Slut  ·  Enter: se igen  ·  Esc: tilbage"
+    } else if paused {
+        "Pause  ·  Mellemrum: afspil  ·  ned: menu"
+    } else {
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu"
+    }
+}
+
+/// What a stream needs done before it plays
+#[derive(Debug, Clone, PartialEq)]
+enum Prepared {
+    Play(String),
+    Failed(Failure),
+}
+
+/// The checks before a stream plays (blocks: a worker runs it). An HLS master whose encryption is not AES-128 is DRM
+/// (`Failure::only_dr`); AES-128 plays as it is (AVPlayer decrypts it: no proxy). The live archive: the variant for
+/// the quality. An MP4 as it is.
+fn prepare_stream(http: &dyn Http, stream: &Stream, max_height: u32) -> Prepared {
+    match stream.kind {
+        StreamKind::Hls => match check_hls(http, &stream.url, max_height) {
+            Err(f) if !f.retryable => Prepared::Failed(f),
+            // AES-128 included: AVPlayer decrypts it (no proxy)
+            _ => Prepared::Play(stream.url.clone()),
+        },
+        StreamKind::Mp4 => Prepared::Play(stream.url.clone()),
+        StreamKind::Ts => {
+            let variant = http.get(&stream.url, None).ok().and_then(|text| ts_variant(&text, &stream.url, max_height));
+            Prepared::Play(variant.map(|v| v.url).unwrap_or_else(|| stream.url.clone()))
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum MenuId {
+    Heading,
+    Subtitles(Subtitles),
+    Access(Access),
+    Restart,
+    Next,
+    Page,
+}
+
+struct MenuLine {
+    label: String,
+    id: MenuId,
+    checked: bool,
+}
+
+#[derive(Default)]
+struct Menu {
+    lines: Vec<MenuLine>,
+    focus: usize,
+}
+
+impl Menu {
+    fn pickable(&self, i: usize) -> bool {
+        self.lines.get(i).is_some_and(|l| l.id != MenuId::Heading)
+    }
+
+    fn step(&mut self, delta: i32) {
+        let mut i = self.focus as i32;
+        loop {
+            i += delta;
+            if i < 0 || i as usize >= self.lines.len() {
+                return;
+            }
+            if self.pickable(i as usize) {
+                self.focus = i as usize;
+                return;
+            }
+        }
+    }
+}
+
+// Click targets: row 0 the picture, row 1 the menu's lines, row 2 the top buttons, row 3 the end card
+const HIT_PICTURE: usize = 0;
+const HIT_MENU: usize = 1;
+const HIT_TOP: usize = 2;
+const HIT_CARD: usize = 3;
+
+pub struct VodScreen {
+    item: Item,
+    playlist: Vec<Item>,
+    start_at: Option<f64>,
+    started: bool,
+    fetch: Pending<Playback>,
+    playback: Option<Playback>,
+    access: Access,
+    subtitles: Subtitles,
+    streams: Vec<Stream>,
+    stream_ix: usize,
+    prepare: Pending<Prepared>,
+    from: Option<f64>,
+    again: bool,
+    start_at_s: f64,
+    sent: bool,
+    sent_at: u64,
+    running: bool,
+    stood_at: f64,
+    track: Option<Rc<SubtitleTrack>>,
+    tracks: HashMap<String, Rc<SubtitleTrack>>,
+    track_pending: Pending<(String, SubtitleTrack)>,
+    sub_text: String,
+    osd_until: u64,
+    osd_text: bool,
+    menu: Option<Menu>,
+    seek: SeekKeys,
+    was_paused: bool,
+    next: Option<Item>,
+    next_pending: Pending<Option<Item>>,
+    suggestion: Option<Item>,
+    suggest_pending: Pending<Vec<Item>>,
+    suggesting: bool,
+    countdown: Countdown,
+    ended_handled: bool,
+    problem: String,
+    retryable: bool,
+    reporter: Reporter,
+    report_jobs: Vec<Pending<()>>,
+    // What shows, for the redraw check
+    pos: f64,
+    dur: f64,
+    paused: bool,
+    ended: bool,
+    quality: String,
+    osd_visible: bool,
+    seen: String,
+}
+
+impl VodScreen {
+    /// item: the programme or episode; playlist: its season's episodes (empty for a film); from: a start position
+    /// asked for (None: where it was left)
+    pub fn new(item: Item, playlist: Vec<Item>, from: Option<f64>) -> VodScreen {
+        VodScreen {
+            item,
+            playlist,
+            start_at: from,
+            started: false,
+            fetch: Pending::none(),
+            playback: None,
+            access: Access::Off,
+            subtitles: Subtitles::Off,
+            streams: Vec::new(),
+            stream_ix: 0,
+            prepare: Pending::none(),
+            from: None,
+            again: false,
+            start_at_s: 0.0,
+            sent: false,
+            sent_at: 0,
+            running: false,
+            stood_at: 0.0,
+            track: None,
+            tracks: HashMap::new(),
+            track_pending: Pending::none(),
+            sub_text: String::new(),
+            osd_until: 0,
+            osd_text: false,
+            menu: None,
+            seek: SeekKeys::new(),
+            was_paused: false,
+            next: None,
+            next_pending: Pending::none(),
+            suggestion: None,
+            suggest_pending: Pending::none(),
+            suggesting: false,
+            countdown: Countdown::default(),
+            ended_handled: false,
+            problem: String::new(),
+            retryable: false,
+            reporter: Reporter::new(),
+            report_jobs: Vec::new(),
+            pos: 0.0,
+            dur: 0.0,
+            paused: false,
+            ended: false,
+            quality: String::new(),
+            osd_visible: true,
+            seen: String::new(),
+        }
+    }
+
+    // ---- starting
+
+    fn begin(&mut self, env: &mut Env, item: Item, from: Option<f64>, again: bool) {
+        if self.sent {
+            env.video.stop();
+        }
+        let id = item.id.clone();
+        self.next = playlist_next(&self.playlist, &id);
+        self.item = item;
+        self.from = from;
+        self.again = again;
+        self.sent = false;
+        self.stood_at = 0.0;
+        self.running = false;
+        self.was_paused = false;
+        self.playback = None;
+        self.streams.clear();
+        self.stream_ix = 0;
+        self.prepare = Pending::none();
+        self.track = None;
+        self.tracks.clear();
+        self.track_pending = Pending::none();
+        self.sub_text.clear();
+        self.problem.clear();
+        self.retryable = false;
+        self.suggestion = None;
+        self.suggest_pending = Pending::none();
+        self.suggesting = false;
+        self.countdown.stop();
+        self.ended_handled = false;
+        self.seek.cancel();
+        self.menu = None;
+        self.reporter.reset();
+        self.pos = 0.0;
+        self.dur = self.item.duration as f64;
+        self.show_osd(env, false);
+        eprintln!("bolli-desktop: vod {}: {}", self.item.id, self.item.title);
+        let fetch_id = id.clone();
+        self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &bolli_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
+        self.next_pending = env.jobs.run(move |net| catalog::get_next(net, &id));
+    }
+
+    fn on_playback(&mut self, env: &mut Env, pb: Playback) {
+        let choice = match choose(&pb, &playstate::wishes()) {
+            Ok(c) => c,
+            Err(f) => return self.fail(env, &f.message, f.retryable),
+        };
+        let saved = playstate::resume().get(&self.item.id);
+        let plan = plan_start(saved.as_ref(), self.item.duration as f64, self.from, self.again);
+        if let Some(t) = plan.toast {
+            env.toast(t);
+        }
+        self.start_at_s = plan.from_s;
+        self.access = choice.access;
+        self.streams = choice.streams;
+        self.stream_ix = 0;
+        self.playback = Some(pb);
+        self.show_subtitles(env, choice.subtitles);
+        self.start_stream(env);
+    }
+
+    fn start_stream(&mut self, env: &mut Env) {
+        let Some(stream) = self.streams.get(self.stream_ix).cloned() else {
+            return self.fail(env, playback::FAIL_PLAY, true);
+        };
+        let max = playstate::wishes().quality.max_height();
+        eprintln!("bolli-desktop: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
+        self.prepare = env.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
+    }
+
+    fn send_play(&mut self, env: &mut Env, url: String) {
+        if let Err(e) = env.video.play(&url, self.start_at_s) {
+            return self.fail(env, &e, false);
+        }
+        self.sent = true;
+        self.sent_at = env.mono_ms;
+        self.running = false;
+        self.ended_handled = false;
+    }
+
+    fn next_stream_or_fail(&mut self, env: &mut Env, why: Failure) {
+        if self.stream_ix + 1 < self.streams.len() {
+            self.stream_ix += 1;
+            self.start_stream(env);
+        } else {
+            self.fail(env, &why.message, why.retryable);
+        }
+    }
+
+    fn fail(&mut self, env: &mut Env, message: &str, retryable: bool) {
+        eprintln!("bolli-desktop: vod {}: {message}", self.item.id);
+        self.problem = message.to_string();
+        self.retryable = retryable;
+        self.countdown.stop();
+        self.menu = None;
+        if let Some(p) = env.video.p() {
+            p.pause();
+        }
+        self.show_osd(env, false);
+    }
+
+    fn retry_now(&mut self, env: &mut Env) {
+        if self.problem.is_empty() || !self.retryable {
+            return;
+        }
+        let here = if self.stood_at > 0.0 { Some(self.stood_at) } else { self.from };
+        let item = self.item.clone();
+        self.begin(env, item, here, true);
+    }
+
+    fn reload_at(&mut self, env: &mut Env, seconds: f64) {
+        self.start_at_s = seconds;
+        self.stream_ix = 0;
+        self.problem.clear();
+        self.retryable = false;
+        self.start_stream(env);
+    }
+
+    // ---- subtitles
+
+    fn show_subtitles(&mut self, env: &mut Env, choice: Subtitles) {
+        self.subtitles = choice;
+        self.track = None;
+        self.sub_text.clear();
+        self.track_pending = Pending::none();
+        let Some(file) = self.playback.as_ref().and_then(|p| subtitle_file(p, choice)) else { return };
+        let url = file.url.clone();
+        if let Some(t) = self.tracks.get(&url) {
+            self.track = Some(t.clone());
+            return;
+        }
+        self.track_pending = env.jobs.run(move |net| playback::load_track(net, &url).map(|t| (url.clone(), t)).map_err(|e| e.message));
+    }
+
+    // ---- the bar, the menu
+
+    fn show_osd(&mut self, env: &Env, with_text: bool) {
+        self.osd_until = env.mono_ms + OSD_MS;
+        self.osd_text = with_text;
+    }
+
+    fn stays(&self) -> bool {
+        self.paused || self.ended || self.seek.pending().is_some() || self.countdown.active() || self.suggesting || !self.problem.is_empty() || self.menu.is_some()
+    }
+
+    fn osd_shown(&self, now: u64) -> bool {
+        now < self.osd_until || self.stays()
+    }
+
+    fn open_menu(&mut self, env: &mut Env) {
+        self.hide_end_card();
+        let mut lines = vec![MenuLine { label: "Undertekster".into(), id: MenuId::Heading, checked: false }];
+        let sub_options = self.playback.as_ref().map(playback::subtitle_options).unwrap_or_else(|| vec![Subtitles::Off]);
+        for c in sub_options {
+            lines.push(MenuLine { label: c.label().into(), id: MenuId::Subtitles(c), checked: c == self.subtitles });
+        }
+        let access_options = self.playback.as_ref().map(playback::access_options).unwrap_or_default();
+        if access_options.len() > 1 {
+            lines.push(MenuLine { label: "Tilgængelighed".into(), id: MenuId::Heading, checked: false });
+            for c in access_options {
+                lines.push(MenuLine { label: c.label().into(), id: MenuId::Access(c), checked: c == self.access });
+            }
+        }
+        lines.push(MenuLine { label: "Afspilning".into(), id: MenuId::Heading, checked: false });
+        lines.push(MenuLine { label: "Start forfra".into(), id: MenuId::Restart, checked: false });
+        if let Some(next) = &self.next {
+            lines.push(MenuLine { label: format!("{}: {}", vod::next_label(&next.kind), next.title), id: MenuId::Next, checked: false });
+        }
+        if !self.item.path.is_empty() {
+            lines.push(MenuLine { label: "Gå til programsiden".into(), id: MenuId::Page, checked: false });
+        }
+        let focus = lines.iter().position(|l| l.checked).or_else(|| lines.iter().position(|l| l.id != MenuId::Heading)).unwrap_or(0);
+        self.menu = Some(Menu { lines, focus });
+        self.show_osd(env, false);
+    }
+
+    /// A menu line picked; true closes the menu (a group's options leave it open, the check mark moves)
+    fn pick(&mut self, env: &mut Env, id: MenuId) -> bool {
+        match id {
+            MenuId::Heading => false,
+            MenuId::Subtitles(c) => {
+                playstate::change_wishes(|w| w.wish_subtitles(c));
+                if c != self.subtitles {
+                    self.show_subtitles(env, c);
+                }
+                let now = self.subtitles;
+                if let Some(m) = &mut self.menu {
+                    for l in &mut m.lines {
+                        if let MenuId::Subtitles(x) = l.id {
+                            l.checked = x == now;
+                        }
+                    }
+                }
+                false
+            }
+            MenuId::Access(c) => {
+                playstate::change_wishes(|w| w.wish_access(c));
+                if c != self.access {
+                    self.access = c;
+                    if let Some(pb) = &self.playback {
+                        self.streams = streams(version_for(pb, c), false);
+                    }
+                    let at = if self.sent { self.pos } else { self.start_at_s };
+                    self.reload_at(env, at);
+                }
+                let now = self.access;
+                if let Some(m) = &mut self.menu {
+                    for l in &mut m.lines {
+                        if let MenuId::Access(x) = l.id {
+                            l.checked = x == now;
+                        }
+                    }
+                }
+                false
+            }
+            MenuId::Restart => {
+                if !self.problem.is_empty() || !self.running {
+                    let item = self.item.clone();
+                    self.begin(env, item, Some(0.0), true);
+                } else if let Some(p) = env.video.p() {
+                    p.seek(0.0);
+                    p.play();
+                    self.ended_handled = false;
+                }
+                true
+            }
+            MenuId::Next => {
+                self.play_next(env);
+                true
+            }
+            MenuId::Page => {
+                self.leave_for(env, self.item.clone());
+                true
+            }
+        }
+    }
+
+    /// The title's own page, or a suggestion's: this screen goes and the app opens it
+    fn leave_for(&mut self, env: &mut Env, item: Item) {
+        env.act(Action::Back);
+        env.act(Action::Open(item));
+    }
+
+    // ---- the end
+
+    fn on_ended(&mut self, env: &mut Env) {
+        let end = (self.pos.max(self.dur) * 1000.0) as u64;
+        self.report(env, end, true);
+        self.menu = None;
+        if self.next.is_some() {
+            self.countdown.start(env.mono_ms);
+        } else {
+            self.suggesting = self.suggestion.is_some();
+        }
+        self.show_osd(env, false);
+    }
+
+    fn hide_end_card(&mut self) {
+        self.countdown.stop();
+        self.suggesting = false;
+    }
+
+    fn play_next(&mut self, env: &mut Env) {
+        self.hide_end_card();
+        if let Some(next) = self.next.clone() {
+            // The position of this one first
+            if self.sent && self.running {
+                let at = (self.pos * 1000.0) as u64;
+                self.report(env, at, self.ended);
+            }
+            self.begin(env, next, None, false);
+        }
+    }
+
+    // ---- remembering where the title stood
+
+    fn report(&mut self, env: &mut Env, position_ms: u64, ended: bool) {
+        let duration = self.dur;
+        if ended {
+            playstate::resume().put(&self.item.id, playstate::watched_after(position_ms as f64 / 1000.0, duration, true));
+        }
+        if let Some(secs) = self.reporter.report(position_ms) {
+            self.save(env, secs, duration, ended);
+        }
+    }
+
+    fn save(&mut self, env: &mut Env, secs: u64, duration: f64, ended: bool) {
+        playstate::resume().put(&self.item.id, playstate::watched_after(secs as f64, duration, ended));
+        let id = self.item.id.clone();
+        self.report_jobs.push(env.jobs.run(move |net| playstate::report_to_dr(net, &id, secs)));
+    }
+
+    // ---- keys and clicks
+
+    fn toggle(&mut self, env: &mut Env) {
+        if !self.problem.is_empty() {
+            self.retry_now(env);
+        } else if self.countdown.active() {
+            self.play_next(env);
+        } else if self.suggesting {
+            if let Some(s) = self.suggestion.clone() {
+                self.leave_for(env, s);
+            }
+        } else if self.paused || self.ended {
+            if let Some(p) = env.video.p() {
+                if self.ended {
+                    p.seek(0.0);
+                }
+                p.play();
+            }
+            self.hide_end_card();
+            self.show_osd(env, false);
+        } else if self.sent {
+            if let Some(p) = env.video.p() {
+                p.pause();
+            }
+            let at = (self.pos * 1000.0) as u64;
+            self.report(env, at, false);
+            self.show_osd(env, false);
+        }
+    }
+
+    fn seek_key(&mut self, env: &mut Env, direction: i32) {
+        self.hide_end_card();
+        let current = if self.sent { self.pos } else { self.start_at_s };
+        let target = self.seek.press(env.mono_ms, direction, current, self.dur);
+        self.show_osd(env, false);
+        self.seek_to_s(env, target);
+    }
+
+    fn seek_to_s(&mut self, env: &mut Env, target: f64) {
+        if self.sent {
+            let ended = self.ended;
+            if let Some(p) = env.video.p() {
+                p.seek(target);
+                if ended {
+                    p.play();
+                }
+            }
+            self.pos = target;
+        } else {
+            self.start_at_s = target;
+        }
+    }
+
+    fn menu_key(&mut self, key: Key, env: &mut Env) {
+        let Some(m) = &mut self.menu else { return };
+        match key {
+            Key::Up => m.step(-1),
+            Key::Down => m.step(1),
+            Key::Enter | Key::Space => {
+                let id = m.lines.get(m.focus).map(|l| l.id);
+                if let Some(id) = id
+                    && self.pick(env, id)
+                {
+                    self.menu = None;
+                }
+            }
+            Key::Back | Key::Delete | Key::Left => self.menu = None,
+            Key::Right => {}
+        }
+        self.show_osd(env, false);
+    }
+
+    // ---- drawing
+
+    fn render_menu(&self, ui: &mut Ui) -> Option<AnyElement> {
+        let m = self.menu.as_ref()?;
+        let lines: Vec<AnyElement> = m
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| {
+                if l.id == MenuId::Heading {
+                    return div().pt(px(12.0)).pb(px(4.0)).px(px(18.0)).text_size(px(14.0)).font_weight(FontWeight::BOLD).text_color(theme::white(0.5)).child(l.label.to_uppercase()).into_any_element();
+                }
+                let lit = i == m.focus;
+                ui.hit(format!("pm-{i}"), HIT_MENU, i)
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .px(px(18.0))
+                    .h(px(38.0))
+                    .rounded(px(10.0))
+                    .text_size(px(18.0))
+                    .when(lit, |d| d.bg(theme::white(1.0)).text_color(theme::black(1.0)))
+                    .hover(|d| d.bg(theme::white(0.2)))
+                    .child(div().flex_none().w(px(18.0)).child(if l.checked { "✓" } else { "" }))
+                    .child(l.label.clone())
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .id("vod-menu-panel")
+                .occlude()
+                .absolute()
+                .right(theme::PAD)
+                .bottom(px(150.0))
+                .w(px(380.0))
+                .p(px(10.0))
+                .rounded(px(18.0))
+                .bg(theme::panel())
+                .flex()
+                .flex_col()
+                .children(lines)
+                .into_any_element(),
+        )
+    }
+
+    fn render_end_card(&self, ui: &mut Ui) -> Option<AnyElement> {
+        if !(self.countdown.active() || self.suggesting) {
+            return None;
+        }
+        let after = if self.next.is_some() { self.next.as_ref() } else { self.suggestion.as_ref() }?;
+        let label = match (self.countdown.left, &self.next) {
+            (Some(left), Some(n)) => vod::countdown_line(&n.kind, left),
+            _ => "Du vil måske også kunne lide".to_string(),
+        };
+        let (w, h) = (380.0, 214.0);
+        let src = if after.images.tile.is_empty() { &after.images.wallpaper } else { &after.images.tile };
+        let picture = ui.image(&catalog::image_url(src, (w * 2.0) as i32, (h * 2.0) as i32, None));
+        Some(
+            ui.hit("endcard", HIT_CARD, 0)
+                .occlude()
+                .absolute()
+                .right(theme::PAD)
+                .bottom(px(170.0))
+                .w(px(w + 24.0))
+                .p(px(12.0))
+                .rounded(px(24.0))
+                .bg(theme::panel())
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(div().w(px(w)).h(px(h)).rounded(px(14.0)).overflow_hidden().bg(theme::tile_bg()).when_some(picture, |d, p| d.child(img(p).size_full().object_fit(ObjectFit::Cover))))
+                .child(div().px(px(8.0)).text_size(px(16.0)).text_color(theme::white(0.6)).child(label))
+                .child(div().px(px(8.0)).pb(px(4.0)).text_size(px(22.0)).font_weight(FontWeight::BOLD).truncate().child(after.title.clone()))
+                .into_any_element(),
+        )
+    }
+}
+
+impl Screen for VodScreen {
+    fn path(&self) -> Option<&str> {
+        None
+    }
+
+    fn show(&mut self, env: &mut Env) {
+        if !self.started {
+            self.started = true;
+            let item = self.item.clone();
+            self.begin(env, item, self.start_at, false);
+        }
+    }
+
+    /// Leaving: the position is kept and the video stops
+    fn hide(&mut self, env: &mut Env) {
+        if self.sent && self.running {
+            let at = (self.pos * 1000.0) as u64;
+            self.report(env, at, self.ended);
+        }
+        env.video.stop();
+        self.sent = false;
+        self.running = false;
+        self.menu = None;
+        self.started = false;
+        playstate::player_closed();
+    }
+
+    fn update(&mut self, env: &mut Env) -> bool {
+        let now = env.mono_ms;
+        match self.fetch.poll() {
+            Some(Ok(pb)) => self.on_playback(env, pb),
+            Some(Err(e)) => {
+                eprintln!("bolli-desktop: vod {}: videos: {e}", self.item.id);
+                self.fail(env, playback::FAIL_FETCH, true);
+            }
+            None => {}
+        }
+        match self.prepare.poll() {
+            Some(Ok(Prepared::Play(url))) => self.send_play(env, url),
+            Some(Ok(Prepared::Failed(f))) => self.next_stream_or_fail(env, f),
+            Some(Err(e)) => {
+                eprintln!("bolli-desktop: vod {}: prepare: {e}", self.item.id);
+                self.next_stream_or_fail(env, Failure::play());
+            }
+            None => {}
+        }
+        if let Some(Ok((url, t))) = self.track_pending.poll() {
+            let t = Rc::new(t);
+            self.tracks.insert(url.clone(), t.clone());
+            if self.playback.as_ref().and_then(|p| subtitle_file(p, self.subtitles)).is_some_and(|f| f.url == url) {
+                self.track = Some(t);
+            }
+        }
+        if let Some(r) = self.next_pending.poll() {
+            match r {
+                Ok(Some(n)) => self.next = Some(n),
+                _ => {
+                    if self.next.is_none() {
+                        let id = self.item.id.clone();
+                        self.suggest_pending = env.jobs.run(move |net| catalog::get_related(net, &id));
+                    }
+                }
+            }
+        }
+        if let Some(Ok(list)) = self.suggest_pending.poll() {
+            self.suggestion = list.into_iter().next();
+        }
+        self.report_jobs.retain_mut(|p| p.poll().is_none() && p.waiting());
+
+        if self.sent && self.problem.is_empty() {
+            let state = env.video.state();
+            let gated = now.saturating_sub(self.sent_at) >= GATE_MS;
+            if let Some(p) = env.video.position() {
+                self.pos = p;
+            }
+            if let Some(d) = env.video.duration().filter(|d| *d > 0.0) {
+                self.dur = d;
+            }
+            if let Some(stats) = env.video.player.as_ref().map(|p| p.stats()) {
+                self.quality = stats.height.map(|h| format!("{h}p")).unwrap_or_default();
+            }
+            if state == PlayState::Failed && gated {
+                self.next_stream_or_fail(env, Failure::play());
+            } else {
+                if matches!(state, PlayState::Playing | PlayState::Paused | PlayState::Ended) && !self.running && (self.pos > 0.0 || state == PlayState::Playing) {
+                    self.running = true;
+                    self.show_osd(env, false);
+                }
+                if self.pos > 0.0 {
+                    self.stood_at = self.pos;
+                }
+                self.ended = state == PlayState::Ended && gated;
+                if self.ended && !self.ended_handled {
+                    self.ended_handled = true;
+                    self.on_ended(env);
+                } else if !self.ended {
+                    self.ended_handled = false;
+                }
+                self.paused = state == PlayState::Paused && self.running;
+                if self.paused != self.was_paused {
+                    self.was_paused = self.paused;
+                    if self.paused {
+                        let at = (self.pos * 1000.0) as u64;
+                        self.report(env, at, false);
+                    }
+                    self.show_osd(env, false);
+                }
+                if self.running && !self.paused && !self.ended
+                    && let Some(secs) = self.reporter.tick(now, (self.pos * 1000.0) as u64)
+                {
+                    let duration = self.dur;
+                    self.save(env, secs, duration, false);
+                }
+            }
+        }
+        let _ = self.seek.settle(now);
+        if let Count::Play = self.countdown.tick(now) {
+            self.play_next(env);
+        }
+        let text = if self.running { self.track.as_ref().and_then(|t| t.text_at(self.pos)).unwrap_or("").to_string() } else { String::new() };
+        self.sub_text = text;
+        self.osd_visible = self.osd_shown(now);
+        let sig = format!(
+            "{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}",
+            self.osd_shown(now),
+            self.sub_text,
+            self.pos,
+            self.dur,
+            self.paused,
+            self.ended,
+            self.running,
+            self.countdown.left,
+            self.suggesting,
+            self.problem,
+            self.quality,
+            self.menu.as_ref().map(|m| m.focus).unwrap_or(999),
+            self.seek.pending().map(|s| s as i64)
+        );
+        let changed = sig != self.seen;
+        self.seen = sig;
+        changed
+    }
+
+    fn key(&mut self, key: Key, env: &mut Env) -> bool {
+        if self.menu.is_some() {
+            self.menu_key(key, env);
+            return true;
+        }
+        match key {
+            Key::Enter | Key::Space => self.toggle(env),
+            Key::Left => self.seek_key(env, -1),
+            Key::Right => self.seek_key(env, 1),
+            Key::Up => {
+                let with_text = env.mono_ms < self.osd_until;
+                self.show_osd(env, with_text);
+            }
+            Key::Down => self.open_menu(env),
+            // Back: the app pops the screen (hide reports the position)
+            Key::Back | Key::Delete => return false,
+        }
+        true
+    }
+
+    fn click(&mut self, row: usize, col: usize, double: bool, env: &mut Env) {
+        match row {
+            HIT_PICTURE if !double => {
+                if self.menu.is_some() {
+                    self.menu = None;
+                } else {
+                    self.toggle(env);
+                }
+            }
+            HIT_MENU => {
+                if let Some(m) = &mut self.menu {
+                    m.focus = col;
+                }
+                self.menu_key(Key::Enter, env);
+            }
+            HIT_TOP if col == 0 => env.act(Action::Back),
+            HIT_TOP if col == 1 => {
+                if self.menu.is_some() {
+                    self.menu = None;
+                } else {
+                    self.open_menu(env);
+                }
+            }
+            HIT_CARD => self.toggle(env),
+            _ => {}
+        }
+        self.show_osd(env, false);
+    }
+
+    fn hover(&mut self, row: usize, col: usize, _env: &mut Env) -> bool {
+        if row == HIT_MENU
+            && let Some(m) = &mut self.menu
+            && m.focus != col
+        {
+            m.focus = col;
+            return true;
+        }
+        false
+    }
+
+    fn mouse_moved(&mut self, env: &mut Env) -> bool {
+        let was = self.osd_visible;
+        self.osd_until = env.mono_ms + OSD_MS;
+        self.osd_visible = true;
+        !was
+    }
+
+    fn seek_share(&mut self, share: f32, env: &mut Env) {
+        if self.dur > 0.0 {
+            let target = (share.clamp(0.0, 1.0) as f64 * self.dur).min(self.dur - 1.0).max(0.0);
+            self.hide_end_card();
+            self.seek_to_s(env, target);
+            self.show_osd(env, false);
+        }
+    }
+
+    fn video_rect(&self, vw: f32, vh: f32) -> Option<VideoRect> {
+        Some(VideoRect { x: 0.0, y: 0.0, w: vw, h: vh })
+    }
+
+    fn full_screen(&self) -> bool {
+        true
+    }
+
+    fn tick_ms(&self) -> u64 {
+        // Subtitles want the position often; a paused or failed title little
+        if self.problem.is_empty() && !self.paused { 100 } else { 500 }
+    }
+
+    fn render(&mut self, ui: &mut Ui) -> AnyElement {
+        // No background: the video under the window shows through
+        let shown = self.osd_visible || self.stays();
+        let pos = self.seek.pending().unwrap_or(self.pos);
+        let (time, share) = vod::time_line((pos * 1000.0) as u64, (self.dur * 1000.0) as u64);
+        let marker = self.seek.pending().map(|s| if self.dur > 0.0 { (s / self.dur).min(1.0) as f32 } else { 0.0 });
+        let line = if !self.problem.is_empty() || self.running {
+            keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused).to_string()
+        } else {
+            "Henter …".to_string()
+        };
+        let bar_w = ui.vw - 2.0 * theme::PAD_F;
+        let mut root = div().size_full().relative().child(ui.hit("picture", HIT_PICTURE, 0).absolute().inset_0());
+        if let Some(card) = self.render_end_card(ui) {
+            root = root.child(card);
+        }
+        if shown {
+            let back = ui.hit("vod-back", HIT_TOP, 0).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("‹ Tilbage");
+            let menu = ui.hit("vod-menu", HIT_TOP, 1).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("Menu");
+            root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(menu));
+            let seek_bar = div()
+                .id("seekbar")
+                .relative()
+                .w(px(bar_w))
+                .h(px(18.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .on_mouse_down(
+                    MouseButton::Left,
+                    ui.cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
+                        let share = (f32::from(ev.position.x) - theme::PAD_F) / bar_w;
+                        app.seek_share(share, cx);
+                    }),
+                )
+                .child(ui::bar(share as f32, px(bar_w), px(6.0)))
+                .when_some(marker, |d, m| d.child(div().absolute().top(px(1.0)).left(px(m * bar_w - 2.0)).w(px(4.0)).h(px(16.0)).rounded(px(2.0)).bg(theme::white(1.0))));
+            let mut bottom = div()
+                .id("vod-osd")
+                .occlude()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .px(theme::PAD)
+                .pt(px(60.0))
+                .pb(px(28.0))
+                .bg(linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.85), 0.5)))
+                .flex()
+                .flex_col()
+                .gap(px(10.0));
+            if !self.item.subtitle.is_empty() {
+                bottom = bottom.child(div().text_size(px(16.0)).text_color(theme::white(0.65)).child(self.item.subtitle.clone()));
+            }
+            bottom = bottom.child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).truncate().child(self.item.title.clone()));
+            if self.osd_text && !self.item.description.is_empty() {
+                bottom = bottom.child(div().w(px(bar_w.min(900.0))).text_size(px(17.0)).text_color(theme::white(0.85)).line_clamp(4).child(self.item.description.clone()));
+            }
+            if !self.problem.is_empty() {
+                bottom = bottom.child(div().text_size(px(20.0)).font_weight(FontWeight::SEMIBOLD).text_color(theme::c(0xff, 0x8a, 0x80, 1.0)).child(self.problem.clone()));
+            }
+            bottom = bottom.child(seek_bar).child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(16.0))
+                    .text_size(px(16.0))
+                    .text_color(theme::white(0.75))
+                    .child(time)
+                    .when(!self.quality.is_empty(), |d| d.child(div().px(px(6.0)).rounded(px(4.0)).border_1().border_color(theme::white(0.5)).text_size(px(13.0)).child(self.quality.clone())))
+                    .child(div().flex_1())
+                    .child(line),
+            );
+            root = root.child(bottom);
+        }
+        // Subtitles (over the bar's shade): each line on a dark box, raised above the bar while it shows
+        if !self.sub_text.is_empty() {
+            let lines: Vec<AnyElement> = self
+                .sub_text
+                .lines()
+                .map(|l| div().px(px(12.0)).py(px(2.0)).rounded(px(6.0)).bg(theme::black(0.72)).text_size(theme::SUBTITLE).line_height(px(46.0)).font_weight(FontWeight::SEMIBOLD).child(l.to_string()).into_any_element())
+                .collect();
+            root = root.child(div().absolute().left(px(120.0)).right(px(120.0)).bottom(px(if shown { 170.0 } else { 60.0 })).flex().flex_col().items_center().gap(px(4.0)).children(lines));
+        }
+        if let Some(m) = self.render_menu(ui) {
+            root = root.child(m);
+        }
+        root.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Count, Countdown, Menu, MenuId, MenuLine, keys_line, plan_start, playlist_next};
+    use bolli_core::api::catalog::Item;
+    use bolli_core::vod::Watched;
+
+    #[test]
+    fn start_plan_resumes_past_30_s_and_not_near_the_end() {
+        let w = Watched { position: 600.0, is_fully_watched: false };
+        let p = plan_start(Some(&w), 3000.0, None, false);
+        assert_eq!(p.from_s, 600.0);
+        assert!(p.toast.unwrap().starts_with("Fortsætter fra 10:00"));
+        assert_eq!(plan_start(Some(&Watched { position: 10.0, is_fully_watched: false }), 3000.0, None, false).from_s, 0.0);
+        assert_eq!(plan_start(Some(&Watched { position: 2990.0, is_fully_watched: false }), 3000.0, None, false).from_s, 0.0);
+        // A retry starts exactly where it stood, without the toast
+        assert_eq!(plan_start(None, 3000.0, Some(12.0), true), super::StartPlan { from_s: 12.0, toast: None });
+        // Start forfra
+        assert_eq!(plan_start(Some(&w), 3000.0, Some(0.0), true).from_s, 0.0);
+    }
+
+    #[test]
+    fn countdown_runs_ten_seconds_then_plays() {
+        let mut c = Countdown::default();
+        c.start(0);
+        assert_eq!(c.tick(500), Count::None);
+        assert_eq!(c.tick(1000), Count::Show(9));
+        let mut last = Count::None;
+        for s in 2..=10 {
+            last = c.tick(s * 1000);
+        }
+        assert_eq!(last, Count::Play);
+        assert!(!c.active());
+    }
+
+    #[test]
+    fn next_in_the_season_and_key_lines() {
+        let list: Vec<Item> = ["a", "b"].iter().map(|id| Item { id: id.to_string(), ..Default::default() }).collect();
+        assert_eq!(playlist_next(&list, "a").map(|i| i.id), Some("b".to_string()));
+        assert_eq!(playlist_next(&list, "b"), None);
+        assert_eq!(keys_line(Some(true), false, false, false, false), "Enter: prøv igen  ·  Esc: tilbage");
+        assert_eq!(keys_line(None, true, false, false, false), "Enter: afspil nu  ·  Esc: stop");
+        assert!(keys_line(None, false, false, false, true).starts_with("Pause"));
+    }
+
+    #[test]
+    fn menu_steps_over_headings() {
+        let line = |id| MenuLine { label: String::new(), id, checked: false };
+        let mut m = Menu { lines: vec![line(MenuId::Heading), line(MenuId::Restart), line(MenuId::Heading), line(MenuId::Page)], focus: 1 };
+        m.step(1);
+        assert_eq!(m.focus, 3);
+        m.step(1);
+        assert_eq!(m.focus, 3);
+        m.step(-1);
+        assert_eq!(m.focus, 1);
+        m.step(-1);
+        assert_eq!(m.focus, 1);
+    }
+}
