@@ -28,7 +28,7 @@ use wayland_client::protocol::{
 };
 use wayland_client::{Connection, Dispatch, EventQueue, Proxy, QueueHandle, delegate_noop};
 
-use super::{PlayState, Player, PlayerEvent, StateTracker, Stats, VideoRect};
+use super::{PlayState, Player, PlayerEvent, Seek, StateTracker, Stats, VideoRect};
 
 #[link(name = "gstwayland-1.0")]
 unsafe extern "C" {
@@ -229,9 +229,13 @@ impl Player for GstPlayer {
         }
     }
 
-    fn seek(&mut self, to: f64) {
+    fn seek(&mut self, to: f64, how: Seek) {
         if let Some(p) = &self.pipeline {
-            let _ = p.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64));
+            let flags = match how {
+                Seek::Fast => gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
+                Seek::Exact => gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE,
+            };
+            let _ = p.seek_simple(flags, gst::ClockTime::from_nseconds((to.max(0.0) * 1e9) as u64));
         }
     }
 

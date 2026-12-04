@@ -3,6 +3,7 @@
 
 mod app;
 mod cli;
+mod media;
 mod nav;
 mod player;
 mod screens;

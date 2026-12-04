@@ -17,6 +17,7 @@ use bolli_core::jobs::{Jobs, Pending};
 use bolli_core::live::state::LiveState;
 use gpui_kit::AnyElement;
 
+use crate::media::{NowPlaying, Remote};
 use crate::nav::Key;
 use crate::player::{PlayState, Player, VideoRect};
 use crate::ui::Ui;
@@ -243,6 +244,14 @@ pub trait Screen {
     }
     /// The app's login changed or a title was watched: rows of the user's lists fetch again
     fn refresh_personal(&mut self) {}
+    /// A command from the system's media controls (media keys, AirPods, Control Center); false: not used
+    fn remote(&mut self, _cmd: Remote, _env: &mut Env) -> bool {
+        false
+    }
+    /// What plays, for the system's Now Playing (None: nothing; it is cleared)
+    fn now_playing(&self, _live: &Live, _now_ms: i64) -> Option<NowPlaying> {
+        None
+    }
 }
 
 /// A row of a page: its items load on a worker when it comes near

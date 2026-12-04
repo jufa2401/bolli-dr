@@ -11,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{Action, Env, Live, Screen};
+use crate::media::{NowPlaying, Remote};
 use crate::nav::{GridFocus, Key, Move};
 use crate::player::{PlayState, VideoRect};
 use crate::theme;
@@ -25,6 +26,28 @@ pub fn stream_url(c: &Channel) -> String {
     let wishes = playstate::live_wishes();
     let variant = liveplay::variant_for(c, &wishes);
     liveplay::stream_for(c, variant, wishes.quality_height).url().to_string()
+}
+
+/// A channel's Now Playing: the programme on now, the channel, the programme's picture (else the channel's logo)
+pub fn live_now_playing(live: &Live, index: usize, now_ms: i64, playing: bool) -> NowPlaying {
+    let c = live.state.channels.get(index).cloned().unwrap_or_default();
+    let nn = live.state.now_next(&c, now_ms);
+    let (title, artwork_url) = match nn.now {
+        Some(p) if !p.image.is_empty() => (p.title.clone(), schedules::image_url(&p.image, 640, 360, schedules::ImageFormat::Jpg)),
+        Some(p) => (p.title.clone(), schedules::logo_url(&c, 256)),
+        None => (if c.off_air.is_empty() { c.title.clone() } else { c.off_air.clone() }, schedules::logo_url(&c, 256)),
+    };
+    NowPlaying {
+        title,
+        programme: c.title.clone(),
+        artwork_url,
+        elapsed: 0.0,
+        duration: None,
+        playing,
+        live: true,
+        can_skip: false,
+        has_next: zap_target(live, index, 1, now_ms).is_some_and(|i| i != index),
+    }
 }
 
 /// The channel `step` away from `from` that is on air (the TV's CH+/CH−), wrapping
@@ -341,6 +364,37 @@ impl Screen for LivePlayerScreen {
         mono_ms < self.info_until || !self.problem.is_empty()
     }
 
+    fn remote(&mut self, cmd: Remote, env: &mut Env) -> bool {
+        let paused = env.video.state() == PlayState::Paused;
+        match cmd {
+            Remote::Play | Remote::Pause | Remote::Toggle => {
+                let play = match cmd {
+                    Remote::Play => true,
+                    Remote::Pause => false,
+                    _ => paused,
+                };
+                if let Some(p) = env.video.p() {
+                    if play { p.play() } else { p.pause() }
+                }
+            }
+            // Next track: the next channel on air
+            Remote::NextTrack => match zap_target(env.live, self.index, 1, env.now_ms) {
+                Some(i) => self.tune(env, i),
+                None => return false,
+            },
+            Remote::SkipForward(_) | Remote::SkipBackward(_) => return false,
+        }
+        self.info_until = env.mono_ms + INFO_MS;
+        true
+    }
+
+    fn now_playing(&self, live: &Live, now_ms: i64) -> Option<NowPlaying> {
+        if !self.problem.is_empty() {
+            return None;
+        }
+        Some(live_now_playing(live, self.index, now_ms, self.state != PlayState::Paused))
+    }
+
     fn mouse_moved(&mut self, env: &mut Env) -> bool {
         let was = env.mono_ms < self.info_until;
         self.info_until = env.mono_ms + INFO_MS;
@@ -428,7 +482,7 @@ impl Screen for LivePlayerScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{preview_box, zap_target};
+    use super::{live_now_playing, preview_box, zap_target};
     use crate::screens::Live;
     use bolli_core::api::schedules::tests::{iso, sample_channels, sample_schedules};
     use bolli_core::live::state::LiveState;
@@ -442,6 +496,19 @@ mod tests {
         assert_eq!(zap_target(&live, 1, 1, now), Some(0));
         assert_eq!(zap_target(&live, 0, -1, now), Some(1));
         assert_eq!(zap_target(&Live::default(), 0, 1, now), None);
+    }
+
+    #[test]
+    fn now_playing_is_the_programme_on_the_channel_live() {
+        let live = Live { state: LiveState::with(sample_channels(), sample_schedules()), ..Default::default() };
+        let np = live_now_playing(&live, 0, iso("2026-12-03T10:30:00Z"), true);
+        assert_eq!((np.title.as_str(), np.programme.as_str(), np.artwork_url.as_str()), ("Sporløs UK", "DR1", "https://x.example/b.jpg"));
+        assert!(np.live && np.playing && !np.can_skip && np.duration.is_none());
+        assert!(np.has_next, "DR2 is on air");
+        // Nothing on: the channel's name and logo
+        let off = live_now_playing(&live, 0, iso("2026-12-03T23:30:00Z"), false);
+        assert_eq!(off.title, "DR1");
+        assert!(off.artwork_url.contains("ResizeImage") && !off.playing);
     }
 
     #[test]

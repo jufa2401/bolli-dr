@@ -22,6 +22,15 @@ pub enum PlayState {
     Failed,
 }
 
+/// How exactly a seek lands
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seek {
+    /// At the nearest keyframe before the time (quick: held arrow keys)
+    Fast,
+    /// At the time itself (the resume position, a click on the bar, the presses' final target)
+    Exact,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerEvent {
     State(PlayState),
@@ -84,18 +93,18 @@ impl Stats {
 pub trait Player {
     /// Start playing an HLS address
     fn load(&mut self, url: &str) -> Result<(), String>;
-    /// Start playing at `start` seconds (an on-demand title's resume position). A backend that cannot seek before
-    /// the stream is ready seeks right after loading.
+    /// Start playing at exactly `start` seconds (an on-demand title's resume position). A backend that cannot seek
+    /// before the stream is ready seeks right after loading.
     fn load_at(&mut self, url: &str, start: f64) -> Result<(), String> {
         self.load(url)?;
         if start > 0.0 {
-            self.seek(start);
+            self.seek(start, Seek::Exact);
         }
         Ok(())
     }
     fn play(&mut self);
     fn pause(&mut self);
-    fn seek(&mut self, seconds: f64);
+    fn seek(&mut self, seconds: f64, how: Seek);
     /// Seconds from the start (for live: of the seekable window)
     fn position(&self) -> Option<f64>;
     /// None for live streams

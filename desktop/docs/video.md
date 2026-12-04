@@ -24,6 +24,12 @@ frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
   preview box on the Live screen. Where GPUI paints nothing outside the video, the window is black, not see-through.
 - On demand starts at the resume position: `Player::load_at(url, start)`; AVPlayer waits for the item to be
   `ReadyToPlay`, seeks, then plays (no frame from 0 first).
+- Seeks are exact where the user asked for a time: `Player::seek(s, Seek::Exact)` is
+  `seekToTime:toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero` (GStreamer: `ACCURATE`) for the resume
+  position, a click on the bar, the skip buttons, Start forfra and the arrow presses' final target. While arrow
+  presses come, each goes with `Seek::Fast` (plain `seekToTime:`, the keyframe before; GStreamer `KEY_UNIT`). Before,
+  a resume at 1:47 started at 1:42; measured on the mini (626929): resume 108 s → playing at 108.05 s, clicks on the
+  bar 533.17 s → 533.2 s and 1000.85 s → 1000.8 s (paused, `--stats`).
 - Wayland: `waylandsink` embeds by creating a subsurface of the surface it is given, and Wayland stacks a new
   subsurface *above* its parent, which would cover the UI. So the app creates its own subsurface first, on
   GPUI's `wl_display` (wayland-backend `client_system`, `Backend::from_foreign_display`): it calls `place_below`

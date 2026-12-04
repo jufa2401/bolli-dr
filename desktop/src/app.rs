@@ -22,6 +22,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use crate::cli::Options;
+use crate::media::{self, MediaSession};
 use crate::nav::{Key, Section};
 use crate::player;
 use crate::screens::account::AccountScreen;
@@ -97,6 +98,8 @@ pub struct BolliApp {
     last_mouse: Option<(f32, f32)>,
     /// The pointer is hidden over a full-screen player whose bar has gone (shown again by the next real move)
     cursor_hidden: bool,
+    /// The system's media keys and Now Playing
+    media: MediaSession,
     _tasks: Vec<Task<()>>,
 }
 
@@ -141,7 +144,8 @@ impl BolliApp {
             jobs,
             video: Video::default(),
             live: Live::default(),
-            images: Images::start(6, wake),
+            images: Images::start(6, wake.clone()),
+            media: MediaSession::start(wake),
             section,
             roots: Section::ALL.iter().map(|_| None).collect(),
             stack: Vec::new(),
@@ -408,7 +412,7 @@ impl BolliApp {
         }
         if let Some(p) = self.video.player.as_mut() {
             for ev in p.poll_events() {
-                eprintln!("bolli-desktop: player {ev:?} at {:.1}s", self.started.elapsed().as_secs_f32());
+                eprintln!("bolli-desktop: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
             }
         }
         changed |= self.images.drain();
@@ -433,6 +437,15 @@ impl BolliApp {
         if self.login_ended.swap(false, Ordering::SeqCst) {
             self.show_toast(text::ENDED);
         }
+        // The media keys, AirPods, Control Center: to the screen in front
+        for cmd in media::drain() {
+            let (used, more) = self.with_top(|s, env| s.remote(cmd, env));
+            if used != Some(true) {
+                eprintln!("bolli-desktop: remote command {cmd:?}: nothing to do here");
+            }
+            changed = true;
+            actions.extend(more);
+        }
         let (r, more) = self.with_top(|s, env| s.update(env));
         changed |= r.unwrap_or(false);
         actions.extend(more);
@@ -454,6 +467,8 @@ impl BolliApp {
         if !actions.is_empty() {
             self.act(actions, window, cx);
         }
+        let now_playing = if self.video.url.is_some() { self.top().and_then(|s| s.now_playing(&self.live, danish_time::now_ms())) } else { None };
+        self.media.update(now_playing, self.mono(), &self.jobs);
         let mono = self.mono();
         if self.opts.stats && mono.saturating_sub(self.last_stats_ms) >= 5000 {
             self.last_stats_ms = mono;
@@ -505,12 +520,8 @@ impl BolliApp {
     fn on_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let ks = &ev.keystroke;
         let name = ks.key.as_str();
+        // ⌘Q, ⌘F, ⌃⌘F … are the menu's key bindings (main.rs)
         if ks.modifiers.platform {
-            match name {
-                "q" => cx.quit(),
-                "f" => window.toggle_fullscreen(),
-                _ => {}
-            }
             return;
         }
         self.last_key_ms = self.mono();

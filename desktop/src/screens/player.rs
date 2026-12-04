@@ -26,7 +26,8 @@ use gpui_kit::*;
 
 use super::{Action, Env, Screen};
 use crate::nav::Key;
-use crate::player::{PlayState, VideoRect};
+use crate::media::{NowPlaying, Remote};
+use crate::player::{PlayState, Seek, VideoRect};
 use crate::theme;
 use crate::ui::{self, Ui};
 
@@ -511,7 +512,7 @@ impl VodScreen {
                     let item = self.item.clone();
                     self.begin(env, item, Some(0.0), true);
                 } else if let Some(p) = env.video.p() {
-                    p.seek(0.0);
+                    p.seek(0.0, Seek::Exact);
                     p.play();
                     self.ended_handled = false;
                 }
@@ -597,7 +598,7 @@ impl VodScreen {
         } else if self.paused || self.ended {
             if let Some(p) = env.video.p() {
                 if self.ended {
-                    p.seek(0.0);
+                    p.seek(0.0, Seek::Exact);
                 }
                 p.play();
             }
@@ -618,14 +619,33 @@ impl VodScreen {
         let current = if self.sent { self.pos } else { self.start_at_s };
         let target = self.seek.press(env.mono_ms, direction, current, self.dur);
         self.show_osd(env, false);
-        self.seek_to_s(env, target);
+        // Quick to the keyframe while the presses come; exactly there once they rest (`settle_seek`)
+        self.seek_to_s(env, target, Seek::Fast);
     }
 
-    fn seek_to_s(&mut self, env: &mut Env, target: f64) {
+    /// The arrow presses have rested: the player goes to their target exactly
+    fn settle_seek(&mut self, env: &mut Env) {
+        if let Some(target) = self.seek.settle(env.mono_ms) {
+            self.seek_to_s(env, target, Seek::Exact);
+        }
+    }
+
+    /// The media keys' / Control Center's skip buttons
+    fn skip(&mut self, env: &mut Env, by: f64) {
+        self.hide_end_card();
+        self.seek.cancel();
+        let current = if self.sent { self.pos } else { self.start_at_s };
+        let end = if self.dur > 0.0 { self.dur - 1.0 } else { f64::MAX };
+        self.seek_to_s(env, (current + by).min(end).max(0.0), Seek::Exact);
+        self.show_osd(env, false);
+    }
+
+    fn seek_to_s(&mut self, env: &mut Env, target: f64, how: Seek) {
+        eprintln!("bolli-desktop: vod {}: seek to {target:.2}s ({how:?})", self.item.id);
         if self.sent {
             let ended = self.ended;
             if let Some(p) = env.video.p() {
-                p.seek(target);
+                p.seek(target, how);
                 if ended {
                     p.play();
                 }
@@ -849,7 +869,7 @@ impl Screen for VodScreen {
                 }
             }
         }
-        let _ = self.seek.settle(now);
+        self.settle_seek(env);
         if let Count::Play = self.countdown.tick(now) {
             self.play_next(env);
         }
@@ -952,9 +972,43 @@ impl Screen for VodScreen {
         if self.dur > 0.0 {
             let target = (share.clamp(0.0, 1.0) as f64 * self.dur).min(self.dur - 1.0).max(0.0);
             self.hide_end_card();
-            self.seek_to_s(env, target);
+            self.seek_to_s(env, target, Seek::Exact);
             self.show_osd(env, false);
         }
+    }
+
+    fn remote(&mut self, cmd: Remote, env: &mut Env) -> bool {
+        let playing = self.sent && self.running && !self.paused && !self.ended && self.problem.is_empty();
+        match cmd {
+            Remote::Play if playing => {}
+            Remote::Pause if !playing => {}
+            Remote::Play | Remote::Pause | Remote::Toggle => self.toggle(env),
+            Remote::SkipForward(s) => self.skip(env, s),
+            Remote::SkipBackward(s) => self.skip(env, -s),
+            Remote::NextTrack if self.next.is_some() => self.play_next(env),
+            Remote::NextTrack => return false,
+        }
+        self.show_osd(env, false);
+        true
+    }
+
+    fn now_playing(&self, _live: &crate::screens::Live, _now_ms: i64) -> Option<NowPlaying> {
+        if !self.sent || !self.problem.is_empty() {
+            return None;
+        }
+        let images = &self.item.images;
+        let src = [&images.tile, &images.wallpaper, &images.poster].into_iter().find(|s| !s.is_empty()).cloned().unwrap_or_default();
+        Some(NowPlaying {
+            title: self.item.title.clone(),
+            programme: if self.item.subtitle.is_empty() { "DR".to_string() } else { self.item.subtitle.clone() },
+            artwork_url: if src.is_empty() { src } else { catalog::image_url(&src, 640, 360, Some("jpg")) },
+            elapsed: self.seek.pending().unwrap_or(self.pos),
+            duration: (self.dur > 0.0).then_some(self.dur),
+            playing: self.running && !self.paused && !self.ended,
+            live: false,
+            can_skip: true,
+            has_next: self.next.is_some(),
+        })
     }
 
     fn video_rect(&self, vw: f32, vh: f32) -> Option<VideoRect> {
@@ -1063,9 +1117,16 @@ impl Screen for VodScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Count, Countdown, Menu, MenuId, MenuLine, keys_line, plan_start, playlist_next};
+    use super::{Count, Countdown, Menu, MenuId, MenuLine, VodScreen, keys_line, plan_start, playlist_next};
+    use crate::media::Remote;
+    use crate::player::{PlayState, Player, PlayerEvent, Seek, Stats, VideoRect};
+    use crate::screens::{Env, Live, Screen, Video};
     use bolli_core::api::catalog::Item;
+    use bolli_core::jobs::Jobs;
+    use bolli_core::net::Net;
     use bolli_core::vod::Watched;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn start_plan_resumes_past_30_s_and_not_near_the_end() {
@@ -1103,6 +1164,90 @@ mod tests {
         assert_eq!(keys_line(Some(true), false, false, false, false), "Enter: prøv igen  ·  Esc: tilbage");
         assert_eq!(keys_line(None, true, false, false, false), "Enter: afspil nu  ·  Esc: stop");
         assert!(keys_line(None, false, false, false, true).starts_with("Pause"));
+    }
+
+    /// A player that only writes down the seeks it is asked for
+    struct SeekLog(Rc<RefCell<Vec<(f64, Seek)>>>);
+
+    impl Player for SeekLog {
+        fn load(&mut self, _url: &str) -> Result<(), String> {
+            Ok(())
+        }
+        fn play(&mut self) {}
+        fn pause(&mut self) {}
+        fn seek(&mut self, seconds: f64, how: Seek) {
+            self.0.borrow_mut().push((seconds, how));
+        }
+        fn position(&self) -> Option<f64> {
+            Some(100.0)
+        }
+        fn duration(&self) -> Option<f64> {
+            Some(3000.0)
+        }
+        fn state(&self) -> PlayState {
+            PlayState::Playing
+        }
+        fn poll_events(&mut self) -> Vec<PlayerEvent> {
+            Vec::new()
+        }
+        fn set_video_rect(&mut self, _rect: VideoRect) {}
+        fn stats(&self) -> Stats {
+            Stats::default()
+        }
+        fn stop(&mut self) {}
+    }
+
+    /// A screen playing at 100 s of 3000 s, its player, and what that player was asked
+    fn playing() -> (VodScreen, Video, Rc<RefCell<Vec<(f64, Seek)>>>) {
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let video = Video { player: Some(Box::new(SeekLog(log.clone()))), url: Some("https://x/master.m3u8".into()) };
+        let mut s = VodScreen::new(Item { id: "1".into(), title: "Afsnit 1".into(), ..Default::default() }, Vec::new(), None);
+        (s.sent, s.running, s.pos, s.dur) = (true, true, 100.0, 3000.0);
+        (s, video, log)
+    }
+
+    #[test]
+    fn clicks_and_skips_seek_exactly_held_keys_quickly_then_exactly() {
+        let jobs = Jobs::new(Net::new(), 1);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        // A click half way along the bar
+        s.seek_share(0.5, &mut env);
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1500.0, Seek::Exact)]);
+        // The skip buttons (media keys, Control Center)
+        assert!(s.remote(Remote::SkipForward(10.0), &mut env));
+        assert!(s.remote(Remote::SkipBackward(10.0), &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1510.0, Seek::Exact), (1500.0, Seek::Exact)]);
+        // Right twice: quick seeks while pressed, then once more exactly at the target once the presses rest
+        s.seek_key(&mut env, 1);
+        env.mono_ms += 100;
+        s.seek_key(&mut env, 1);
+        let target = s.seek.pending().unwrap();
+        assert!(log.borrow().iter().all(|(_, how)| *how == Seek::Fast));
+        assert_eq!(log.borrow().last().unwrap().0, target);
+        log.borrow_mut().clear();
+        env.mono_ms += 5_000;
+        s.settle_seek(&mut env);
+        assert_eq!(*log.borrow(), vec![(target, Seek::Exact)]);
+        assert_eq!(s.seek.pending(), None);
+    }
+
+    #[test]
+    fn remote_play_pause_and_now_playing() {
+        let jobs = Jobs::new(Net::new(), 1);
+        let mut live = Live::default();
+        let (mut s, mut video, _) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        // Play while playing does nothing; no next episode: next-track is not used
+        assert!(s.remote(Remote::Play, &mut env));
+        assert!(!s.remote(Remote::NextTrack, &mut env));
+        let np = s.now_playing(env.live, 0).unwrap();
+        assert_eq!((np.title.as_str(), np.elapsed, np.duration, np.playing, np.live, np.can_skip, np.has_next), ("Afsnit 1", 100.0, Some(3000.0), true, false, true, false));
+        // Not sent yet: nothing plays
+        let (mut idle, _, _) = playing();
+        idle.sent = false;
+        assert_eq!(idle.now_playing(env.live, 0), None);
     }
 
     #[test]
