@@ -9,6 +9,10 @@
 // step reads the app's log (/tmp/bolli-native.log on the TV) for the lines that step must have produced, takes a
 // screenshot, and writes a pass/fail table plus report.md next to the screenshots. A finally block always unloads media,
 // closes the app and relaunches the original foreground app, also on failure and Ctrl-C. Docs: native/docs/tv-test.md.
+//
+// Since 0.7.2 OK on a single title (episode, film) or on anything in Se videre plays at once ("one-press"); a series still opens
+// its detail page first, as does every title when Indstillinger > OK på et afsnit says so. The title hunt takes either way as it
+// finds it and notes which; 0.7.4 prepares a start when the focus rests on such a tile, so each start logs `prepared` or `cold`.
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -49,6 +53,15 @@ export type Action =
   | { tvKeys: string[] }     // raw SSAP buttons outside the app's key table (HOME)
   | { holdOk: true };        // OK held (needs TV_SMOKE_HOLD_OK)
 
+/**
+ * What a hunt looks for: `any` the first title that plays; `other` one of the other kind than the first (encrypted vs clear);
+ * `path` one started the way no title was yet (one press of OK on the tile vs the detail page's Afspil). `quick`: the move and the
+ * OK go in one `tv keys` call (700 ms apart, so the focus has barely rested and the start is likely cold); else the focus rests
+ * REST_MS on the tile before OK, long enough for its start to be prepared.
+ */
+export interface Hunt { want: "any" | "other" | "path"; moveFirst: boolean; quick?: boolean }
+export type Path = "one-press" | "detail";
+
 export interface Expect { re: RegExp; label: string; min?: number; soft?: boolean }
 
 export interface Step {
@@ -68,7 +81,9 @@ export interface Step {
   /** The log is new in this step (the app is started by it) */
   freshLog?: boolean;
   /** Hunt for a title on the focused Forside row (see runHunt) */
-  hunt?: { want: "any" | "other"; moveFirst: boolean };
+  hunt?: Hunt;
+  /** The actions instead of `actions` while the title playing was started by one press of OK on a tile (no detail page under the player) */
+  onePress?: Action[];
   /** Skipped unless an on-demand title is playing */
   needsVod?: boolean;
   /** Needs a way the runner does not have unless this env var is set */
@@ -129,6 +144,14 @@ const reLoad = has(/\bload \(\d+ ms\) -> .*returnValue":\s*true/, "load accepted
 const reLoaded = has(/\bloadCompleted, play \(\d+ ms\): .*returnValue":\s*true/, "loadCompleted, play accepted");
 const rePicture = has(/\bpicture after \d+ ms/, "picture reported");
 const reVod = /\bvod (\S+): (Hls|Mp4|Ts) (\S+)/;
+const reDetail = /\bdetail \S+: \d+ episodes/;
+/** An on-demand start: `start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)` (a title held loaded, a live zap: no label) */
+const reStart = /\bstart: (.+) ok->picture (\d+) ms \((prepared|cold), fetch (\d+) ms, load (\d+ ms|n\/a), loadCompleted (\d+ ms|n\/a)\)/;
+export interface StartTiming { title: string; label: "prepared" | "cold"; okToPicture: number; fetch: number }
+export function parseStart(line: string): StartTiming | null {
+  const m = reStart.exec(line);
+  return m ? { title: m[1], label: m[3] as "prepared" | "cold", okToPicture: Number(m[2]), fetch: Number(m[4]) } : null;
+}
 const accepted = (method: string) => new RegExp(`\\b${method}(?:,"position":\\d+)? -> .*${ACCEPTED.source}`);
 
 /** The menu is Forside Live Kategorier Børn Guide Søg Konto Indstillinger; RED (fresh start) puts the focus on Forside in the menu */
@@ -159,8 +182,8 @@ export function buildPlan(): Step[] {
       expect: [],
     },
     {
-      id: "title-first", title: "Detail page + Afspil on the first title found (clear or encrypted)", parity: ["detail", "vod", "aes-proxy", "series-pages", "episodes", "view-stack"],
-      look: "detail page: backdrop, title, meta line, description, Afspil; for a series the episode row and season tabs",
+      id: "title-first", title: "The first title found plays: OK on its tile, or the detail page's Afspil (clear or encrypted)", parity: ["detail", "vod", "aes-proxy", "series-pages", "episodes", "view-stack"],
+      look: "one-press: the picture starts from the tile; a series: detail page with backdrop, title, meta line, description, Afspil, the episode row and season tabs",
       actions: [keys("RED"), sleep(3000), keys("DOWN"), sleep(1000)],
       expect: [], hunt: { want: "any", moveFirst: false },
     },
@@ -199,7 +222,7 @@ export function buildPlan(): Step[] {
     },
     {
       id: "vod-back-hold", title: "Back holds the title paused; Afspil again continues without loading", parity: ["hold-paused", "view-stack", "resume"], needsVod: true,
-      look: "back on the detail page; after Afspil the picture continues at once (no resume toast, no loading)",
+      look: "back on the detail page (Forside after a one-press start); after Afspil (OK on the tile) the picture continues at once (no resume toast, no loading)",
       actions: [keys("BACK"), sleep(2500), shot("detail"), keys("OK"), sleep(3000), shot("continued")],
       expect: [has(accepted("pause"), "Back paused the title"), has(/\bvod \S+: continues at \d+ ms without loading/, "held title resumed without loading")],
       forbid: [/\bload \(/, /\bvod \S+: the held title is gone/],
@@ -208,10 +231,12 @@ export function buildPlan(): Step[] {
     {
       id: "vod-leave", title: "Back out of the player and the detail page", parity: ["view-stack"], needsVod: true,
       actions: [keys("BACK"), sleep(2000), keys("BACK"), sleep(2000), shot("forside")],
+      // One press played it from the tile: Forside is under the player, and Back at its top would exit the app
+      onePress: [keys("BACK"), sleep(2000), shot("forside")],
       expect: [], after: { vodUp: false },
     },
     {
-      id: "title-second", title: "The other kind: Afspil on an unencrypted / an /encrypted/ title (proxy)", parity: ["detail", "vod", "aes-proxy"],
+      id: "title-second", title: "The other kind: an unencrypted / an /encrypted/ title (proxy)", parity: ["detail", "vod", "aes-proxy"],
       look: "the second title's picture runs; an /encrypted/ title plays through the proxy without stutter",
       actions: [], expect: [], hunt: { want: "other", moveFirst: true },
     },
@@ -224,6 +249,29 @@ export function buildPlan(): Step[] {
     {
       id: "vod-leave-2", title: "Back out of the second title", parity: ["view-stack"], needsVod: true,
       actions: [keys("BACK"), sleep(2000), keys("BACK"), sleep(2000)],
+      onePress: [keys("BACK"), sleep(2000)],
+      expect: [], after: { vodUp: false },
+    },
+    {
+      id: "title-path", title: "The other way to start: OK on a tile vs the detail page's Afspil", parity: ["detail", "vod", "view-stack"],
+      look: "the title plays whichever way it was started; a series opens its page first, a single title plays from the tile",
+      actions: [], expect: [], hunt: { want: "path", moveFirst: true },
+    },
+    {
+      id: "vod-leave-3", title: "Back out of the third title", parity: ["view-stack"], needsVod: true,
+      actions: [keys("BACK"), sleep(2000), keys("BACK"), sleep(2000)],
+      onePress: [keys("BACK"), sleep(2000)],
+      expect: [], after: { vodUp: false },
+    },
+    {
+      id: "title-quick", title: "OK straight after the move: the start is cold or only just prepared", parity: ["vod"],
+      look: "the picture starts; the log line says `cold` (or `prepared` when the preparation was quick): the number to compare with the rested starts",
+      actions: [], expect: [], hunt: { want: "any", moveFirst: true, quick: true },
+    },
+    {
+      id: "vod-leave-4", title: "Back out of the fourth title", parity: ["view-stack"], needsVod: true,
+      actions: [keys("BACK"), sleep(2000), keys("BACK"), sleep(2000)],
+      onePress: [keys("BACK"), sleep(2000)],
       expect: [], after: { vodUp: false },
     },
     {
@@ -493,13 +541,21 @@ export interface Deps {
   env: Record<string, string | undefined>;
   pollMs?: number;
   maxTitles: number;
+  /** How long the focus rests on a tile before OK in the hunt (default REST_MS) */
+  restMs?: number;
 }
+
+/** The focus rests this long on a tile before OK: PREFETCH_MS (400 ms) plus the time the preparation takes (playback info, playlists) */
+export const REST_MS = 2500;
 
 export interface Teardown { unloaded: string; closed: string; restored: string; errors: string[] }
 export interface Report {
   startedAt: string; outDir: string; originalApp: string | null; appVersion: string | null;
   steps: StepResult[]; teardown: Teardown | null; fatal: string | null; interrupted: boolean;
+  /** Every on-demand start the hunts saw, with the way it was started (see the "Start timing" section of report.md) */
+  starts: StartRecord[];
 }
+export interface StartRecord extends StartTiming { step: string; path: Path; quick: boolean }
 
 export class Runner {
   private dev: Dev;
@@ -510,6 +566,10 @@ export class Runner {
   private stepId = "";
   private vodUp = false;
   private firstClass: "clear" | "encrypted" | null = null;
+  /** How the title playing now was started, and every way seen so far */
+  private path: Path | null = null;
+  private paths = new Set<Path>();
+  private starts: StartRecord[] = [];
   private launched = false;
   private appDied: string | null = null;
   private shotErrors: string[] = [];
@@ -593,10 +653,11 @@ export class Runner {
     if (step.needsEnv && !this.d.env[step.needsEnv]) return this.finish(step, "SKIP", t0, [], [`not automated: needs ${step.needsEnv} (see docs/tv-test.md); do it by hand`]);
     if (step.needsVod && !this.vodUp) return this.finish(step, "SKIP", t0, [], ["no title is playing (an earlier step failed or logged out)"]);
     if (step.hunt?.want === "other" && !this.firstClass) return this.finish(step, "SKIP", t0, [], ["the first title never played, so there is no kind to differ from"]);
+    if (step.hunt?.want === "path" && !this.firstClass) return this.finish(step, "SKIP", t0, [], ["the first title never played, so there is no way of starting to differ from"]);
     if (step.hunt) return this.runHunt(step, t0);
 
     let base = step.freshLog ? 0 : await this.dev.total();
-    for (const a of step.actions) await this.act(a);
+    for (const a of this.path === "one-press" && step.onePress ? step.onePress : step.actions) await this.act(a);
     const need = [...step.expect, ...keyExpects(this.sent)];
     const lines = await this.poll(base, (l) => satisfied(l, need), step.timeoutMs ?? 8000);
     const ev = evaluate(step, lines, this.sent);
@@ -611,46 +672,81 @@ export class Runner {
   }
 
   /**
-   * Opens tiles of the focused Forside row one by one (OK, then OK on Afspil) until a title plays. A tile that does not
-   * open a detail page (a grid, a link) is left with Back. `other`: keep looking until the title is of the other kind than
-   * the first one found (encrypted vs clear), at most `maxTitles` tiles; not found is a skip, not a failure.
+   * Tries tiles of the focused Forside row one by one until a title plays: the focus moves to the tile and rests (or, `quick`,
+   * the move and OK go together), OK is pressed, and what follows says how the tile starts:
+   * - a `vod <id>:` line: one press of OK played it (0.7.2 one-press: a single title, anything in Se videre);
+   * - a `detail ...: N episodes` line: the page opened (a series, or the setting says so): OK on Afspil plays it;
+   * - neither (a grid, a link, a channel): Back, next tile.
+   * `other`: keep looking until the title is of the other kind than the first one found (encrypted vs clear), `path`: until it
+   * was started the way no title was yet, at most `maxTitles` tiles; not found is a skip, not a failure. The `start:` line each
+   * start logs must say `prepared` or `cold`; where the focus rested on a tile that OK plays, `prepared` is expected (soft).
    */
   private async runHunt(step: Step, t0: number): Promise<StepResult> {
-    for (const a of step.actions) await this.act(a);
     const hunt = step.hunt!;
+    if (hunt.want === "path" && this.paths.has("one-press") && this.paths.has("detail")) {
+      return this.finish(step, "SKIP", t0, [], [`both ways to start were seen already (${[...this.paths].join(", ")}): nothing left to look for`]);
+    }
+    for (const a of step.actions) await this.act(a);
     const tried: string[] = [];
+    // Leaves what the tile opened: the player alone when OK played it, else the detail page too
+    const leave = async (path: Path) => {
+      await this.sendKeys(["BACK"]);
+      await this.nap(2000);
+      if (path === "detail") {
+        await this.sendKeys(["BACK"]);
+        await this.nap(2000);
+      }
+    };
     for (let i = 0; i < this.d.maxTitles; i++) {
-      if (i > 0 || hunt.moveFirst) await this.sendKeys(["RIGHT"]);
+      // The mark is before the move: the app's `prefetch: preparing the start` line comes while the focus rests
       const mark = await this.dev.total();
       this.sent = [];
-      await this.sendKeys(["OK"]);
-      let lines = await this.poll(mark, (l) => count(l, /\bdetail \S+: \d+ episodes/) > 0, 8000);
-      if (count(lines, /\bdetail \S+: \d+ episodes/) === 0) {
-        tried.push(`tile ${i + 1}: no detail page`);
-        await this.sendKeys(["BACK"]);
-        await this.nap(1500);
-        continue;
+      const move = i > 0 || hunt.moveFirst;
+      if (hunt.quick) {
+        await this.sendKeys(move ? ["RIGHT", "OK"] : ["OK"]);
+      } else {
+        if (move) await this.sendKeys(["RIGHT"]);
+        await this.nap(this.d.restMs ?? REST_MS);
+        await this.sendKeys(["OK"]);
       }
-      await this.screenshot("detail");
-      await this.sendKeys(["OK"]);
-      lines = await this.poll(mark, (l) => count(l, reVod) > 0, 12000);
-      const m = lines.map((l) => reVod.exec(l)).find((x) => x);
+      let lines = await this.poll(mark, (l) => count(l, reVod) > 0 || count(l, reDetail) > 0, 8000);
+      let m = lines.map((l) => reVod.exec(l)).find((x) => x);
+      let path: Path = "one-press";
       if (!m) {
-        await this.screenshot("no-play");
-        return this.finish(step, "FAIL", t0, ["Afspil started no playback (no `vod <id>:` line). Logged out? The login page opens first: log in on the phone once, then run again"], [], tried);
+        if (count(lines, reDetail) === 0) {
+          tried.push(`tile ${i + 1}: OK started nothing and opened no detail page`);
+          await this.sendKeys(["BACK"]);
+          await this.nap(1500);
+          continue;
+        }
+        path = "detail";
+        await this.screenshot("detail");
+        await this.sendKeys(["OK"]);
+        lines = await this.poll(mark, (l) => count(l, reVod) > 0, 12000);
+        m = lines.map((l) => reVod.exec(l)).find((x) => x);
+        if (!m) {
+          await this.screenshot("no-play");
+          return this.finish(step, "FAIL", t0, ["Afspil started no playback (no `vod <id>:` line). Logged out? The login page opens first: log in on the phone once, then run again"], [], tried);
+        }
       }
       const kind = classify(m[3]);
-      if (hunt.want === "other" && kind === this.firstClass) {
-        tried.push(`tile ${i + 1}: ${m[1]} is ${kind} too`);
-        await this.sendKeys(["BACK"]);
-        await this.nap(2000);
-        await this.sendKeys(["BACK"]);
-        await this.nap(2000);
+      const again = hunt.want === "other" ? (kind === this.firstClass ? `is ${kind} too` : "") : hunt.want === "path" && this.paths.has(path) ? `started by ${path} again` : "";
+      if (again) {
+        tried.push(`tile ${i + 1}: ${m[1]} ${again}`);
+        await leave(path);
         continue;
       }
-      // Found one: the picture must run
+      // Found one: the picture must run, and the start must say how it was prepared
+      const rested = path === "one-press" && !hunt.quick;
       const need: Expect[] = [
         reLoad, reLoaded, rePicture,
+        has(/\bstart: .+ ok->picture \d+ ms \((?:prepared|cold), fetch /, "start line says prepared or cold"),
+        ...(rested
+          ? [
+              soft(/\bprefetch: preparing the start of /, "the focus rested on the tile: its start was prepared"),
+              soft(/\bstart: .+ ok->picture \d+ ms \(prepared, fetch /, "the start was prepared when OK was pressed"),
+            ]
+          : []),
         ...(kind === "encrypted"
           ? [has(/\bhlsproxy: /, "the proxy served the title"), has(/\bhlsproxy: GET \S+ .*-> 2\d\d /, "the proxy answered a request with 2xx", 1)]
           : []),
@@ -663,12 +759,21 @@ export class Runner {
       const warnings = [...ev.warnings];
       if (kind === "clear" && count(lines, /\bhlsproxy: /) > 0) warnings.push("a title with no /encrypted/ in its address went through the proxy");
       this.noteDeath(lines);
-      if (hunt.want === "any") this.firstClass = kind;
+      const timing = lines.map(parseStart).find((x) => x);
+      if (timing) this.starts.push({ ...timing, step: step.id, path, quick: !!hunt.quick });
+      this.path = path;
+      this.paths.add(path);
+      if (hunt.want === "any" && !this.firstClass) this.firstClass = kind;
       this.vodUp = ev.status !== "FAIL" || count(lines, /\bvod \S+: (Hls|Mp4|Ts) /) > 0;
-      return this.finish(step, ev.status, t0, ev.problems, warnings, [`${kind} title ${m[1]} (${tried.length} tiles skipped: ${tried.join("; ") || "none"})`, ...ev.notes]);
+      const how = `${path === "one-press" ? "one press of OK on the tile" : "the detail page's Afspil"}${timing ? `, ${timing.label}, ok->picture ${timing.okToPicture} ms` : ""}`;
+      return this.finish(step, ev.status, t0, ev.problems, warnings, [`${kind} title ${m[1]} (${tried.length} tiles skipped: ${tried.join("; ") || "none"}); ${how}`, ...ev.notes]);
     }
     if (hunt.want === "other") return this.finish(step, "SKIP", t0, [], [`no ${this.firstClass === "encrypted" ? "clear" : "encrypted"} title among the first ${this.d.maxTitles} tiles (${tried.join("; ")}); try --max-titles or check by hand`]);
-    return this.finish(step, "FAIL", t0, [`no title opened in ${this.d.maxTitles} tiles: ${tried.join("; ")}`]);
+    if (hunt.want === "path") {
+      const missing = this.paths.has("one-press") ? "series (or other title that opens its page first; Indstillinger > OK på et afsnit > Åbn programsiden does that for every title)" : "single title that plays at once";
+      return this.finish(step, "SKIP", t0, [], [`no ${missing} among the first ${this.d.maxTitles} tiles (${tried.join("; ")}); try --max-titles or another row, or check by hand`]);
+    }
+    return this.finish(step, "FAIL", t0, [`no title started or opened in ${this.d.maxTitles} tiles: ${tried.join("; ")}. Logged out? OK on a title opens the login page first`]);
   }
 
   /** The finally part: media off, app closed, the original app back. Every action is tried; errors are collected. */
@@ -706,7 +811,7 @@ export class Runner {
   }
 
   async run(plan: Step[]): Promise<Report> {
-    const report: Report = { startedAt: new Date(this.d.now()).toISOString(), outDir: this.d.outDir, originalApp: null, appVersion: null, steps: [], teardown: null, fatal: null, interrupted: false };
+    const report: Report = { startedAt: new Date(this.d.now()).toISOString(), outDir: this.d.outDir, originalApp: null, appVersion: null, steps: [], teardown: null, fatal: null, interrupted: false, starts: [] };
     let original: string | null = null;
     try {
       mkdirSync(this.d.outDir, { recursive: true });
@@ -738,6 +843,7 @@ export class Runner {
       this.d.say("cleaning up: media off, app closed, original app back");
       report.teardown = await this.teardown(original);
       report.appVersion = /\bstart (\S+) APPID/.exec(this.logText)?.[1] ?? null;
+      report.starts = this.starts;
       try { writeFileSync(join(this.d.outDir, "report.md"), renderReport(report)); } catch (e) { this.d.say(`report.md not written: ${(e as Error).message}`); }
     }
     return report;
@@ -775,8 +881,13 @@ export function describePlan(plan: Step[], opts: { maxTitles: number; env: Recor
     out.push(`${i + 1}. ${s.id}: ${s.title}`);
     if (s.needsEnv) out.push(`     ${opts.env[s.needsEnv] ? "runs" : "skipped"}: needs ${s.needsEnv}`);
     if (s.needsVod) out.push("     only while a title plays");
-    if (s.hunt) out.push(`     hunt: up to ${opts.maxTitles} tiles of the focused row: OK, OK on Afspil; ${s.hunt.want === "any" ? "the first title that plays" : "until its kind differs from the first (encrypted vs clear)"}`);
+    if (s.hunt) {
+      const goal = { any: "the first title that plays", other: "until its kind differs from the first (encrypted vs clear)", path: "until it starts the other way (OK on the tile vs the detail page's Afspil; skipped when both were seen)" }[s.hunt.want];
+      const press = s.hunt.quick ? "move + OK in one call (cold start)" : `move, rest ${REST_MS / 1000}s (the start is prepared), OK`;
+      out.push(`     hunt: up to ${opts.maxTitles} tiles of the focused row: ${press}; plays at once, or the page opens and OK on Afspil plays; ${goal}; the start line must say prepared or cold`);
+    }
     if (s.actions.length) out.push(`     do: ${s.actions.filter((a) => !("shot" in a)).map(describeAction).join(", ")}`);
+    if (s.onePress) out.push(`     after a one-press start instead: ${s.onePress.filter((a) => !("shot" in a)).map(describeAction).join(", ")}`);
     const shots = s.actions.filter((a) => "shot" in a).length;
     const sent = s.actions.flatMap((a) => ("keys" in a ? a.keys : []));
     for (const e of [...s.expect, ...keyExpects(sent).filter((e) => !e.soft)]) out.push(`     expect${e.soft ? " (soft)" : ""}: ${e.label} [${e.min ?? 1}x ${e.re.source}]`);
@@ -784,6 +895,18 @@ export function describePlan(plan: Step[], opts: { maxTitles: number; env: Recor
   });
   out.push("", `${plan.length + 1}. finally: save the app log, Red, unload the last media id, close ${APP_ID}, relaunch the original app`);
   return out.join("\n");
+}
+
+/** The on-demand starts of the hunts, prepared against cold (the point of preparing when the focus rests on a tile) */
+export function renderStarts(starts: StartRecord[]): string[] {
+  const L = ["## Start timing (ok->picture of each start the hunts made)", "", "| Step | Started by | Focus | Start | ok->picture | fetch | Title |", "|---|---|---|---|---|---|---|"];
+  for (const t of starts) L.push(`| \`${t.step}\` | ${t.path === "one-press" ? "OK on the tile" : "Afspil on the page"} | ${t.quick ? "just moved" : "rested"} | ${t.label} | ${t.okToPicture} ms | ${t.fetch} ms | ${cell(t.title)} |`);
+  const avg = (l: "prepared" | "cold") => {
+    const v = starts.filter((t) => t.label === l);
+    return v.length ? `${l}: ${Math.round(v.reduce((a, t) => a + t.okToPicture, 0) / v.length)} ms on average over ${v.length}` : `${l}: none seen`;
+  };
+  L.push("", `${avg("prepared")}; ${avg("cold")}. One run is a sample, not a measurement: the CDN's own variation is of the same size.`);
+  return L;
 }
 
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n/g, " ");
@@ -817,6 +940,7 @@ export function renderReport(r: Report): string {
   for (const s of looks) L.push(`- **${s.id}**: ${s.look} (${s.shots.map((f) => `[${f}](${f})`).join(", ")})`);
   const notes = r.steps.flatMap((s) => s.notes.map((x) => `- ${s.id}: ${x}`));
   if (notes.length) L.push("", "## Notes", "", ...notes);
+  if (r.starts.length) L.push("", ...renderStarts(r.starts));
   const unknown = r.steps.flatMap((s) => s.notes.filter((x) => /unknown key/.test(x)));
   if (unknown.length) L.push("", "Unknown keys: bind LIST / GUIDE with `list=N` / `guide=N` in `keys.conf` in the app's data dir (see docs/lifecycle-keys.md).");
   L.push("", "## Teardown", "");
