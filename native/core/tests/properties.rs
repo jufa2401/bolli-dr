@@ -68,6 +68,28 @@ proptest! {
         let _ = subtitles::clean_text(&text);
     }
 
+    /// Text made of timing lines, so the time parser sees every digit count and separator
+    #[test]
+    fn parse_vtt_never_panics_on_timing_shaped_text(
+        lines in proptest::collection::vec(
+            prop_oneof![
+                "[0-9]{0,22}(:[0-9]{0,4}){0,3}([.,][0-9]{0,6})? --> [0-9]{0,22}(:[0-9]{0,4}){0,3}([.,][0-9]{0,6})?( [a-z]+:[0-9%a-z]+)*",
+                "[ -~]{0,20}",
+                "[&<>#x0-9a-zA-Z;]{0,20}",
+                Just(String::new()),
+            ],
+            0..20,
+        ),
+        eol in prop_oneof![Just("\n"), Just("\r\n"), Just("\r")],
+    ) {
+        let text = format!("WEBVTT{eol}{}", lines.join(eol));
+        let cues = subtitles::parse_vtt(&text);
+        for c in &cues {
+            prop_assert!(c.start.is_finite() && c.end.is_finite() && c.start >= 0.0 && c.end > c.start, "{c:?}");
+        }
+        let _ = subtitles::SubtitleTrack::new(&cues);
+    }
+
     /// Cues come out in start order, cues of equal start in file order, none lost, times and text as written
     #[test]
     fn cue_order_is_start_order_and_stable(
