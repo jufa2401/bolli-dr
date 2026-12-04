@@ -58,8 +58,8 @@ if [[ "$MODE" == build || "$MODE" == both ]]; then
     echo "remote-build: cargo build --release"
     remote "build --release"
     mkdir -p "$desktop_dir/target/release"
-    scp -q "$HOST:bolli-build/desktop/target/release/bolli-desktop" "$desktop_dir/target/release/bolli-desktop"
+    scp -q "$HOST:$DIR/desktop/target/release/bolli-desktop" "$desktop_dir/target/release/bolli-desktop"
     # Cargo may have resolved new dependencies there: the lock file comes back with the binary
-    scp -q "$HOST:bolli-build/desktop/Cargo.lock" "$desktop_dir/Cargo.lock"
+    scp -q "$HOST:$DIR/desktop/Cargo.lock" "$desktop_dir/Cargo.lock"
     echo "remote-build: $desktop_dir/target/release/bolli-desktop"
 fi
