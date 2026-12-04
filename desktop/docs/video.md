@@ -18,8 +18,12 @@ draws (OSD, subtitles, menus, focus rings) composites on top. No frame passes th
 frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
 
 - macOS: GPUI's `GPUIView` is a subview of the window's `contentView` (gpui-pre-macos `window.rs`; GPUI puts its
-  own blur view under it the same way). `AvPlayer::new` adds the video `NSView` with
-  `addSubview:positioned:NSWindowBelow relativeTo:nil`.
+  own blur view under it the same way). `AvPlayer::new` adds a black, layer-hosting `NSView` over the whole window
+  with `addSubview:positioned:NSWindowBelow relativeTo:nil`; the `AVPlayerLayer` is a sublayer of it, and
+  `set_video_rect` moves that layer (in a `CATransaction` without animation): the whole window in the players, the
+  preview box on the Live screen. Where GPUI paints nothing outside the video, the window is black, not see-through.
+- On demand starts at the resume position: `Player::load_at(url, start)`; AVPlayer waits for the item to be
+  `ReadyToPlay`, seeks, then plays (no frame from 0 first).
 - Wayland: `waylandsink` embeds by creating a subsurface of the surface it is given, and Wayland stacks a new
   subsurface *above* its parent, which would cover the UI. So the app creates its own subsurface first, on
   GPUI's `wl_display` (wayland-backend `client_system`, `Backend::from_foreign_display`): it calls `place_below`
@@ -62,8 +66,26 @@ every 5 s with `--stats`.
   proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots/macos-encrypted-vod.jpg`). The TV's
   decrypting proxy (`native/src/hlsproxy.rs`) is **not needed on macOS**.
 
-Reproduce: `cargo build --release && target/release/bolli-desktop --play DR1 --stats --quit-after 100 --size 1920x1080`,
+Reproduce: `target/release/bolli-desktop --play DR1 --stats --quit-after 100 --size 1920x1080`,
 and in another shell `top -l 31 -s 2 -stats pid,command,cpu -o cpu`.
+
+### On demand in the full app (step 2, bolli-core)
+
+Same machine and method, 2026-12-04: the full app on bolli-core, title 626929 ("The Other Bennet Sister" episode
+1, `/dk/encrypted/` fMP4 AES-128, 1080p25) played from DR's address by
+`target/release/bolli-desktop --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
+`top` from 25 s after launch for 60 s (30 samples), subtitles (DR's WebVTT) on, the bar hidden.
+
+| Process | CPU avg (% of one core) | max |
+|---|---|---|
+| bolli-desktop | 5.2 | 11.2 |
+| VTDecoderXPCService | 2.8 | 3.4 |
+| coreaudiod | 5.5 | 5.7 |
+| WindowServer | 21.9 | 24.0 |
+
+AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; bolli-desktop RSS 125 MB. The app
+redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
+position, a frame is drawn about once a second. Screenshots: `screenshots/desktop-vod-*.jpg`.
 
 ## Linux (Wayland)
 

@@ -1,43 +1,72 @@
 # Bolli DR desktop
 
 A GPUI app (Longbridge's GPUI Kit: `gpui-kit =0.12.0`, gpui-pre 0.3.15, gpui-component 0.12) for macOS and Wayland
-Linux. This is its own Cargo workspace (own `Cargo.lock` and `target/`); it never touches `native/`'s.
+Linux, on the shared `bolli-core` crate (`../native/core`: DR's API, the screens' models, the store, the login),
+the same core as the webOS TV app. The TV app is the spec: the screens port its behaviour, drawn with GPUI. This is
+its own Cargo workspace (own `Cargo.lock` and `target/`); it never touches `native/`'s.
 
 ```sh
-cargo build --release
+cargo build --release                             # or scripts/remote-build.sh (below)
 target/release/bolli-desktop                      # Forside
-target/release/bolli-desktop --play DR1 --stats   # live DR1, player stats every 5 s
+target/release/bolli-desktop --section live       # any section: forside live kategorier born guide sog konto indstillinger
+target/release/bolli-desktop --play DR1 --stats   # live DR1 full screen, player stats every 5 s
 target/release/bolli-desktop --help
 ```
 
-Keys: arrows move (menu ↔ rows), Enter opens, Esc goes back or stops the video, Space pauses, F toggles fullscreen.
-Mouse: hover focuses, click opens.
+Keys: arrows move (menu ↔ rows), Enter opens / plays, Esc or Backspace goes back (Backspace deletes in Søg's
+query), Space pauses, ⌘F toggles fullscreen (F alone in a player), ⌘Q quits. Typing in Søg goes straight into the
+query. Mouse: hover focuses, a click opens; in a player a move shows the bar, a click pauses, a click on the bar
+seeks; on Live a click picks the channel for the preview box, a double click or a click on the box goes full screen.
 
-## Status (step 1: spike + skeleton)
+Data (login, settings, resume positions): `~/Library/Application Support/org.bolli.dr.desktop/store.json` on macOS
+(`dirs::data_dir()/org.bolli.dr.desktop` elsewhere). Bundle id and Wayland app_id: `org.bolli.dr.desktop`.
 
-- Window in the Bolli dark theme (`apps/bolli-dr/themes/bolli.css` sizes; the web app's 1280x720 CSS px = GPUI
-  logical px), a section menu (Forside, Live, Guide, Søg, Konto, Indstillinger), DR front-page rows and live channels
-  with real artwork from DR's ResizeImage service (WebP, `--jpg` for JPEG), keyboard and mouse focus.
-- Video: each OS's own player behind `trait Player`, drawn under the transparent GPUI window, with the OSD and
-  subtitles on top. See [docs/video.md](docs/video.md) for the decision and measurements. Live channels play;
-  on demand plays through `--play <HLS URL>` (AES-128 included).
-- `src/dr.rs` is a minimal catalog fetch for the spike, **to be replaced by bolli-core**.
-- macOS: built and run on the Mac mini (screenshots in `docs/screenshots/`).
-- Linux: the GStreamer backend is written and passes `cargo check --release` (Wayland-only: gpui-kit default
-  features off, no x11rb), but it has **not been built or run** yet. Next: build natively on justin-aorus.
+## Status (step 2: the sections on bolli-core) — macOS
 
-## Plan: the full UI on bolli-core
+Built (release, on jufalicious) and run on the Mac mini; screenshots in `docs/screenshots/desktop-*.jpg`.
 
-1. Depend on `bolli-core = { path = "../native/core" }` once jf/core-split lands. Delete `src/dr.rs` and use
-   core's catalog (pages, lists, paging, "Se alle"), image URLs, schedules (Guide, now/next for Live), search,
-   device login and session (Konto), and settings.
-2. Keep the GPUI layer thin: one view per section (`views/forside.rs`, `live.rs`, `guide.rs`, `search.rs`,
-   `account.rs`, `settings.rs`) over core's models. Keep `nav.rs` as the pure focus model (extend it with grids
-   and a detail page) and unit-test it like core.
-3. Player: on-demand items through core's video resolver (`/items/{id}/videos`), resume points, next episode.
-   Subtitles: core's WebVTT parser, drawn by GPUI over the video, timed by `Player::position()`. Audio and
-   subtitle track choice through AVMediaSelection or playbin3 streams.
-4. The TV's decrypting HLS proxy stays out of desktop builds: AVPlayer decrypts AES-128 natively (verified),
-   and so should hlsdemux2 (to verify on Linux).
-5. Packaging: an `.app` bundle with an icon for macOS; a `.desktop` file, icons and app_id `dk.bolli.desktop` for Linux
-   (install layout as in the linux-gpui-headless skill), once justin-aorus is back online.
+| Section | What works | Not (yet) |
+|---|---|---|
+| Forside, Kategorier, Børn | DR's pages (`/`, `/kategorier`, `/ramasjang`) as rows that load as the focus comes near (6 rows ahead), hero/landscape/poster/category/text rows, progress bars, the login's rows when logged in, "Se alle" → the whole list as a paged grid | Forside kept between runs (`api::kept`), prefetch on a resting focus, held-OK panel, LIST/0 keys |
+| Detail | Backdrop, title, meta line, description, Afspil / "Afspil afsnit N", "Tilføj til Min liste", season tabs (fetched once the focus rests 300 ms), the season's episodes starting at the open one with resume bars, the page's rows | — |
+| On demand | `/videos` → `choose` → DRM check → AVPlayer at the resume position (toast "Fortsætter fra …"), AES-128 straight from DR (no proxy), position to the resume store every 30 s / on pause / on leaving (and to DR when logged in), DR's WebVTT subtitles drawn by GPUI (raised above the bar), the bar (title, seek bar with marker, time, quality, keys line, description on Up), seek with added-up steps, the menu (Undertekster, Tilgængelighed, Start forfra, Næste afsnit, Gå til programsiden), the end card counting down 10 s to the next episode (DR's `/next`, else the season) or DR's suggestion | The TV's stall watch and hold-paused-60s (AVPlayer recovers itself); audio track choice |
+| Live | Channel list with logos, now/next and progress from DR's schedules (refreshed every 5 min and when a programme ends), the focused channel playing in the preview box after 150 ms, full screen with an info bar, Up/Down zapping (off-air channels skipped), 1-4, the backup stream when the stream fails (written, not seen happen) | The "MERE" panel and the shelf of earlier/coming programmes, Se fra start from the list |
+| Guide | All channels on a time line (each channel's 6-hour guide each way), half-hour marks, the now line, the window sliding in half hours, Up/Down at the same time, Enter = core's `pick_programme` (live, on demand, or a toast when it airs), info panel | The guide's preview box |
+| Søg | Typed query (no on-screen keyboard: the desktop has one), 150 ms debounce, Serier / Film / Programmer og afsnit, A-Å letters opening poster grids | Voice |
+| Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs Justin) |
+| Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tema, Om; saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
+
+As on the TV, playing an on-demand title needs the login (DR's apps do the same): logged out, Afspil shows
+"Log ind for at afspille" and the login page; once logged in it goes back to where it was. `--play-path PATH`
+opens a page and plays its title without the login, for measurements and screenshots only.
+
+CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with `top`): bolli-desktop 5.2 % of one
+core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. See [docs/video.md](docs/video.md).
+
+Linux: the GStreamer backend is unchanged and compiles by design (cfg-gated), but was not built or run this step.
+On Linux the video holder is only as large as the video rect, so the Live screen's transparent margins would show
+what is under the window there (macOS has a black view under the whole window).
+
+## Layout of the code
+
+- `src/main.rs`: `session::init(data dir)`, the log hook, the window. `src/app.rs`: the shell (menu, screen stack,
+  keys and mouse to the screen in front, the actions screens ask for, live data, the login's events, toasts, the
+  video player); a tick runs when a worker wakes it (`jobs::set_wake_hook`, picture downloads) or when the screen
+  in front asks (100 ms while a title plays, else ≤ 1 s).
+- `src/screens/`: one file per screen (`page`, `grid`, `detail`, `player`, `live`, `guide`, `search`, `account`,
+  `settings`) over core's models; `mod.rs` has the `Screen` trait, `Env` and `Action`.
+- `src/nav.rs`: sections, keys and the pure focus model (rows that remember their column); `src/ui.rs`: artwork
+  cache, tiles, rows, buttons; `src/player/`: the OS players behind `trait Player`.
+- `cargo test --release`: 29 tests (focus model, CLI, layout maths, the ported player/login/guide logic).
+
+## Building and packaging
+
+- **Build host:** GPUI is not compiled on the Mac mini (8 GB, live services). `scripts/remote-build.sh [build|test|both]`
+  mirrors `desktop/` and `native/` (sources only) to `jufalicious:~/bolli-build/`, refuses to build with under 6 GB
+  free there, builds release under `nice` (6 jobs), and copies `target/release/bolli-desktop` and `Cargo.lock` back.
+  A full build took 3 min 36 s there, an incremental one about 10 s.
+- **App bundle:** `scripts/bundle.sh [BINARY]` makes `dist/Bolli DR.app` (bundle id `org.bolli.dr.desktop`, the
+  web app's icon), signs it ad hoc (`codesign -s -`) and zips it to `dist/Bolli-DR-macos.zip`. A downloaded copy
+  needs `xattr -dr com.apple.quarantine "Bolli DR.app"` (or right-click › Open) the first time.
+- `bolli-core` is used with `default-features = false`: its decrypting HLS proxy (feature `hlsproxy`, on for the TV)
+  is not in desktop builds.

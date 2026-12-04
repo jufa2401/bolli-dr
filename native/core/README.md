@@ -7,7 +7,12 @@ SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo t
 portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
 
     [dependencies]
-    bolli-core = { path = "../native/core" }          # desktop crate; add features = ["test-util"] under dev-dependencies for test helpers
+    bolli-core = { path = "../native/core", default-features = false }   # desktop crate: no HLS proxy
+    # add features = ["test-util"] under dev-dependencies for test helpers
+
+Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting HLS proxy and its `tiny_http` / `aes` /
+`cbc` dependencies; a host whose player decrypts AES-128 HLS itself (AVPlayer, hlsdemux2) leaves it out with
+`default-features = false`.
 
 ## What the host provides (call once, at start)
 
@@ -67,7 +72,7 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
   TV-service payload builders are TV-specific but pure).
 - `osk` (on-screen keyboard model), `qr` (QR matrix for the login code), `subtitles` (WebVTT parse, cue lookup;
   drawing is yours), `danish_time` (Europe/Copenhagen clock and formatting), `hls`.
-- `hlsproxy`: a local decrypting HLS proxy (`hlsproxy::url_for(master) -> Result<String, String>` starts it on
+- `hlsproxy` (feature `hlsproxy`): a local decrypting HLS proxy (`hlsproxy::url_for(master) -> Result<String, String>` starts it on
   127.0.0.1 on first use). DR's PlayReady-labelled versions are plain AES-128 HLS that some players (the TV's media
   server) reject; a desktop player that handles them can play the upstream address directly.
 - `lifecycle` (hidden/visible decisions: `Lifecycle`, `ImageRelease`; feed it `Edge::Background` / `Foreground` from
