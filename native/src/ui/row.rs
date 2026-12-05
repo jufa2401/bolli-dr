@@ -6,7 +6,7 @@
 use super::anim::Anim;
 use super::gfx::white;
 use super::theme::*;
-use super::tile::{draw_tile, tile_width};
+use super::tile::{draw_tile_f, tile_width};
 use super::view::Ctx;
 use crate::api::catalog::{self, Item, Row, with_more};
 use crate::jobs::Pending;
@@ -311,16 +311,17 @@ impl RowView {
             // Past the left margin: fades out over half a tile
             let alpha = if left >= off - 1.0 { 1.0 } else { (1.0 - (off - left) / (self.widths[i] as f32 * 0.5)).max(0.0) };
             if self.active && i == self.focus {
-                focused_at = Some((x as i32, alpha));
+                focused_at = Some((x, alpha));
                 continue;
             }
             let item = self.items[i].clone();
-            draw_tile(ctx, &item, self.data.kind, x as i32, top, 0.0, alpha);
+            // At its sub-pixel scroll position (SDL3; SDL2 cuts it to whole pixels as before)
+            draw_tile_f(ctx, &item, self.data.kind, x, top as f32, 0.0, alpha);
         }
         // The focused tile last: it lifts over its neighbours
         if let Some((x, alpha)) = focused_at {
             let item = self.items[self.focus].clone();
-            draw_tile(ctx, &item, self.data.kind, x, top, lift, alpha);
+            draw_tile_f(ctx, &item, self.data.kind, x, top as f32, lift, alpha);
         }
         if !self.loaded && self.items.is_empty() {
             // Not fetched yet: placeholders where the tiles will be

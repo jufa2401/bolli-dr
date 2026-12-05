@@ -76,55 +76,40 @@ pub fn window_sub_event(kind: u32) -> u8 {
     }
 }
 
-/// An SDL3 event (128 bytes) read through SDL2's accessors
-#[repr(C, align(8))]
-pub struct Event(pub [u8; 128]);
+// An SDL3 event (128 bytes) read through SDL2's accessors (`sdl::Event` calls these when SDL3 is the backend)
 
-impl Default for Event {
-    fn default() -> Event {
-        Event([0; 128])
-    }
+fn u32_at(e: &[u8; 128], at: usize) -> u32 {
+    u32::from_ne_bytes(e[at..at + 4].try_into().unwrap())
 }
 
-impl Event {
-    fn u32_at(&self, at: usize) -> u32 {
-        u32::from_ne_bytes(self.0[at..at + 4].try_into().unwrap())
-    }
+/// The type as SDL2 numbers it (window events folded into SDL_WINDOWEVENT)
+pub fn kind(e: &[u8; 128]) -> u32 {
+    let k = u32_at(e, 0);
+    if (SDL3_WINDOW_FIRST..=SDL3_WINDOW_LAST).contains(&k) { WINDOWEVENT } else { k }
+}
 
-    /// SDL3's own event type
-    pub fn sdl3_kind(&self) -> u32 {
-        self.u32_at(0)
-    }
+/// The key as LG's SDL2 numbered it (`to_lg`)
+pub fn scancode(e: &[u8; 128]) -> i32 {
+    to_lg(u32_at(e, 24), raw(e))
+}
 
-    /// The type as SDL2 numbers it (window events folded into SDL_WINDOWEVENT)
-    pub fn kind(&self) -> u32 {
-        let k = self.sdl3_kind();
-        if (SDL3_WINDOW_FIRST..=SDL3_WINDOW_LAST).contains(&k) { WINDOWEVENT } else { k }
-    }
+/// SDL3's virtual key code
+pub fn keycode(e: &[u8; 128]) -> i32 {
+    u32_at(e, 28) as i32
+}
 
-    /// The key as LG's SDL2 numbered it (`to_lg`)
-    pub fn scancode(&self) -> i32 {
-        to_lg(self.u32_at(24), self.raw())
-    }
+/// The platform's keycode (evdev) of a key event
+pub fn raw(e: &[u8; 128]) -> u16 {
+    u16::from_ne_bytes([e[34], e[35]])
+}
 
-    /// SDL3's virtual key code
-    pub fn keycode(&self) -> i32 {
-        self.u32_at(28) as i32
-    }
+pub fn repeat(e: &[u8; 128]) -> bool {
+    e[37] != 0
+}
 
-    /// The platform's keycode (evdev) of a key event
-    pub fn raw(&self) -> u16 {
-        u16::from_ne_bytes([self.0[34], self.0[35]])
-    }
-
-    pub fn repeat(&self) -> bool {
-        self.0[37] != 0
-    }
-
-    /// SDL2's window sub-event for a window event, else 0
-    pub fn window_event(&self) -> u8 {
-        if self.kind() == WINDOWEVENT { window_sub_event(self.sdl3_kind()) } else { 0 }
-    }
+/// SDL2's window sub-event for a window event, else 0
+pub fn window_event(e: &[u8; 128]) -> u8 {
+    if kind(e) == WINDOWEVENT { window_sub_event(u32_at(e, 0)) } else { 0 }
 }
 
 #[cfg(test)]
@@ -133,20 +118,20 @@ mod tests {
     use crate::lifecycle::{self, Edge};
     use crate::ui::view::Key;
 
-    fn key_event(kind: u32, scancode: u32, key: u32, raw: u16, down: bool, repeat: bool) -> Event {
-        let mut e = Event::default();
-        e.0[0..4].copy_from_slice(&kind.to_ne_bytes());
-        e.0[24..28].copy_from_slice(&scancode.to_ne_bytes());
-        e.0[28..32].copy_from_slice(&key.to_ne_bytes());
-        e.0[34..36].copy_from_slice(&raw.to_ne_bytes());
-        e.0[36] = down as u8;
-        e.0[37] = repeat as u8;
+    fn key_event(kind: u32, scancode: u32, key: u32, raw: u16, down: bool, repeat: bool) -> [u8; 128] {
+        let mut e = [0u8; 128];
+        e[0..4].copy_from_slice(&kind.to_ne_bytes());
+        e[24..28].copy_from_slice(&scancode.to_ne_bytes());
+        e[28..32].copy_from_slice(&key.to_ne_bytes());
+        e[34..36].copy_from_slice(&raw.to_ne_bytes());
+        e[36] = down as u8;
+        e[37] = repeat as u8;
         e
     }
 
-    fn key_of(scancode: u32, raw: u16) -> Key {
-        let e = key_event(0x300, scancode, 0, raw, true, false);
-        Key::from_sdl(e.scancode(), e.keycode())
+    fn key_of(sc: u32, r: u16) -> Key {
+        let e = key_event(0x300, sc, 0, r, true, false);
+        Key::from_sdl(scancode(&e), keycode(&e))
     }
 
     #[test]
@@ -196,18 +181,18 @@ mod tests {
     #[test]
     fn key_fields_are_read_at_sdl3s_offsets() {
         let e = key_event(0x301, 40, 0x0d, 28, false, false);
-        assert_eq!((e.kind(), e.scancode(), e.keycode(), e.raw(), e.repeat()), (0x301, 40, 0x0d, 28, false));
+        assert_eq!((kind(&e), scancode(&e), keycode(&e), raw(&e), repeat(&e)), (0x301, 40, 0x0d, 28, false));
         let r = key_event(0x300, 79, 0x4000_004f, 106, true, true);
-        assert!(r.repeat());
-        assert_eq!(r.window_event(), 0);
+        assert!(repeat(&r));
+        assert_eq!(window_event(&r), 0);
     }
 
     #[test]
     fn window_events_are_sdl2_window_events_for_the_lifecycle() {
         let at = |k: u32| {
-            let mut e = Event::default();
-            e.0[0..4].copy_from_slice(&k.to_ne_bytes());
-            (e.kind(), e.window_event())
+            let mut e = [0u8; 128];
+            e[0..4].copy_from_slice(&k.to_ne_bytes());
+            (kind(&e), window_event(&e))
         };
         assert_eq!(at(0x203), (lifecycle::WINDOWEVENT, 2));
         assert_eq!(lifecycle::edge_of(at(0x203).0, at(0x203).1), Some(Edge::Background));

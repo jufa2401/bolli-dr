@@ -6,6 +6,7 @@ pub mod gfx;
 pub mod images;
 pub mod keyhelp;
 pub mod menu;
+pub mod mesh;
 pub mod osd;
 pub mod overlays;
 pub mod pmenu;

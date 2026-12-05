@@ -1,4 +1,5 @@
-//! Artwork: downloaded and decoded (WebP through the TV's libwebp, JPEG/PNG through its SDL2_image) on worker threads, made into textures on
+//! Artwork: downloaded and decoded (WebP through the TV's libwebp, JPEG/PNG through `Img`: Rust decoders on SDL3, the TV's
+//! SDL2_image on SDL2) on worker threads, made into textures on
 //! the UI thread, kept in memory up to a byte cap (least recently drawn go first). Views ask for an image each
 //! frame they draw it: get() gives the texture once it is there (with an opacity for a short fade-in), and queues
 //! it otherwise; requests not asked for again within a moment (scrolled away) are dropped from the queue.
@@ -259,9 +260,9 @@ fn decode_webp(sdl: &Sdl, webp: &WebP, data: &[u8]) -> Result<Surface, String> {
         if surf.is_null() {
             return Err(format!("SDL_CreateRGBSurfaceWithFormat {w}x{h}: {}", sdl.error()));
         }
-        let head = &*(surf as *const sdl::SurfaceHead);
-        let size = head.pitch as usize * h as usize;
-        if (webp.decode_rgba_into)(data.as_ptr(), data.len(), head.pixels as *mut u8, size, head.pitch).is_null() {
+        let (pitch, pixels) = sdl.surface_pixels(surf);
+        let size = pitch as usize * h as usize;
+        if (webp.decode_rgba_into)(data.as_ptr(), data.len(), pixels as *mut u8, size, pitch).is_null() {
             (sdl.free_surface)(surf);
             return Err("WebPDecodeRGBAInto failed".into());
         }

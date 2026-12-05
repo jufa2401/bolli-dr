@@ -7,11 +7,9 @@
 //! coordinates). On a development host the same code links the system's SDL3 and the webOS calls are stubs.
 
 use super::text::{Face, Fonts};
-use super::{Color, FRect, Rect, Vertex};
+use super::{Backend, Color, Event, FRect, Img, Rect, Sdl, Ttf, Vertex};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::sync::Mutex;
-
-pub use super::events3::Event;
 
 unsafe extern "C" {
     fn SDL_Init(flags: u32) -> bool;
@@ -52,7 +50,6 @@ unsafe extern "C" {
     fn SDL_GetIOSize(io: *mut c_void) -> i64;
     fn SDL_ReadIO(io: *mut c_void, buf: *mut c_void, size: usize) -> usize;
     fn SDL_CloseIO(io: *mut c_void) -> bool;
-    fn SDL_GetTicks() -> u64;
     fn SDL_RenderReadPixels(r: *mut c_void, rect: *const Rect) -> *mut c_void;
     fn SDL_SavePNG(s: *mut c_void, file: *const c_char) -> bool;
 }
@@ -136,7 +133,9 @@ unsafe extern "C" fn create_window(title: *const c_char, _x: c_int, _y: c_int, w
     unsafe {
         // An alpha channel and a transparent surface: the media server's video plane shows where the UI is clear
         SDL_GL_SetAttribute(GL_ALPHA_SIZE, 8);
-        SDL_CreateWindow(title, w, h, flags as u64 | WINDOW_TRANSPARENT)
+        // A development host's preview keeps the 1920x1080 window instead of taking its display's size
+        let flags = if cfg!(all(target_os = "linux", target_arch = "arm")) { flags as u64 } else { 0 };
+        SDL_CreateWindow(title, w, h, flags | WINDOW_TRANSPARENT)
     }
 }
 unsafe extern "C" fn destroy_window(w: *mut c_void) {
@@ -167,9 +166,6 @@ unsafe extern "C" fn create_renderer(win: *mut c_void, _index: c_int, flags: u32
 }
 unsafe extern "C" fn destroy_renderer(r: *mut c_void) {
     unsafe { SDL_DestroyRenderer(r) }
-}
-unsafe extern "C" fn get_renderer_output_size(r: *mut c_void, w: *mut c_int, h: *mut c_int) -> c_int {
-    unsafe { rc(SDL_GetRenderOutputSize(r, w, h)) }
 }
 unsafe extern "C" fn set_draw_color(r: *mut c_void, red: u8, g: u8, b: u8, a: u8) -> c_int {
     unsafe { rc(SDL_SetRenderDrawColor(r, red, g, b, a)) }
@@ -253,9 +249,6 @@ unsafe extern "C" fn rw_from_const_mem(mem: *const c_void, size: c_int) -> *mut 
 unsafe extern "C" fn create_rgb_surface_with_format(_flags: u32, w: c_int, h: c_int, _depth: c_int, format: u32) -> *mut c_void {
     unsafe { SDL_CreateSurface(w, h, format) }
 }
-unsafe extern "C" fn get_ticks() -> u32 {
-    unsafe { SDL_GetTicks() as u32 }
-}
 unsafe extern "C" fn create_exported_window(kind: c_int) -> *const c_char {
     unsafe { webos::SDL_webOSCreateExportedWindow(kind) }
 }
@@ -266,127 +259,93 @@ unsafe extern "C" fn set_exported_window(id: *const c_char, src: *const Rect, ds
     }
 }
 
-/// SDL3, in SDL2's shape (field names and signatures of `sdl2.rs`' table)
-pub struct Sdl {
-    pub init: unsafe extern "C" fn(u32) -> c_int,
-    pub quit: unsafe extern "C" fn(),
-    pub get_error: unsafe extern "C" fn() -> *const c_char,
-    pub set_hint: unsafe extern "C" fn(*const c_char, *const c_char) -> c_int,
-    pub create_window: unsafe extern "C" fn(*const c_char, c_int, c_int, c_int, c_int, u32) -> *mut c_void,
-    pub destroy_window: unsafe extern "C" fn(*mut c_void),
-    pub create_renderer: unsafe extern "C" fn(*mut c_void, c_int, u32) -> *mut c_void,
-    pub destroy_renderer: unsafe extern "C" fn(*mut c_void),
-    pub get_renderer_output_size: unsafe extern "C" fn(*mut c_void, *mut c_int, *mut c_int) -> c_int,
-    pub set_draw_color: unsafe extern "C" fn(*mut c_void, u8, u8, u8, u8) -> c_int,
-    pub set_draw_blend_mode: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
-    pub clear: unsafe extern "C" fn(*mut c_void) -> c_int,
-    pub set_clip_rect: unsafe extern "C" fn(*mut c_void, *const Rect) -> c_int,
-    pub fill_rect: unsafe extern "C" fn(*mut c_void, *const Rect) -> c_int,
-    pub copy: unsafe extern "C" fn(*mut c_void, *mut c_void, *const Rect, *const Rect) -> c_int,
-    pub present: unsafe extern "C" fn(*mut c_void),
-    pub create_texture_from_surface: unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void,
-    pub query_texture: unsafe extern "C" fn(*mut c_void, *mut u32, *mut c_int, *mut c_int, *mut c_int) -> c_int,
-    pub destroy_texture: unsafe extern "C" fn(*mut c_void),
-    pub free_surface: unsafe extern "C" fn(*mut c_void),
-    pub poll_event: unsafe extern "C" fn(*mut Event) -> c_int,
-    pub wait_event_timeout: unsafe extern "C" fn(*mut Event, c_int) -> c_int,
-    pub create_texture: unsafe extern "C" fn(*mut c_void, u32, c_int, c_int, c_int) -> *mut c_void,
-    pub update_texture: unsafe extern "C" fn(*mut c_void, *const Rect, *const c_void, c_int) -> c_int,
-    pub set_texture_blend_mode: unsafe extern "C" fn(*mut c_void, c_int) -> c_int,
-    pub set_texture_alpha_mod: unsafe extern "C" fn(*mut c_void, u8) -> c_int,
-    pub set_texture_color_mod: unsafe extern "C" fn(*mut c_void, u8, u8, u8) -> c_int,
-    pub rw_from_const_mem: unsafe extern "C" fn(*const c_void, c_int) -> *mut c_void,
-    pub create_rgb_surface_with_format: unsafe extern "C" fn(u32, c_int, c_int, c_int, u32) -> *mut c_void,
-    pub get_ticks: unsafe extern "C" fn() -> u32,
-    pub create_exported_window: unsafe extern "C" fn(c_int) -> *const c_char,
-    pub set_exported_window: unsafe extern "C" fn(*const c_char, *const Rect, *const Rect) -> c_int,
+/// SDL3 in SDL2's shape, with fontdue for SDL2_ttf and Rust decoders for SDL2_image
+pub fn tables() -> (Sdl, Ttf, Img) {
+    let sdl = Sdl {
+        backend: Backend::Sdl3,
+        _lib: None,
+        init,
+        quit,
+        get_error,
+        set_hint,
+        create_window,
+        destroy_window,
+        create_renderer,
+        destroy_renderer,
+        set_draw_color,
+        set_draw_blend_mode,
+        clear,
+        set_clip_rect,
+        fill_rect,
+        copy,
+        present,
+        create_texture_from_surface,
+        query_texture,
+        destroy_texture,
+        free_surface,
+        poll_event,
+        wait_event_timeout,
+        create_texture,
+        update_texture,
+        set_texture_blend_mode,
+        set_texture_alpha_mod,
+        set_texture_color_mod,
+        rw_from_const_mem,
+        create_rgb_surface_with_format,
+        create_exported_window,
+        set_exported_window,
+    };
+    let ttf = Ttf { _lib: None, init: ttf_init, open_font, render_utf8_blended, font_height, size_utf8 };
+    let img = Img { _lib: None, init: img_init, load_rw };
+    (sdl, ttf, img)
 }
 
-impl Sdl {
-    /// The linked SDL3 (the SDL2 library name the caller passes is not used)
-    pub fn load(_path: &str) -> Result<Sdl, String> {
-        Ok(Sdl {
-            init,
-            quit,
-            get_error,
-            set_hint,
-            create_window,
-            destroy_window,
-            create_renderer,
-            destroy_renderer,
-            get_renderer_output_size,
-            set_draw_color,
-            set_draw_blend_mode,
-            clear,
-            set_clip_rect,
-            fill_rect,
-            copy,
-            present,
-            create_texture_from_surface,
-            query_texture,
-            destroy_texture,
-            free_surface,
-            poll_event,
-            wait_event_timeout,
-            create_texture,
-            update_texture,
-            set_texture_blend_mode,
-            set_texture_alpha_mod,
-            set_texture_color_mod,
-            rw_from_const_mem,
-            create_rgb_surface_with_format,
-            get_ticks,
-            create_exported_window,
-            set_exported_window,
-        })
+/// Triangles with per-vertex colour (and texture coordinates when tex is not null), drawn blended
+pub fn geometry(ren: *mut c_void, tex: *mut c_void, verts: &[Vertex], idx: &[c_int]) -> bool {
+    if verts.is_empty() {
+        return true;
     }
+    unsafe {
+        SDL_SetRenderDrawBlendMode(ren, super::BLENDMODE_BLEND as u32);
+        SDL_RenderGeometry(ren, tex, verts.as_ptr(), verts.len() as c_int, if idx.is_empty() { std::ptr::null() } else { idx.as_ptr() }, idx.len() as c_int)
+    }
+}
 
-    /// Triangles with per-vertex colour (and texture coordinates when tex is not null), drawn blended
-    pub fn geometry(&self, ren: *mut c_void, tex: *mut c_void, verts: &[Vertex], idx: &[c_int]) -> bool {
-        if verts.is_empty() {
-            return true;
+/// A texture into a rectangle at sub-pixel coordinates
+pub fn copy_f(ren: *mut c_void, tex: *mut c_void, src: Option<&Rect>, dst: &FRect) {
+    let s = src.map(frect);
+    unsafe { SDL_RenderTexture(ren, tex, s.as_ref().map_or(std::ptr::null(), |f| f as *const FRect), dst) };
+}
+
+/// What is on screen to a PNG file (the development preview: `JUSTIN_DR_PREVIEW`)
+pub fn save_png(ren: *mut c_void, path: &str) -> Result<(), String> {
+    let p = CString::new(path).map_err(|e| e.to_string())?;
+    let err = || unsafe { CStr::from_ptr(SDL_GetError()).to_string_lossy().into_owned() };
+    unsafe {
+        let s = SDL_RenderReadPixels(ren, std::ptr::null());
+        if s.is_null() {
+            return Err(err());
         }
-        unsafe {
-            SDL_SetRenderDrawBlendMode(ren, super::BLENDMODE_BLEND as u32);
-            SDL_RenderGeometry(ren, tex, verts.as_ptr(), verts.len() as c_int, if idx.is_empty() { std::ptr::null() } else { idx.as_ptr() }, idx.len() as c_int)
-        }
+        let ok = SDL_SavePNG(s, p.as_ptr());
+        SDL_DestroySurface(s);
+        if ok { Ok(()) } else { Err(err()) }
     }
+}
 
-    /// A rectangle at sub-pixel coordinates (the current draw colour and blend mode)
-    pub fn fill_f(&self, ren: *mut c_void, r: &FRect) {
-        unsafe { SDL_RenderFillRect(ren, r) };
-    }
-
-    /// A texture into a rectangle at sub-pixel coordinates
-    pub fn copy_f(&self, ren: *mut c_void, tex: *mut c_void, src: Option<&Rect>, dst: &FRect) {
-        let s = src.map(frect);
-        unsafe { SDL_RenderTexture(ren, tex, s.as_ref().map_or(std::ptr::null(), |f| f as *const FRect), dst) };
-    }
-
-    /// What is on screen to a PNG file (the development preview: `JUSTIN_DR_PREVIEW`)
-    pub fn save_png(&self, ren: *mut c_void, path: &str) -> Result<(), String> {
-        let p = CString::new(path).map_err(|e| e.to_string())?;
-        unsafe {
-            let s = SDL_RenderReadPixels(ren, std::ptr::null());
-            if s.is_null() {
-                return Err(self.error());
-            }
-            let ok = SDL_SavePNG(s, p.as_ptr());
-            SDL_DestroySurface(s);
-            if ok { Ok(()) } else { Err(self.error()) }
-        }
-    }
+pub fn surface_pixels(surf: *mut c_void) -> (c_int, *mut c_void) {
+    let head = unsafe { &*(surf as *const SurfaceHead) };
+    (head.pitch, head.pixels)
 }
 
 /// The start of SDL3's SDL_Surface: enough to reach the pixels (the format is an enum here, a pointer in SDL2)
 #[repr(C)]
-pub struct SurfaceHead {
-    pub flags: u32,
-    pub format: u32,
-    pub w: c_int,
-    pub h: c_int,
-    pub pitch: c_int,
-    pub pixels: *mut c_void,
+struct SurfaceHead {
+    flags: u32,
+    format: u32,
+    w: c_int,
+    h: c_int,
+    pitch: c_int,
+    pixels: *mut c_void,
 }
 
 /// RGBA rows into a new SDL3 surface (RGBA32), or null with SDL's error set
@@ -456,20 +415,6 @@ unsafe extern "C" fn size_utf8(font: *mut c_void, text: *const c_char, w: *mut c
     0
 }
 
-pub struct Ttf {
-    pub init: unsafe extern "C" fn() -> c_int,
-    pub open_font: unsafe extern "C" fn(*const c_char, c_int) -> *mut c_void,
-    pub render_utf8_blended: unsafe extern "C" fn(*mut c_void, *const c_char, Color) -> *mut c_void,
-    pub font_height: unsafe extern "C" fn(*mut c_void) -> c_int,
-    pub size_utf8: unsafe extern "C" fn(*mut c_void, *const c_char, *mut c_int, *mut c_int) -> c_int,
-}
-
-impl Ttf {
-    pub fn load(_path: &str) -> Result<Ttf, String> {
-        Ok(Ttf { init: ttf_init, open_font, render_utf8_blended, font_height, size_utf8 })
-    }
-}
-
 // --- SDL2_image in SDL2's shape: decode.rs ---
 
 unsafe extern "C" fn img_init(flags: c_int) -> c_int {
@@ -494,17 +439,6 @@ unsafe extern "C" fn load_rw(io: *mut c_void, free: c_int) -> *mut c_void {
     }
 }
 
-pub struct Img {
-    pub init: unsafe extern "C" fn(c_int) -> c_int,
-    pub load_rw: unsafe extern "C" fn(*mut c_void, c_int) -> *mut c_void,
-}
-
-impl Img {
-    pub fn load(_path: &str) -> Result<Img, String> {
-        Ok(Img { init: img_init, load_rw })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -518,8 +452,7 @@ mod tests {
     #[test]
     fn images_decode_into_sdl3_surfaces_through_the_sdl2_shaped_calls() {
         // The real SDL3 (the host's) behind Img/Sdl: an SDL_IOStream in, a surface out, as images.rs uses them
-        let sdl = Sdl::load("").unwrap();
-        let img = Img::load("").unwrap();
+        let (sdl, _, img) = tables();
         let data = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sdl/fixtures/tile.png")).unwrap();
         unsafe {
             let rw = (sdl.rw_from_const_mem)(data.as_ptr() as *const c_void, data.len() as c_int);

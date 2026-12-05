@@ -16,7 +16,7 @@ use crate::misc::keymap::{self, HeadStep, NumberAction, RouteCtx, Tail};
 use crate::net::Net;
 use crate::prefetch::{self, Begin, PrefetchSoon, StartRest, Target};
 use crate::shell::{self, Shell};
-use crate::sdl::{self, Event, Img, Rect, Sdl, Ttf};
+use crate::sdl::{self, Event, Rect};
 use crate::ui::gfx::{Gfx, rect, rgba};
 use crate::ui::images::Images;
 use crate::ui::menu::{Menu, MenuKey, Section, unix_ms};
@@ -1052,33 +1052,8 @@ fn icon_url() -> String {
 }
 
 pub fn run() -> Result<(), String> {
-    let sdl = Arc::new(Sdl::load("libSDL2-2.0.so.0")?);
-    let ttf = Ttf::load("libSDL2_ttf-2.0.so.0")?;
-    let img = Arc::new(Img::load("libSDL2_image-2.0.so.0")?);
-    // The app takes the remote's Back itself (LG's SDL; otherwise webOS closes the app on Back)
-    sdl.hint("SDL_WEBOS_ACCESS_POLICY_KEYS_BACK", "true");
-    sdl.hint("SDL_WEBOS_CURSOR_SLEEP_TIME", "1000");
-    // Linear filtering: scaled artwork (the focus lift) stays smooth
-    sdl.hint("SDL_RENDER_SCALE_QUALITY", "1");
-    unsafe {
-        if (sdl.init)(sdl::INIT_VIDEO | sdl::INIT_EVENTS) != 0 {
-            return Err(format!("SDL_Init: {}", sdl.error()));
-        }
-        if (ttf.init)() != 0 {
-            return Err("TTF_Init failed".into());
-        }
-        let got = (img.init)(sdl::IMG_INIT_JPG | sdl::IMG_INIT_PNG);
-        crate::log(&format!("IMG_Init: {got:#x}"));
-    }
-    let title = CString::new("Justin's DR").unwrap();
-    let win = unsafe { (sdl.create_window)(title.as_ptr(), 0, 0, W, H, sdl::WINDOW_FULLSCREEN) };
-    if win.is_null() {
-        return Err(format!("SDL_CreateWindow: {}", sdl.error()));
-    }
-    let ren = unsafe { (sdl.create_renderer)(win, -1, sdl::RENDERER_ACCELERATED | sdl::RENDERER_PRESENTVSYNC) };
-    if ren.is_null() {
-        return Err(format!("SDL_CreateRenderer: {}", sdl.error()));
-    }
+    // SDL3 (linked in) or, if it does not start, the TV's SDL2: sdl/mod.rs
+    let sdl::Started { sdl, ttf, img, win, ren } = sdl::start(W, H)?;
     let net = Net::new();
     let mut env = Env {
         gfx: Gfx::new(sdl.clone(), ttf, ren),
@@ -1093,12 +1068,15 @@ pub fn run() -> Result<(), String> {
     crate::log("first frame");
 
     // The video window the media server draws into, full screen under this surface
+    // (Without one the screens still work and the log says why video cannot show)
     let window_id = unsafe {
         let p = (sdl.create_exported_window)(0);
         if p.is_null() {
-            return Err(format!("SDL_webOSCreateExportedWindow: {}", sdl.error()));
+            crate::log(&format!("SDL_webOSCreateExportedWindow failed, no video: {}", sdl.error()));
+            String::new()
+        } else {
+            std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
         }
-        std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
     };
     let full = Rect { x: 0, y: 0, w: W, h: H };
     let window_cstr = CString::new(window_id.clone()).unwrap();
@@ -1111,6 +1089,7 @@ pub fn run() -> Result<(), String> {
     let mut frames = 0u64;
     // Where the video window shows (a view asks with `LiveState::video`: the Live preview box; zero = full screen)
     let mut video_at = [0i32; 4];
+    let mut preview = crate::preview::Preview::from_env();
     while !app.quit {
         let mut ev = Event::default();
         let idle = app.life.hidden() || Instant::now() >= env.redraw_until;
@@ -1140,6 +1119,18 @@ pub fn run() -> Result<(), String> {
             got = unsafe { (sdl.poll_event)(&mut ev) };
         }
         app.key_tick(&mut env);
+        if let Some(p) = &mut preview {
+            let now = Instant::now();
+            if let Some(key) = p.next_key(now) {
+                crate::log(&format!("preview: key {key:?}"));
+                app.dispatch(&mut env, key);
+            }
+            env.redraw_until = now + Duration::from_millis(100);
+            if p.done(now) {
+                env.gfx.snapshot(&p.path);
+                app.quit = true;
+            }
+        }
         app.update(&mut env);
         let want = app.live.video.get();
         if want != video_at {

@@ -1,9 +1,9 @@
 [package]
 name = "justin-dr-tv"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 license = "GPL-3.0-only"
-description = "Justin's DR for LG webOS: an unofficial DR player on the TV's own SDL2 and media server (armv7)"
+description = "Justin's DR for LG webOS: an unofficial DR player on webosbrew's SDL3 (the TV's SDL2 as fallback) and the TV's media server (armv7)"
 authors = ["Justin Fabricius"]
 repository = "https://github.com/jufa2401/bolli-dr"
 
@@ -11,12 +11,14 @@ repository = "https://github.com/jufa2401/bolli-dr"
 members = ["core"]
 
 [features]
-default = ["sdl2"]
-# The TV's own SDL2 2.0.10, SDL2_ttf and SDL2_image, dlopened at run time (the shipped app)
-sdl2 = []
-# webosbrew's SDL3 for webOS linked in statically (vendor/sdl3, `bun scripts/fetch-sdl3.ts`), text by fontdue and
-# JPEG/PNG by Rust decoders. Wins over `sdl2` when both are on. docs/sdl3.md
+default = ["sdl3"]
+# webosbrew's SDL3 for webOS linked in statically (vendor/sdl3: build.rs fetches the pinned release with
+# scripts/fetch-sdl3.ts), text by fontdue on LG's fonts, JPEG/PNG by Rust decoders; the TV's SDL2 stays the fallback
+# when SDL3 does not start. docs/sdl3.md
 sdl3 = ["dep:fontdue", "dep:zune-jpeg", "dep:png"]
+# The TV's SDL2 only (a rollback build: `--no-default-features --features sdl2`; the SDL2 backend is always compiled,
+# so this feature only names the build)
+sdl2 = []
 
 [dependencies]
 justin-dr-core = { path = "core" }

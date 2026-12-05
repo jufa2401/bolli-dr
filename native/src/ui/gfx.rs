@@ -1,9 +1,12 @@
 //! Drawing on the SDL renderer: filled and rounded rectangles, focus rings, gradients, images and text (LG's fonts
 //! through SDL2_ttf, each string kept as a texture while it is drawn). Everything is in 1920x1080 screen pixels.
 //! Rounded shapes come from small generated textures (a circle, its inverse and rings, per radius), drawn as four
-//! corners plus plain rectangles, so nothing is stretched.
+//! corners plus plain rectangles, so nothing is stretched. Where the backend has GPU geometry (SDL3: `Sdl::geometry`)
+//! they are antialiased triangle meshes instead (`mesh.rs`), gradients are vertex colours, and the `_f` calls draw at
+//! sub-pixel positions (smooth scrolling and focus lifts); on SDL2 those round to whole pixels and draw as before.
 
-use crate::sdl::{self, Color, Rect, Sdl, Ttf};
+use super::mesh::Mesh;
+use crate::sdl::{self, Color, FRect, Rect, Sdl, Ttf};
 use std::collections::HashMap;
 use std::ffi::{CString, c_void};
 use std::sync::Arc;
@@ -38,6 +41,20 @@ pub fn scaled(r: Rect, s: f32) -> Rect {
 
 pub fn grown(r: Rect, by: i32) -> Rect {
     Rect { x: r.x - by, y: r.y - by, w: r.w + 2 * by, h: r.h + 2 * by }
+}
+
+pub const fn frect(x: f32, y: f32, w: f32, h: f32) -> FRect {
+    FRect { x, y, w, h }
+}
+
+/// `scaled` at sub-pixel precision
+pub fn scaled_f(r: FRect, s: f32) -> FRect {
+    let (w, h) = (r.w * s, r.h * s);
+    FRect { x: r.x - (w - r.w) / 2.0, y: r.y - (h - r.h) / 2.0, w, h }
+}
+
+pub fn grown_f(r: FRect, by: f32) -> FRect {
+    FRect { x: r.x - by, y: r.y - by, w: r.w + 2.0 * by, h: r.h + 2.0 * by }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -81,6 +98,11 @@ pub struct Gfx {
     grad_down: Tex,
     grad_right: Tex,
     frame: u64,
+    /// GPU geometry (SDL3): shapes as meshes, positions in floats
+    smooth: bool,
+    mesh: Mesh,
+    /// The development preview's screenshot, taken before the next present
+    snapshot: Option<String>,
 }
 
 impl Gfx {
@@ -89,6 +111,9 @@ impl Gfx {
         let grad_down = make_tex(&sdl, ren, 1, 256, &grad);
         let grad_right = make_tex(&sdl, ren, 256, 1, &grad);
         Gfx {
+            smooth: sdl.has_geometry(),
+            mesh: Mesh::default(),
+            snapshot: None,
             sdl,
             ttf,
             ren,
@@ -114,6 +139,10 @@ impl Gfx {
     }
 
     pub fn present(&mut self) {
+        if let Some(path) = self.snapshot.take() {
+            let r = self.sdl.save_png(self.ren, &path);
+            crate::log(&format!("preview: screen to {path}: {r:?}"));
+        }
         unsafe { (self.sdl.present)(self.ren) };
         if self.texts.len() > TEXT_CAP {
             let frame = self.frame;
@@ -164,6 +193,22 @@ impl Gfx {
         r.min(dst.w / 2).min(dst.h / 2).max(0)
     }
 
+    /// Save the next frame to a PNG before it is presented (the development preview)
+    pub fn snapshot(&mut self, path: &str) {
+        self.snapshot = Some(path.to_string());
+    }
+
+    /// Whether drawing has GPU geometry and sub-pixel positions (SDL3)
+    pub fn smooth(&self) -> bool {
+        self.smooth
+    }
+
+    /// Draws and empties the mesh built since the last call
+    fn flush_mesh(&mut self) {
+        self.sdl.geometry(self.ren, std::ptr::null_mut(), &self.mesh.verts, &self.mesh.idx);
+        self.mesh.clear();
+    }
+
     /// A rectangle with rounded corners
     pub fn round_fill(&mut self, dst: Rect, radius: i32, c: Color) {
         let r = Self::radius(radius, dst);
@@ -172,6 +217,9 @@ impl Gfx {
         }
         if c.a == 0 {
             return;
+        }
+        if self.smooth {
+            return self.round_fill_f(dst.into(), r as f32, c);
         }
         let disc = self.disc(r);
         self.corners(disc, r, dst, c);
@@ -183,6 +231,9 @@ impl Gfx {
     /// A ring of width t inside dst's edge, rounded (the focus ring: dst grown by t around the focused frame)
     pub fn round_ring(&mut self, dst: Rect, radius: i32, t: i32, c: Color) {
         let r = Self::radius(radius, dst).max(t);
+        if self.smooth {
+            return self.round_ring_f(dst.into(), r as f32, t as f32, c);
+        }
         let ring = self.ring(r, t);
         self.corners(ring, r, dst, c);
         self.fill(rect(dst.x + r, dst.y, dst.w - 2 * r, t), c);
@@ -194,6 +245,9 @@ impl Gfx {
     /// Paints the outside of dst's rounded corners in bg: an image under it gets round corners (on a plain ground)
     pub fn round_corners(&mut self, dst: Rect, radius: i32, bg: Color) {
         let r = Self::radius(radius, dst);
+        if r >= 2 && self.smooth {
+            return self.round_corners_f(dst.into(), r as f32, bg);
+        }
         if r >= 2 {
             let mask = self.mask(r);
             self.corners(mask, r, dst, bg);
@@ -215,6 +269,11 @@ impl Gfx {
         let (lo, hi) = (a0.min(a1), a0.max(a1));
         if hi <= 0.0 || dst.w <= 0 || dst.h <= 0 {
             return;
+        }
+        if self.smooth {
+            // One quad with the alpha in its vertex colours: smooth both ways, no strips
+            self.mesh.gradient(dst.into(), c, a0, a1, vertical);
+            return self.flush_mesh();
         }
         if lo > 0.0 {
             self.fill(dst, faded(c, lo));
@@ -248,6 +307,61 @@ impl Gfx {
                 }
             }
         }
+    }
+
+    /// `fill` at sub-pixel coordinates (antialiased edges with geometry)
+    pub fn fill_f(&mut self, r: FRect, c: Color) {
+        if !self.smooth {
+            return self.fill(r.round(), c);
+        }
+        if c.a == 0 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        self.mesh.round_rect(r, 0.0, c, 1.0);
+        self.flush_mesh();
+    }
+
+    /// `round_fill` at sub-pixel coordinates and radius
+    pub fn round_fill_f(&mut self, r: FRect, radius: f32, c: Color) {
+        if !self.smooth {
+            return self.round_fill(r.round(), radius.round() as i32, c);
+        }
+        if c.a == 0 {
+            return;
+        }
+        self.mesh.round_rect(r, radius, c, 1.0);
+        self.flush_mesh();
+    }
+
+    /// `round_ring` at sub-pixel coordinates
+    pub fn round_ring_f(&mut self, r: FRect, radius: f32, t: f32, c: Color) {
+        if !self.smooth {
+            return self.round_ring(r.round(), radius.round() as i32, t.round() as i32, c);
+        }
+        if c.a == 0 {
+            return;
+        }
+        self.mesh.ring(r, radius.max(t), t, c, 1.0);
+        self.flush_mesh();
+    }
+
+    /// `round_corners` at sub-pixel coordinates
+    pub fn round_corners_f(&mut self, r: FRect, radius: f32, bg: Color) {
+        if !self.smooth {
+            return self.round_corners(r.round(), radius.round() as i32, bg);
+        }
+        self.mesh.corner_mask(r, radius, bg);
+        self.flush_mesh();
+    }
+
+    /// `image` at sub-pixel coordinates
+    pub fn image_f(&mut self, tex: *mut c_void, dst: FRect, alpha: f32) {
+        let c = white(alpha);
+        unsafe {
+            (self.sdl.set_texture_color_mod)(tex, c.r, c.g, c.b);
+            (self.sdl.set_texture_alpha_mod)(tex, c.a);
+        }
+        self.sdl.copy_f(self.ren, tex, None, &dst);
     }
 
     /// A texture of RGBA pixels (a decoded preview frame); free it with `drop_texture`
