@@ -250,6 +250,17 @@ impl Gfx {
         }
     }
 
+    /// A texture of RGBA pixels (a decoded preview frame); free it with `drop_texture`
+    pub fn texture_rgba(&mut self, w: i32, h: i32, rgba_px: &[u8]) -> Tex {
+        make_tex(&self.sdl, self.ren, w, h, rgba_px)
+    }
+
+    pub fn drop_texture(&mut self, tex: Tex) {
+        if !tex.ptr.is_null() {
+            unsafe { (self.sdl.destroy_texture)(tex.ptr) };
+        }
+    }
+
     /// An image texture into dst at an opacity (0..1)
     pub fn image(&mut self, tex: *mut c_void, dst: Rect, alpha: f32) {
         self.copy(tex, None, dst, white(alpha));

@@ -1,7 +1,8 @@
 //! The on-demand player (src/dr/player/vod-player.ts + src/player/osd.ts, menu.ts): the title plays through the TV's
 //! media server into the video window under the app's surface, which is transparent here but for the info bar,
-//! the menu, DR's subtitles and the end card. Keys: OK pause/play, Left/Right seek (steps add up, quick presses
-//! take bigger steps), Up the info bar (again: the menu), Down the menu, Blue the bar, Back leaves. It resumes
+//! the menu, DR's subtitles and the end card. Keys: OK pause/play, Left/Right scrub (`views/scrub.rs`, docs/scrubbing.md:
+//! the picture holds, a marker moves in growing steps with the keyframe at the target over it, one seek and play
+//! when the presses rest or on OK, Back undoes), Up the info bar (again: the menu), Down the menu, Blue the bar, Back leaves. It resumes
 //! where the user stopped, remembers the position (`playstate`; DR gets it once there is a login), draws DR's WebVTT
 //! subtitles itself, and at the end counts down to the next episode or shows one of DR's suggestions.
 //!
@@ -35,7 +36,8 @@ use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::views::shelf::{Shelf, ShelfKey};
 use crate::starttiming::StartTimes;
-use crate::vod::{self, Reporter, SeekKeys, Watched};
+use crate::views::scrub::Scrub;
+use crate::vod::{self, Reporter, Watched};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -48,6 +50,10 @@ const STALL_MS: u64 = vod::STALL_S * 1000;
 const STALL_AGAIN_MS: u64 = 60_000;
 /// A held title that the media server does not show playing this long after Resume is loaded afresh
 const CONTINUE_WAIT_MS: u64 = 3000;
+/// After a scrub's seek the bar shows the target until the media server reports a position this near it (its seek
+/// lands on a keyframe, up to a segment early), or LANDING_MS pass
+const LANDING_NEAR_MS: u64 = 12_000;
+const LANDING_MS: u64 = 4000;
 
 // ---- pure bookkeeping
 
@@ -345,7 +351,10 @@ pub struct VodPlayerView {
     // The bar, menu, seeking
     osd: OsdTimer,
     menu: PlayerMenu<MenuId>,
-    seek: SeekKeys,
+    scrub: Scrub,
+    /// A scrub's seek went out: the bar shows its target (ms) until the media server reports a new position near it,
+    /// or until the deadline (ms) passes; and the position it reported before the seek
+    landing: Option<(u64, u64, u64)>,
     running: bool,
     was_paused: bool,
     // The end
@@ -442,7 +451,8 @@ impl VodPlayerView {
             raise_since: 0,
             osd: OsdTimer::default(),
             menu: PlayerMenu::default(),
-            seek: SeekKeys::new(),
+            scrub: Scrub::default(),
+            landing: None,
             running: false,
             was_paused: false,
             next: None,
@@ -513,7 +523,8 @@ impl VodPlayerView {
         // The title Back left a moment ago is still loaded paused: it continues where it stood (vod-player.ts `play`)
         self.timing = Some(StartMarks { lead_ms: crate::starttiming::key_lead_ms(), begun_ms: self.now_ms, command_ms: None, prepared: crate::prefetch::prepared().ready(&id) });
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
-        self.seek.cancel();
+        self.scrub.title(ctx, None);
+        self.landing = None;
         self.menu.close();
         self.shelf.close();
         self.follow_series(ctx);
@@ -621,6 +632,8 @@ impl VodPlayerView {
         };
         let max = playstate::wishes().quality.max_height();
         crate::log(&format!("vod {}: {:?} {}", self.item.id, stream.kind, stream.url));
+        // The scrub preview reads the master's I-frame playlist (upstream, not the proxy's address)
+        self.scrub.title(ctx, (stream.kind == StreamKind::Hls).then_some(stream.url.as_str()));
         self.prepare = ctx.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
     }
 
@@ -731,10 +744,13 @@ impl VodPlayerView {
     }
 
     fn content(&self, st: &Status) -> OsdContent {
-        let pos = self.seek.pending().map(|s| (s * 1000.0) as u64).unwrap_or_else(|| self.pos_ms(st));
+        // (Scrubbing: the time and the fill say where the picture holds; the card over the marker says the target)
+        let pos = self.landing.map_or_else(|| self.pos_ms(st), |(at, _, _)| at);
         let dur = self.duration_ms(st);
         let (time, share) = vod::time_line(pos, dur);
-        let line = if !self.problem.is_empty() || self.running {
+        let line = if self.scrub.active() {
+            "OK: afspil herfra  ·  Back: fortryd".to_string()
+        } else if !self.problem.is_empty() || self.running {
             keys_line(&self.keys_state(st)).to_string()
         } else {
             "Henter …".to_string()
@@ -744,7 +760,8 @@ impl VodPlayerView {
             title: self.item.title.clone(),
             time,
             share: share as f32,
-            marker: self.seek.pending().map(|s| if dur > 0 { (s * 1000.0 / dur as f64).min(1.0) as f32 } else { 0.0 }),
+            marker: self.scrub.keys.share(),
+            scrubbing: self.scrub.active(),
             description: self.item.description.clone(),
             // (The shelf sits where the description would push the bar)
             show_description: self.osd.asked() && !self.shelf.is_open(),
@@ -756,29 +773,64 @@ impl VodPlayerView {
     }
 
     fn stays(&self, st: &Status) -> bool {
-        bar_stays(is_paused(st), st.ended, self.seek.pending().is_some(), self.countdown.active(), self.suggesting, !self.problem.is_empty(), self.menu.is_open()) || self.shelf.is_open()
+        bar_stays(is_paused(st), st.ended, self.scrub.active(), self.countdown.active(), self.suggesting, !self.problem.is_empty(), self.menu.is_open()) || self.shelf.is_open()
     }
 
-    /// Left/Right: steps add up while presses repeat; quick presses take bigger steps. Each goes to the media
-    /// server at once (before the title plays, it becomes the start).
+    /// Left/Right (docs/scrubbing.md): while the picture runs, a scrub: the picture holds, the target moves in
+    /// growing steps with its keyframe over the bar, and `commit_scrub` seeks once. Before the picture runs each press
+    /// moves the start (or seeks) at once, 10 s.
     fn seek_key(&mut self, ctx: &mut Ctx, direction: i32) {
         let st = ctx.live.status.clone();
         // From the end card: back into the title
         self.hide_end_card();
-        let current = if self.sent { self.pos_ms(&st) as f64 / 1000.0 } else { self.start_at_s };
         let duration = self.duration_ms(&st) as f64 / 1000.0;
-        let target = self.seek.press(self.now_ms, direction, current, duration);
         self.show_osd(ctx, false);
-        if self.sent {
-            ctx.media(Cmd::Seek((target * 1000.0) as u64));
-            // After the end the pipeline stands still: a seek there plays on from the target
-            if st.ended {
-                ctx.media(Cmd::Resume);
+        if !self.running {
+            let current = if self.sent { self.pos_ms(&st) as f64 / 1000.0 } else { self.start_at_s };
+            self.scrub.keys.press(self.now_ms, direction, current, duration, false);
+            let target = self.scrub.keys.commit().map_or(current, |e| e.at);
+            if self.sent {
+                ctx.media(Cmd::Seek((target * 1000.0) as u64));
+                self.stall.restart(self.now_ms);
+            } else {
+                self.start_at_s = target;
             }
-            self.stall.restart(self.now_ms);
-        } else {
-            self.start_at_s = target;
+            return;
         }
+        let first = !self.scrub.active();
+        let playing = self.playing(&st);
+        let current = self.landing.map_or_else(|| self.pos_ms(&st), |(at, _, _)| at) as f64 / 1000.0;
+        self.scrub.press(ctx, direction, self.now_ms, current, duration, playing);
+        // The picture holds while scrubbing
+        if first && playing {
+            ctx.media(Cmd::Pause);
+        }
+    }
+
+    /// The scrub ends at its target: one seek, then it plays (play: false for the remote's ⏸, which stays paused)
+    fn commit_scrub(&mut self, ctx: &mut Ctx, play: bool) {
+        let Some(end) = self.scrub.keys.commit() else { return };
+        self.scrub.ended(ctx);
+        let at = (end.at * 1000.0) as u64;
+        crate::log(&format!("vod {}: scrub to {at} ms{}", self.item.id, if play { ", play" } else { "" }));
+        ctx.media(Cmd::Seek(at));
+        if play {
+            ctx.media(Cmd::Resume);
+        }
+        self.landing = Some((at, self.now_ms + LANDING_MS, ctx.live.status.position_ms));
+        self.stall.restart(self.now_ms);
+        self.show_osd(ctx, false);
+    }
+
+    /// Back while scrubbing: no seek; the title plays on where it stood if it played
+    fn cancel_scrub(&mut self, ctx: &mut Ctx) {
+        let Some(end) = self.scrub.keys.cancel() else { return };
+        self.scrub.ended(ctx);
+        if end.was_playing {
+            ctx.media(Cmd::Resume);
+        }
+        self.stall.restart(self.now_ms);
+        self.show_osd(ctx, false);
     }
 
     fn open_menu(&mut self, ctx: &mut Ctx) {
@@ -983,6 +1035,8 @@ impl View for VodPlayerView {
         self.back_pressed = false;
         self.opening = false;
         self.continuing = None;
+        self.scrub.close(ctx);
+        self.landing = None;
         self.sent = false;
         self.running = false;
         self.osd.hide();
@@ -1099,7 +1153,7 @@ impl View for VodPlayerView {
                         self.save(ctx, secs, duration, false);
                     }
                 }
-                let watching = self.playing(&st) && self.seek.pending().is_none();
+                let watching = self.playing(&st) && !self.scrub.active();
                 match self.stall.check(now, st.position_ms, watching) {
                     Stall::None => {}
                     Stall::Reload => {
@@ -1112,8 +1166,17 @@ impl View for VodPlayerView {
                 }
             }
         }
-        // Presses have rested: the pending jump is done
-        let _ = self.seek.settle(now);
+        // Presses have rested: the scrub's one seek, then it plays
+        if self.scrub.keys.due(now) {
+            self.commit_scrub(ctx, true);
+        }
+        let _ = self.scrub.update(ctx);
+        // A scrub's seek has landed (the media server reports near the target), or it took too long to say
+        if let Some((at, until, before)) = self.landing {
+            if (st.position_ms != before && st.position_ms.abs_diff(at) <= LANDING_NEAR_MS) || now >= until {
+                self.landing = None;
+            }
+        }
         let stay = self.stays(&st);
         if self.osd.tick(now, stay) {
             ctx.animate(Duration::from_millis(100));
@@ -1123,7 +1186,8 @@ impl View for VodPlayerView {
             Count::Show(_) | Count::None => {}
         }
         // Subtitles: the text at the playing position
-        let text = if self.running { self.track.as_ref().and_then(|t| t.text_at_ms(self.pos_ms(&st))).unwrap_or("").to_string() } else { String::new() };
+        // (Not while scrubbing: the card sits where the raised subtitles would)
+        let text = if self.running && !self.scrub.active() { self.track.as_ref().and_then(|t| t.text_at_ms(self.pos_ms(&st))).unwrap_or("").to_string() } else { String::new() };
         if text != self.sub_text {
             self.sub_text = text;
         }
@@ -1137,7 +1201,8 @@ impl View for VodPlayerView {
         // Draw when something that shows changed
         let c = self.content(&st);
         let sig = format!(
-            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            self.scrub.sig(),
             self.shelf.sig(),
             self.where_line,
             self.osd.shown(),
@@ -1176,12 +1241,32 @@ impl View for VodPlayerView {
         if self.osd.shown() {
             let c = self.content(&st);
             osd::draw(ctx, &c);
+            if c.scrubbing {
+                // (The info bar's layout while scrubbing: no description)
+                self.scrub.draw(ctx, &osd::layout(0, !c.message.is_empty()));
+            }
         }
         self.menu.draw(ctx);
     }
 
     fn key(&mut self, ctx: &mut Ctx, key: Key) -> bool {
         self.tick_clock(ctx);
+        // Scrubbing: OK and ▶ seek there and play, ⏸ seeks and stays paused, Back undoes; another key seeks and plays,
+        // then does what it does
+        if self.scrub.active() {
+            match key {
+                Key::Left | Key::Right => {}
+                Key::Back => {
+                    self.cancel_scrub(ctx);
+                    return true;
+                }
+                Key::Ok | Key::Play | Key::Pause => {
+                    self.commit_scrub(ctx, key != Key::Pause);
+                    return true;
+                }
+                _ => self.commit_scrub(ctx, true),
+            }
+        }
         if self.menu.is_open() {
             return match self.menu.key(key) {
                 PmKey::Pick(id) => {

@@ -70,6 +70,9 @@ pub const F_PM_ITEM: Font = font(30, false);
 pub const F_PM_ITEM_CHOSEN: Font = font(30, true);
 pub const F_NEXT_LABEL: Font = font(22, true);
 pub const F_NEXT_TITLE: Font = font(30, true);
+/// The scrub card over the bar: the target's time, how far from where the picture stands
+pub const F_SCRUB_TIME: Font = font(48, true);
+pub const F_SCRUB_DELTA: Font = font(28, false);
 /// DR's subtitles on demand (.subtitle-text)
 pub const F_SUBTITLE: Font = font(51, true);
 

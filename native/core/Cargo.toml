@@ -18,8 +18,9 @@ test-util = []
 # decrypts AES-128 itself (AVPlayer, hlsdemux2) builds without it: `default-features = false`.
 hlsproxy = ["dep:tiny_http", "dep:aes", "dep:cbc"]
 # The scrub preview (`thumbs`): keyframes of the title's HLS I-frame playlist decoded with OpenH264 (C++, built from
-# source by the openh264 crate; ~250 KB on armv7), AES-128 titles decrypted. Both apps use it.
-thumbs = ["dep:openh264", "dep:aes", "dep:cbc"]
+# source by openh264-sys2, the decoder only: its encoder stays out of the binary), AES-128 titles decrypted. Both
+# apps use it.
+thumbs = ["dep:openh264-sys2", "dep:aes", "dep:cbc"]
 # The desktop app's "Safe Storage" (`api::safe_storage`): the login sealed with AES-256-GCM in store.json under a
 # random key kept in the OS keychain. The TV app builds without it (its login stays in the 0600 file).
 safe-storage = ["dep:aes-gcm", "dep:getrandom"]
@@ -38,7 +39,7 @@ percent-encoding = "2.3.2"
 url = "2.5.9"
 aes-gcm = { version = "0.11.1", optional = true }
 getrandom = { version = "0.4.3", optional = true }
-openh264 = { version = "0.9.10", optional = true }
+openh264-sys2 = { version = "0.9.10", default-features = false, features = ["source"], optional = true }
 
 [dev-dependencies]
 insta = "1.49.0"

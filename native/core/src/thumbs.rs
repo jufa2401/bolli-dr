@@ -1,7 +1,7 @@
 //! The scrub preview: the keyframe at the scrub target, from the title's HLS I-frame playlist (`iframes`), cut out
 //! of its fMP4 (`fmp4`), decrypted for DR's AES-128 titles (`aes128`, the key the player's own playlists use) and
-//! decoded to RGBA with OpenH264 (Cisco's software H.264 decoder, compiled from source by the `openh264` crate; a
-//! 640x360 keyframe takes ~1.5 ms on an M1 and an estimated 15-40 ms on the TV's ARM cores). Shared by both apps.
+//! decoded to RGBA with OpenH264 (Cisco's software H.264 decoder, compiled from source by `openh264-sys2`, decoder only;
+//! a 640x360 keyframe takes ~1.5 ms on an M1 and an estimated 15-40 ms on the TV's ARM cores). Shared by both apps.
 //!
 //! `Preview` is the UI thread's side: `open` names the title's HLS master (nothing is fetched yet), each scrub
 //! press calls `want` with the target and where the next presses would go, `update` (every frame) collects what
@@ -70,23 +70,99 @@ impl Frame {
     }
 }
 
-/// One H.264 keyframe (Annex B, led by its SPS/PPS) to RGBA: (width, height, pixels)
+/// One H.264 keyframe (Annex B, led by its SPS/PPS) to RGBA: (width, height, pixels). OpenH264's decoder is
+/// called directly (`openh264-sys2`): the `openh264` crate's API table also links the encoder, ~330 KB on armv7.
 pub fn decode(annex_b: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    use openh264::decoder::{DecodedYUV, Decoder};
-    use openh264::formats::YUVSource;
-    fn rgba(y: &DecodedYUV<'_>) -> (u32, u32, Vec<u8>) {
-        let (w, h) = y.dimensions();
-        let mut px = vec![0; w * h * 4];
-        y.write_rgba8(&mut px);
-        (w as u32, h as u32, px)
+    use openh264_sys2 as sys;
+    use std::os::raw::{c_int, c_void};
+    use std::ptr::null_mut;
+
+    struct Dec(*mut sys::ISVCDecoder);
+    impl Drop for Dec {
+        fn drop(&mut self) {
+            // SAFETY: created by WelsCreateDecoder and not freed elsewhere; Uninitialize is valid after a failed
+            // Initialize too (OpenH264's own wrapper does the same)
+            unsafe {
+                if let Some(un) = (**self.0).Uninitialize {
+                    un(self.0);
+                }
+                sys::source::APILoader::WelsDestroyDecoder(self.0);
+            }
+        }
     }
-    let mut dec = Decoder::new().map_err(|e| format!("decoder: {e}"))?;
-    let got = dec.decode(annex_b).map_err(|e| format!("decode: {e}"))?.map(|y| rgba(&y));
-    match got {
-        Some(r) => Ok(r),
+    let len = c_int::try_from(annex_b.len()).map_err(|_| "keyframe too big")?;
+    if len == 0 {
+        return Err("empty keyframe".into());
+    }
+    let mut raw: *mut sys::ISVCDecoder = null_mut();
+    // SAFETY: the out pointer is valid; a non-zero result or null leaves nothing to free
+    if unsafe { sys::source::APILoader::WelsCreateDecoder(&mut raw) } != 0 || raw.is_null() {
+        return Err("decoder: not created".into());
+    }
+    let dec = Dec(raw);
+    // SAFETY: `dec.0` points at the decoder's vtable pointer for as long as `dec` lives; every buffer passed below
+    // outlives its call, and the picture's planes are read before the decoder is dropped
+    unsafe {
+        let vt = &**dec.0;
+        let params = sys::SDecodingParam {
+            pFileNameRestructed: null_mut(),
+            uiCpuLoad: 0,
+            uiTargetDqLayer: 0,
+            eEcActiveIdc: 0,
+            bParseOnly: false,
+            sVideoProperty: sys::SVideoProperty { size: 0, eVideoBsType: 0 },
+        };
+        if let Some(set) = vt.SetOption {
+            let mut quiet: c_int = sys::WELS_LOG_QUIET as c_int;
+            set(dec.0, sys::DECODER_OPTION_TRACE_LEVEL, (&raw mut quiet).cast::<c_void>());
+        }
+        if (vt.Initialize.ok_or("no Initialize")?)(dec.0, &params) != 0 {
+            return Err("decoder: not initialised".into());
+        }
+        let mut dst = [null_mut::<u8>(); 3];
+        let mut info: sys::SBufferInfo = std::mem::zeroed();
+        let state = (vt.DecodeFrameNoDelay.ok_or("no DecodeFrameNoDelay")?)(dec.0, annex_b.as_ptr(), len, dst.as_mut_ptr(), &mut info);
+        if state != 0 {
+            return Err(format!("decode: state {state:#x}"));
+        }
         // A decoder that holds the picture back gives it on flush
-        None => dec.flush_remaining().map_err(|e| format!("flush: {e}"))?.first().map(rgba).ok_or_else(|| "no picture".to_string()),
+        if info.iBufferStatus != 1 {
+            if let Some(flush) = vt.FlushFrame {
+                flush(dec.0, dst.as_mut_ptr(), &mut info);
+            }
+        }
+        if info.iBufferStatus != 1 || dst.iter().any(|p| p.is_null()) {
+            return Err("no picture".into());
+        }
+        let b = info.UsrData.sSystemBuffer;
+        let (w, h) = (b.iWidth.max(0) as usize, b.iHeight.max(0) as usize);
+        let (ys, uvs) = (b.iStride[0].max(0) as usize, b.iStride[1].max(0) as usize);
+        if w == 0 || h == 0 || ys < w || uvs < w.div_ceil(2) {
+            return Err(format!("odd picture {w}x{h}"));
+        }
+        let y = std::slice::from_raw_parts(dst[0], ys * h);
+        let u = std::slice::from_raw_parts(dst[1], uvs * h.div_ceil(2));
+        let v = std::slice::from_raw_parts(dst[2], uvs * h.div_ceil(2));
+        Ok((w as u32, h as u32, i420_to_rgba(y, u, v, w, h, ys, uvs)))
     }
+}
+
+/// 4:2:0 planes (limited range, BT.709: DR's HD ladder) to RGBA, integer maths
+pub fn i420_to_rgba(y: &[u8], u: &[u8], v: &[u8], w: usize, h: usize, ys: usize, uvs: usize) -> Vec<u8> {
+    let mut out = vec![255u8; w * h * 4];
+    let clip = |x: i32| (x >> 8).clamp(0, 255) as u8;
+    for row in 0..h {
+        let (yr, cr) = (&y[row * ys..row * ys + w], row / 2 * uvs);
+        let o = &mut out[row * w * 4..(row + 1) * w * 4];
+        for (col, px) in o.chunks_exact_mut(4).enumerate() {
+            let c = 298 * (yr[col] as i32 - 16) + 128;
+            let (d, e) = (u[cr + col / 2] as i32 - 128, v[cr + col / 2] as i32 - 128);
+            px[0] = clip(c + 459 * e);
+            px[1] = clip(c - 55 * d - 136 * e);
+            px[2] = clip(c + 541 * d);
+        }
+    }
+    out
 }
 
 /// A title's keyframes, ready to fetch
@@ -317,6 +393,18 @@ mod tests {
         // Garbage is an error, not a crash
         assert!(decode(&[0, 0, 0, 1, 0x65, 1, 2, 3]).is_err());
         assert!(decode(&[]).is_err());
+    }
+
+    #[test]
+    fn yuv_greys_and_primaries() {
+        // 2x2, one chroma sample: black, white, mid grey; red
+        let px = i420_to_rgba(&[16, 235, 126, 126], &[128], &[128], 2, 2, 2, 1);
+        assert_eq!(&px[..4], &[0, 0, 0, 255]);
+        assert_eq!(&px[4..8], &[255, 255, 255, 255]);
+        assert_eq!(&px[8..11], &[128, 128, 128]);
+        // BT.709 red: Y 63, Cb 102, Cr 240
+        let red = i420_to_rgba(&[63], &[102], &[240], 1, 1, 1, 1);
+        assert!(red[0] > 245 && red[1] < 10 && red[2] < 10, "{red:?}");
     }
 
     #[test]

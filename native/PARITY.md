@@ -91,8 +91,12 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
 - [x] AES-128 HLS via local decrypting proxy (`hlsproxy.rs`: 127.0.0.1, decrypts DR's `/encrypted/` fMP4 HLS per segment, init section clear; the media server alone fails with "AV Type Not Founded") (built, pending TV test)
 - [x] OSD: title, progress bar with seek marker, elapsed/duration, keys line, quality tag, description on Up/Blue, auto-hide 5 s
   (stays while paused / seeking / at the end / on a problem / menu open) (`ui/osd.rs`, b1913f4 + 03cfd65; pending TV test)
-- [x] Seek: Left/Right ±10 s, ±30 s on presses closer than 300 ms, added up, sent at once (`vod::SeekKeys`); OK pause/play; the
-  position between the media server's reports is carried on by the clock (03cfd65; pending TV test)
+- [x] Scrub (0.9.0, beyond the web app; design `docs/scrubbing.md`): Left/Right hold the picture and move a target marker in
+  growing steps (10 s, 30 s, 1 min, 2 min; `core/src/scrub.rs`), the keyframe at the target shows over the marker (DR's HLS
+  I-frame playlist decoded with OpenH264, AES-128 titles too; `core/src/thumbs.rs`, `views/scrub.rs`), ONE seek when the presses
+  rest 1 s or on OK/▶ and then it plays (also from pause), ⏸ seeks and stays paused, Back undoes; OK pause/play otherwise; the
+  position between the media server's reports is carried on by the clock. Host-tested (decoder on real DR keyframes on the
+  mini); pending TV test (decode time on the TV's CPU, the media server's seek while paused then Resume)
 - [x] Player menu: Undertekster, Tilgængelighed (where DR has versions), Start forfra, Næste afsnit, Gå til programsiden
   (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
 - [x] Subtitles (WebVTT) on the overlay: `SubtitleTrack::text_at_ms`, each line on a dark box, raised above the bar while it shows

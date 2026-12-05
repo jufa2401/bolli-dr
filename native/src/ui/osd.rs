@@ -81,6 +81,8 @@ pub struct OsdContent {
     /// "1080p  ·  50 fps" while a picture is decoded; '' hides the tag
     pub quality: String,
     pub message: String,
+    /// Scrubbing: the label, title and description make way for the preview card (`views/scrub.rs`)
+    pub scrubbing: bool,
 }
 
 const PAD_X: i32 = 84;
@@ -118,6 +120,11 @@ pub struct OsdLayout {
     pub message_y: Option<i32>,
 }
 
+/// The progress bar's place in a layout (the scrub card centres over its marker)
+pub fn bar_rect(l: &OsdLayout) -> crate::sdl::Rect {
+    rect(PAD_X + TIME_W, l.time_y + (TIME_H - BAR_H) / 2, BAR_W, BAR_H)
+}
+
 /// text_lines: the description's lines (0: not shown)
 pub fn layout(text_lines: usize, message: bool) -> OsdLayout {
     let text_h = if text_lines > 0 { TEXT_GAP + text_lines as i32 * TEXT_LINE } else { 0 };
@@ -139,7 +146,7 @@ pub fn layout(text_lines: usize, message: bool) -> OsdLayout {
 }
 
 pub fn draw(ctx: &mut Ctx, c: &OsdContent) {
-    let lines = if c.show_description && !c.description.is_empty() { ctx.gfx.wrap(F_OSD_TEXT, &c.description, TEXT_W, TEXT_LINES) } else { Vec::new() };
+    let lines = if c.show_description && !c.scrubbing && !c.description.is_empty() { ctx.gfx.wrap(F_OSD_TEXT, &c.description, TEXT_W, TEXT_LINES) } else { Vec::new() };
     let l = layout(lines.len(), !c.message.is_empty());
     ctx.gfx.gradient_v(rect(0, l.top, W, H - l.top), rgba(0, 0, 0, 255), 0.0, 0.85);
     let mut label_x = PAD_X;
@@ -150,11 +157,13 @@ pub fn draw(ctx: &mut Ctx, c: &OsdContent) {
         }
         label_x += HEAD_H + 21;
     }
-    ctx.gfx.text_in(F_OSD_LABEL, &c.label, label_x, l.head_y, HEAD_H, white(0.6));
-    let title = ctx.gfx.fit(F_OSD_TITLE, &c.title, W - 2 * PAD_X);
-    ctx.gfx.text_in(F_OSD_TITLE, &title, PAD_X, l.title_y, TITLE_H, white(1.0));
+    if !c.scrubbing {
+        ctx.gfx.text_in(F_OSD_LABEL, &c.label, label_x, l.head_y, HEAD_H, white(0.6));
+        let title = ctx.gfx.fit(F_OSD_TITLE, &c.title, W - 2 * PAD_X);
+        ctx.gfx.text_in(F_OSD_TITLE, &title, PAD_X, l.title_y, TITLE_H, white(1.0));
+    }
     ctx.gfx.text_in(F_OSD_TIME, &c.time, PAD_X, l.time_y, TIME_H, white(0.7));
-    draw_bar(ctx.gfx, rect(PAD_X + TIME_W, l.time_y + (TIME_H - BAR_H) / 2, BAR_W, BAR_H), c.share, c.marker);
+    draw_bar(ctx.gfx, bar_rect(&l), c.share, c.marker);
     for (k, line) in lines.iter().enumerate() {
         ctx.gfx.text_in(F_OSD_TEXT, line, PAD_X, l.text_y.unwrap_or(0) + k as i32 * TEXT_LINE, TEXT_LINE, white(0.86));
     }

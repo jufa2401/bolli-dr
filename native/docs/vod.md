@@ -87,8 +87,17 @@ coalesced (only the last load; consecutive seeks collapse). The live path (`Cmd:
 - Saving: `Reporter` — `tick(now_ms, position_ms)` every update while playing (due every 30 s), `report(position_ms)`
   on pause, leaving and the end; both return `Some(seconds)` only when > 0 and changed. DR marks a title fully
   watched itself from the end position: nothing is marked locally.
-- Keys: `SeekKeys` (`press`, `settle`; ±10 s, ±30 s on quick repeats, clamped), `time_line(position_ms, duration_ms)`,
-  `clock`, `countdown_line`, `next_label`, constants (`NEXT_COUNTDOWN_S`, `LEFT_MS`, `STALL_S`, ...).
+- `time_line(position_ms, duration_ms)`, `clock`, `countdown_line`, `next_label`, constants (`NEXT_COUNTDOWN_S`, `LEFT_MS`,
+  `STALL_S`, ...).
+
+## Scrubbing (`scrub.rs`, `thumbs.rs`; 0.9.0)
+
+Left/Right no longer seek per press: `scrub::Scrubber` moves a target (10 s steps growing to 2 min while the presses keep
+coming), the player holds the picture (`Cmd::Pause`), and one `Cmd::Seek` + `Cmd::Resume` goes when the presses rest
+`REST_MS` (1 s) or on OK/▶; ⏸ seeks without Resume; Back resumes without a seek if it played. `thumbs::Preview` shows the
+keyframe at the target from the master's smallest I-frame playlist (`iframes`, `fmp4`, OpenH264, AES-128 via `aes128`),
+fetched on the `jobs` workers one at a time. The TV draws it in `views/scrub.rs`. Design and measurements:
+`docs/scrubbing.md`.
 
 ## Where the user is in a series (`series.rs`, 0.8.0)
 

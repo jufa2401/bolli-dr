@@ -12,6 +12,7 @@ pub mod livehub;
 pub mod page;
 pub mod personal;
 pub mod player;
+pub mod scrub;
 pub mod search;
 pub mod settings;
 pub mod shelf;

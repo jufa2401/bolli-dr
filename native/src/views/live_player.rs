@@ -171,6 +171,7 @@ impl LivePlayerView {
             line: o.line,
             quality: if running { osd::quality_tag(st.height, st.frame_rate) } else { String::new() },
             message: if gave_up { lp::GAVE_UP.to_string() } else { String::new() },
+            scrubbing: false,
 })
     }
 }

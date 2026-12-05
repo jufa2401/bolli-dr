@@ -69,7 +69,10 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 - `live`: Live TV and the guide as UI-free models: `state::LiveState`, `nav::LiveNav` (shelf), `guide::Guide` (grid),
   `player` (the player's wishes/reload decisions), `actions`. Keys are `live::Key`. `docs/live-guide.md` explains how
   a view plugs in.
-- `vod`: `Reporter` (position reports to DR), `SeekKeys` (hold-to-seek), resume/`start_from`, `time_line`.
+- `vod`: `Reporter` (position reports to DR), resume/`start_from`, `time_line`.
+- `scrub` (`Scrubber`: Left/Right move a target with growing steps, one seek on rest or OK, Back undoes) and `thumbs`
+  (feature `thumbs`, default on: `Preview` shows the keyframe at the scrub target from the title's HLS I-frame playlist,
+  decoded with OpenH264 on the `jobs` workers; `iframes` and `fmp4` parse, `aes128` decrypts). `native/docs/scrubbing.md`.
 - `misc`: `search_model` (Søg), `keymap` (`Key`, `KeyInput` repeat/OK-hold filter, `from_web_code`; no scancode table:
   map your toolkit's keys to `misc::keymap::Key` yourself), `keyhelp`, `toasts`, `netstate`, `screensaver` (the
   TV-service payload builders are TV-specific but pure).
