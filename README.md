@@ -18,9 +18,8 @@ screen (see [Acknowledgements](#acknowledgements)).
 Justin's DR is not an official DR app. Programmes, images, names and logos belong to DR. You log in with your own DR
 account (the app shows a code and a QR code for dr.dk/aktiver).
 
-<p align="center"><img src="desktop/docs/screenshots/desktop-forside.jpg" alt="Forside in the desktop app" width="48%">&nbsp;<img src="desktop/docs/screenshots/desktop-live.jpg" alt="Live: DR1, DR2, TVA Live, DR Ramasjang and DRTV Ekstra, with a preview" width="48%"></p>
-<p align="center"><img src="desktop/docs/screenshots/desktop-guide.jpg" alt="The guide" width="48%">&nbsp;<img src="desktop/docs/screenshots/desktop-detail-progress.jpg" alt="A series page with Fortsæt and watched episodes" width="48%"></p>
-<p align="center"><sub>The desktop app. There are no screenshots of the TV app here yet.</sub></p>
+There are no screenshots here: every screen of the app shows DR's programme artwork, channel logos and subtitles, which are
+DR's, not ours. Run the app to see it.
 
 ## What it does
 
@@ -117,7 +116,7 @@ your own identity. `scripts/remote-build.sh` is a personal helper that builds on
 |---|---|
 | `native/` | The TV app (SDL3 UI with the TV's SDL2 as fallback, the TV's media server, a local decrypting HLS proxy), [PARITY.md](native/PARITY.md) and [docs/](native/docs); `native/scripts/` has packaging, the SDL3 download and the licence tooling |
 | `native/core/` | `justin-dr-core`, shared by both apps ([README](native/core/README.md)) |
-| `desktop/` | The GPUI desktop app ([README](desktop/README.md), [video notes](desktop/docs/video.md), screenshots) |
+| `desktop/` | The GPUI desktop app ([README](desktop/README.md), [video notes](desktop/docs/video.md), [app icon](desktop/docs/icon.md)) |
 | `src/`, `apps/`, `android/`, `build.mjs`, `package.json`, `assets/` | The original **Bolli DR** web app by aktiwers (TypeScript, ES5). The native apps follow its behaviour; it is no longer built or released from here |
 
 ## The original web app

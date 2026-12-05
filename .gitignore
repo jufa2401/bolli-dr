@@ -2,3 +2,6 @@ node_modules/
 build/
 apps/bolli-dr/app.js
 native/vendor/
+
+# DR programme artwork, logos and subtitles: local only (see ACKNOWLEDGEMENTS.md)
+desktop/docs/screenshots-local/

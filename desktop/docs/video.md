@@ -65,7 +65,7 @@ every 5 s with `--stats`.
   WindowServer compositing a 50 fps 1080p layer in a window, coreaudiod, and the VideoToolbox decoder service.
   The app itself uses 6.5 %, mostly GPUI redrawing the OSD stats line. RSS is 131 MB.
 - **The overlay is free:** with the video above GPUI's view (OSD hidden, screenshot
-  `screenshots/macos-experiment-video-above-ui.jpg`), WindowServer was the same 38.8 %. So a transparent GPUI
+  `screenshots-local/macos-experiment-video-above-ui.jpg`), WindowServer was the same 38.8 %. So a transparent GPUI
   layer over the video adds no measurable compositing cost.
 - Startup: the player reported Playing 1.5 s after launch (catalog fetch included). AVPlayer starts on a lower
   variant and switches to 1080p50 within about 8 s. The 17 to 31 dropped frames all happen around that switch.
@@ -74,7 +74,7 @@ every 5 s with `--stats`.
   it can (below, "Display refresh rate").
 - **AES-128 on demand works natively.** Title 626929's `/dk/encrypted/` fMP4 master (separate audio
   renditions, `EXT-X-KEY:METHOD=AES-128`, byte-range `EXT-X-MAP`) played straight from DR's address, with no
-  proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots/macos-encrypted-vod.jpg`). The TV's
+  proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots-local/macos-encrypted-vod.jpg`). The TV's
   decrypting proxy (`native/src/hlsproxy.rs`) is **not needed on macOS**.
 
 Reproduce: `target/release/justin-dr --play DR1 --stats --quit-after 100 --size 1920x1080`,
@@ -96,7 +96,7 @@ Same machine and method, 2026-12-04: the full app on justin-dr-core, title 62692
 
 AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; justin-dr RSS 125 MB. The app
 redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
-position, a frame is drawn about once a second. Screenshots: `screenshots/desktop-vod-*.jpg`.
+position, a frame is drawn about once a second. Screenshots (local only, not in the repository): `screenshots-local/desktop-vod-*.jpg`.
 
 ### Full screen: WindowServer CPU (round 4)
 
@@ -148,7 +148,7 @@ not "ready for display" in PiP, which the state check allows for), and the windo
 (⌘H). The delegate's `restoreUserInterfaceForPictureInPictureStop` unhides the app, deminiaturises the window and
 brings it forward before the video comes back, so PiP's "back to the app" button returns to the player.
 
-Checked on the mini (`docs/screenshots/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
+Checked on the mini (`docs/screenshots-local/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
 P twice (on, back), on demand 626929 through the Vindue menu (CGEvent clicks), then Vindue › Minimer (the window left
 the screen, playback went on in PiP: `--stats` position advancing), then PiP's back button (top right of the PiP
 window, shown after a click in it): log `Pip(Restored)` then `Pip(Stopped)` and the window back on screen at its
