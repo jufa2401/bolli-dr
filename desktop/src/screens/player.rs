@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use justin_dr_core::api::catalog::{self, Item, Page};
-use justin_dr_core::api::playback::{self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
+use justin_dr_core::api::playback::{self, Access, Encryption, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
 use justin_dr_core::jobs::Pending;
 use justin_dr_core::playstate;
 use justin_dr_core::series;
@@ -149,13 +149,14 @@ enum Prepared {
 }
 
 /// The checks before a stream plays (blocks: a worker runs it). An HLS master whose encryption is not AES-128 is DRM
-/// (`Failure::only_dr`); AES-128 plays as it is (AVPlayer decrypts it: no proxy). The live archive: the variant for
-/// the quality. An MP4 as it is.
+/// (`Failure::only_dr`); AES-128 plays from the address the OS's player needs (`player::aes128_url`: as it is for
+/// AVPlayer, through core's decrypting proxy for GStreamer). The live archive: the variant for the quality. An MP4 as
+/// it is.
 fn prepare_stream(http: &dyn Http, stream: &Stream, max_height: u32) -> Prepared {
     match stream.kind {
         StreamKind::Hls => match check_hls(http, &stream.url, max_height) {
             Err(f) if !f.retryable => Prepared::Failed(f),
-            // AES-128 included: AVPlayer decrypts it (no proxy)
+            Ok(Encryption::Aes128) => Prepared::Play(crate::player::aes128_url(&stream.url)),
             _ => Prepared::Play(stream.url.clone()),
         },
         StreamKind::Mp4 => Prepared::Play(stream.url.clone()),

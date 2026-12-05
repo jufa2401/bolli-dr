@@ -37,10 +37,13 @@ pub enum Seek {
 pub enum PlayerEvent {
     State(PlayState),
     Error(String),
+    /// macOS only (GStreamer has no picture in picture)
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     Pip(PipEvent),
 }
 
 /// Picture in picture (macOS: AVPictureInPictureController)
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum PipEvent {
     Started,
@@ -153,6 +156,19 @@ pub fn create(window: &Window) -> Result<Box<dyn Player>, String> {
         let _ = window;
         Err("no video player on this OS".into())
     }
+}
+
+/// The address the OS's player plays an AES-128 HLS master from. AVPlayer decrypts DR's AES-128 itself. GStreamer's
+/// hlsdemux2 (1.28.9) also decrypts DR's *clear* init section (its `EXT-X-MAP` comes before the `EXT-X-KEY`) with the
+/// segment key, rejects it ("Invalid PKCS7 padding") and stalls at Loading, so on Linux the stream goes through
+/// justin-dr-core's decrypting proxy (127.0.0.1), as on the TV; if it cannot start, the address as it is.
+pub fn aes128_url(master: &str) -> String {
+    #[cfg(target_os = "linux")]
+    match justin_dr_core::hlsproxy::url_for(master) {
+        Ok(url) => return url,
+        Err(e) => eprintln!("justin-dr: hlsproxy: {e}; playing the address directly"),
+    }
+    master.to_string()
 }
 
 /// Turns polled player states into change events (both backends poll their player)
