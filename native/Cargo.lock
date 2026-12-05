@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "justin-dr-tv"
-version = "0.10.3"
+version = "0.10.4"
 dependencies = [
  "fontdue",
  "justin-dr-core",
