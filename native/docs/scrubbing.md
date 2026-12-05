@@ -48,6 +48,10 @@ work), and when the wish shows, the next two in the scrub's direction are fetche
 or keyframe that failed (a network blip) is tried again after 2 s and 5 s (`thumbs::TRIES`, 3 in all) before the title
 goes without it.
 
+Not handled (L5 of the 2026-12-05 review): an I-frame entry with both `EXT-X-BYTERANGE` and an AES-128 key is decrypted as
+a CBC stream of its own with the sequence IV, but RFC 8216 encrypts the whole segment, so such a title would fail padding
+and show no picture; DR's Akamai titles encrypt each entry on its own, so only a change in DR's packaging would hit it.
+
 Measured on the mini (M1, `core/tests/thumbs_live.rs`, real DR titles): decode of a 640x360 keyframe to RGBA 1.8 ms
 median; fetch + decode 10-15 ms (clear), 40-70 ms (encrypted, the key is fetched once). The TV's cores (32-bit ARM,
 NEON on) are expected to take 10-20x the M1's decode time: ~20-40 ms, well under the 100 ms budget, not measured on the
