@@ -1040,7 +1040,7 @@ impl App {
 /// The app's icon next to its binary (<app dir>/bin/justin-dr-tv), as the menu's logo
 fn icon_url() -> String {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent()?.parent().map(|d| d.to_path_buf()));
-    dir.map(|d| format!("file://{}/icon-bolli-80.png", d.display())).unwrap_or_default()
+    dir.map(|d| format!("file://{}/icon-80.png", d.display())).unwrap_or_default()
 }
 
 pub fn run() -> Result<(), String> {
