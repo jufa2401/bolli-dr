@@ -146,7 +146,7 @@ const reLoaded = has(/\bloadCompleted, play \(\d+ ms\): .*returnValue":\s*true/,
 const rePicture = has(/\bpicture after \d+ ms/, "picture reported");
 const reVod = /\bvod (\S+): (Hls|Mp4|Ts) (\S+)/;
 const reDetail = /\bdetail \S+: \d+ episodes/;
-/** An on-demand start: `start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)` (a title held loaded, a live zap: no label) */
+/** An on-demand start: `start: Testprogram ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)` (a title held loaded, a live zap: no label) */
 const reStart = /\bstart: (.+) ok->picture (\d+) ms \((prepared|cold), fetch (\d+) ms, load (\d+ ms|n\/a), loadCompleted (\d+ ms|n\/a)\)/;
 export interface StartTiming { title: string; label: "prepared" | "cold"; okToPicture: number; fetch: number }
 export function parseStart(line: string): StartTiming | null {

@@ -47,7 +47,7 @@ mod tests {
     #[test]
     fn logged_out_says_so_at_once() {
         let jobs = Jobs::new(Net::new(), 1);
-        let item = Item { id: "7".into(), kind: "episode".into(), title: "Deadline".into(), ..Default::default() };
+        let item = Item { id: "7".into(), kind: "episode".into(), title: "Testprogram".into(), ..Default::default() };
         assert!(matches!(add(&jobs, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
         assert!(matches!(remove(&jobs, UserList::Bookmarks, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
         // Marking seen logged out: nobody to tell

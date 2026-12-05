@@ -431,12 +431,12 @@ mod tests {
     use justin_dr_core::live::actions::{ProgrammeItem, StartOver};
 
     fn item(kind: &str, path: &str) -> Item {
-        Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Deadline".into(), ..Default::default() }
+        Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Testprogram".into(), ..Default::default() }
     }
 
     #[test]
     fn ok_plays_a_single_title_and_opens_the_rest() {
-        let ep = item("episode", "/episode/deadline_7");
+        let ep = item("episode", "/episode/testprogram_7");
         assert_eq!(tile_route(&ep, None, true), TileRoute::Play);
         // The setting says open the page first
         assert_eq!(tile_route(&ep, None, false), TileRoute::Page);
@@ -454,7 +454,7 @@ mod tests {
 
     #[test]
     fn a_tile_panel_follows_the_setting_and_skips_what_is_not_a_programme() {
-        let ep = item("episode", "/episode/deadline_7");
+        let ep = item("episode", "/episode/testprogram_7");
         let labels = |c: &PanelContent<PanelAct>| c.buttons.iter().map(|b| b.0.clone()).collect::<Vec<_>>();
         let c = tile_panel_content(&ep, None, OpenWith::Open, true).unwrap();
         assert_eq!(labels(&c), ["Afspil", "Åbn programside", "Tilføj til Min liste"]);

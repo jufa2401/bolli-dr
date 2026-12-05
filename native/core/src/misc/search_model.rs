@@ -506,11 +506,11 @@ mod tests {
         assert_eq!(m.poll(2200), None);
         assert_eq!(m.poll(2250).unwrap().term, "mata");
         // Kept: at once
-        m.set_text("matador".into(), 3000, &|t| t == "matador");
-        assert_eq!(m.poll(3000).unwrap().term, "matador");
+        m.set_text("testserie".into(), 3000, &|t| t == "testserie");
+        assert_eq!(m.poll(3000).unwrap().term, "testserie");
         // The term is trimmed
-        m.set_text("  matador ".into(), 4000, &|t| t == "matador");
-        assert_eq!(m.poll(4000).unwrap().term, "matador");
+        m.set_text("  testserie ".into(), 4000, &|t| t == "testserie");
+        assert_eq!(m.poll(4000).unwrap().term, "testserie");
     }
 
     #[test]
@@ -785,9 +785,9 @@ mod tests {
         assert_eq!(m.voice_key(), KeyOutcome::Toast("Tale virker ikke på denne enhed.".into()));
         let mut m = SearchModel::new(true);
         assert_eq!(m.voice_key(), KeyOutcome::Listen);
-        m.heard("Hvide Løgne", 0, &never);
-        assert_eq!(m.text(), "hvide løgne");
-        assert_eq!(m.poll(150).unwrap().term, "hvide løgne");
+        m.heard("Test Ørred", 0, &never);
+        assert_eq!(m.text(), "test ørred");
+        assert_eq!(m.poll(150).unwrap().term, "test ørred");
         // Pressing the microphone key on the keyboard
         let mut m = SearchModel::new(true);
         m.on_key(Key::Down, 0, &never);

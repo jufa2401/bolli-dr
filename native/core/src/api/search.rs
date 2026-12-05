@@ -384,17 +384,17 @@ mod tests {
 
     const BODY: &str = r#"{
       "series": {"items": [
-        {"id": "123", "type": "show", "title": "Matador", "path": "/matador_123",
+        {"id": "123", "type": "show", "title": "Testserie", "path": "/testserie_123",
          "contextualTitle": "4 sæsoner", "shortDescription": "Familiekrønike",
          "images": {"tile": "t.jpg", "poster": "p.jpg"}, "releaseYear": 1978}
       ]},
       "movies": {"items": [
-        {"id": 456, "type": "movie", "title": "Pelle Erobreren", "duration": 9000.5,
+        {"id": 456, "type": "movie", "title": "Testfilm", "duration": 9000.5,
          "customFields": {"ExtraDetails": "Drama"}, "description": "LinkItem"}
       ]},
       "playable": {"items": [
         {"id": "789", "type": "episode", "title": "Afsnit 1", "showId": 123, "episodeNumber": 1, "seasonNumber": 2,
-         "watchPath": "/se/matador_789", "path": "/saeson/matador_5/afsnit-1"},
+         "watchPath": "/se/testserie_789", "path": "/saeson/testserie_5/afsnit-1"},
         {"id": "e1", "type": "event", "title": "Håndbold", "eventStartDate": "2026-12-03T20:00:00Z",
          "eventEndDate": "2026-12-03T22:00:00+01:00", "vodItemWatchPath": "/se/x_555",
          "customFields": {"ChannelId": 20875}}
@@ -422,7 +422,7 @@ mod tests {
         assert_eq!(e.show_id.as_deref(), Some("123"));
         assert_eq!(e.list_id(), "123");
         assert_eq!((e.episode_number, e.season_number), (1, 2));
-        assert_eq!(e.watch_path, "/se/matador_789");
+        assert_eq!(e.watch_path, "/se/testserie_789");
         let ev = r.playable[1].event.as_ref().unwrap();
         assert_eq!(ev.start, Some(1_796_328_000_000));
         assert_eq!(ev.end, Some(1_796_328_000_000 + 60 * 60 * 1000), "22:00+01:00 is 21:00Z");
@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn search_url_shape() {
         assert_eq!(
-            search_url("hvide løgne", "justindr-x-y", false),
-            "https://production-cdn.dr-massive.com/api/v2/search?term=hvide%20l%C3%B8gne&sessionId=justindr-x-y\
+            search_url("testord", "justindr-x-y", false),
+            "https://production-cdn.dr-massive.com/api/v2/search?term=testord&sessionId=justindr-x-y\
              &include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da\
              &sub=Anonymous&segments=drtv%2Coptedout"
         );
@@ -510,22 +510,22 @@ mod tests {
     fn cache_keeps_for_five_minutes() {
         let s = Searcher::with_session("sess".into());
         let f = fixture(BODY);
-        assert!(!s.is_kept_at("matador", false, 0));
-        let a = s.search_at(&f, "matador", false, 1000).unwrap();
-        assert!(s.is_kept_at("matador", false, 1000 + PAGE_TTL_MS - 1));
-        let b = s.search_at(&f, "matador", false, 1000 + PAGE_TTL_MS - 1).unwrap();
+        assert!(!s.is_kept_at("testserie", false, 0));
+        let a = s.search_at(&f, "testserie", false, 1000).unwrap();
+        assert!(s.is_kept_at("testserie", false, 1000 + PAGE_TTL_MS - 1));
+        let b = s.search_at(&f, "testserie", false, 1000 + PAGE_TTL_MS - 1).unwrap();
         assert_eq!(a, b);
         assert_eq!(f.calls.borrow().len(), 1);
-        assert!(f.calls.borrow()[0].contains("term=matador&sessionId=sess"));
+        assert!(f.calls.borrow()[0].contains("term=testserie&sessionId=sess"));
         // Expired: asked again
-        assert!(!s.is_kept_at("matador", false, 1000 + PAGE_TTL_MS));
-        s.search_at(&f, "matador", false, 1000 + PAGE_TTL_MS).unwrap();
+        assert!(!s.is_kept_at("testserie", false, 1000 + PAGE_TTL_MS));
+        s.search_at(&f, "testserie", false, 1000 + PAGE_TTL_MS).unwrap();
         assert_eq!(f.calls.borrow().len(), 2);
         // Logged in is another URL
-        s.search_at(&f, "matador", true, 1000 + PAGE_TTL_MS).unwrap();
+        s.search_at(&f, "testserie", true, 1000 + PAGE_TTL_MS).unwrap();
         assert_eq!(f.calls.borrow().len(), 3);
         s.clear();
-        assert!(!s.is_kept_at("matador", false, 1000 + PAGE_TTL_MS));
+        assert!(!s.is_kept_at("testserie", false, 1000 + PAGE_TTL_MS));
     }
 
     #[test]

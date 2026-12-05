@@ -195,7 +195,7 @@ mod tests {
     use justin_dr_core::panel::{HoldAction, OpenWith, PanelContent, hold_content};
 
     fn item() -> Item {
-        Item { id: "7".into(), kind: "episode".into(), title: "Deadline".into(), description: "Nyheder.".into(), path: "/episode/d_7".into(), ..Default::default() }
+        Item { id: "7".into(), kind: "episode".into(), title: "Testprogram".into(), description: "Nyheder.".into(), path: "/episode/d_7".into(), ..Default::default() }
     }
 
     fn state() -> PanelState {
@@ -246,7 +246,7 @@ mod tests {
         assert!(matches!(into_action(PanelAct::Programme(ProgrammeAction::WatchLive(2))), Action::PlayLive(2)));
         // Markér som set: the title, with its name for the toast; a season's has none
         let Action::Mark { items, mark, title } = into_action(PanelAct::Hold(HoldAction::Mark(item(), Mark::Seen))) else { panic!() };
-        assert_eq!((items.len(), mark, title.as_deref()), (1, Mark::Seen, Some("Deadline")));
+        assert_eq!((items.len(), mark, title.as_deref()), (1, Mark::Seen, Some("Testprogram")));
         let Action::Mark { items, mark, title } = into_action(PanelAct::Hold(HoldAction::MarkSeason(vec![item(), item()], Mark::Unseen))) else { panic!() };
         assert_eq!((items.len(), mark, title), (2, Mark::Unseen, None));
     }

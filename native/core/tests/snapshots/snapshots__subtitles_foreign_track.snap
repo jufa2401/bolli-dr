@@ -10,13 +10,13 @@ expression: at
     (
         44.88,
         Some(
-            "Det er trist, men en ung kvinde,\nsom man ikke forventer sig noget af -",
+            "test tekst linje opdigtet tekst,\ntest tekst linje opdigtet eksempel i-",
         ),
     ),
     (
         50.0,
         Some(
-            "Det er trist, men en ung kvinde,\nsom man ikke forventer sig noget af -",
+            "test tekst linje opdigtet tekst,\ntest tekst linje opdigtet eksempel i-",
         ),
     ),
     (
@@ -26,13 +26,13 @@ expression: at
     (
         52.0,
         Some(
-            "- bør gøre alt, hvad hun kan,\nfor at gøre sig smuk.",
+            "- tests tekst linje opdigtet,\ntest tekst linje det.",
         ),
     ),
     (
         59.4,
         Some(
-            "At være fattig og flot er ulykke nok.",
+            "test tekst linje opdigtet eksempel i.",
         ),
     ),
     (

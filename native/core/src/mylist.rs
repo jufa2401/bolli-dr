@@ -172,7 +172,7 @@ mod tests {
     use std::sync::Arc;
 
     fn episode() -> Item {
-        Item { id: "4001".into(), kind: "episode".into(), title: "Deadline".into(), show_id: "77".into(), ..Default::default() }
+        Item { id: "4001".into(), kind: "episode".into(), title: "Testprogram".into(), show_id: "77".into(), ..Default::default() }
     }
 
     fn rig() -> (Account, Arc<MockHttp>) {
@@ -281,9 +281,9 @@ mod tests {
         let (acc, http) = rig();
         http.once(Method::Get, &marks, Ok("{}"));
         http.on(Method::Put, API_LOGIN, Ok(""));
-        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list"), Ok(r#"{"items": [{"id": 77, "type": "show", "title": "Deadline (serie)"}]}"#));
+        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list"), Ok(r#"{"items": [{"id": 77, "type": "show", "title": "Testprogram (serie)"}]}"#));
         let added = add_job(&acc, &episode());
-        assert_eq!(added, Toggled { on: true, toast: "\"Deadline (serie)\" er tilføjet til Min liste".into() });
+        assert_eq!(added, Toggled { on: true, toast: "\"Testprogram (serie)\" er tilføjet til Min liste".into() });
         assert_eq!(http.requests().iter().find(|r| r.method == Method::Put).unwrap().url, format!("{API_LOGIN}/account/profile/bookmarks/77?{SHORT_LOGIN}"));
         // Already there (the button was stale): it is on
         let (acc, http) = rig();
@@ -296,11 +296,11 @@ mod tests {
         // Remove: the series comes off, the toast names what the page shows
         let (acc, http) = rig();
         http.on(Method::Delete, API_LOGIN, Ok(""));
-        assert_eq!(remove_job(&acc, &episode(), "Deadline"), Toggled { on: false, toast: "\"Deadline\" er fjernet fra Min liste".into() });
+        assert_eq!(remove_job(&acc, &episode(), "Testprogram"), Toggled { on: false, toast: "\"Testprogram\" er fjernet fra Min liste".into() });
         assert_eq!(http.requests()[0].url, format!("{API_LOGIN}/account/profile/bookmarks/77?{SHORT_LOGIN}"));
         // DR fails: it stays on the list
         let (acc, http) = rig();
         http.on(Method::Delete, API_LOGIN, Err(err(500, "")));
-        assert_eq!(remove_job(&acc, &episode(), "Deadline"), Toggled { on: true, toast: "Kunne ikke fjerne den lige nu. Prøv igen.".into() });
+        assert_eq!(remove_job(&acc, &episode(), "Testprogram"), Toggled { on: true, toast: "Kunne ikke fjerne den lige nu. Prøv igen.".into() });
     }
 }

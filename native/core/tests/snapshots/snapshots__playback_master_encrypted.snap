@@ -5,7 +5,7 @@ expression: "(&m.variants, audio, picks)"
 (
     [
         VodVariant {
-            url: "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
             bandwidth: 717986,
             height: 360,
             frame_rate: 25,
@@ -13,7 +13,7 @@ expression: "(&m.variants, audio, picks)"
             audio: "audio_low",
         },
         VodVariant {
-            url: "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_1100.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_1100.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
             bandwidth: 1401147,
             height: 480,
             frame_rate: 25,
@@ -21,7 +21,7 @@ expression: "(&m.variants, audio, picks)"
             audio: "audio_low",
         },
         VodVariant {
-            url: "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_2000.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_2000.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
             bandwidth: 2505449,
             height: 540,
             frame_rate: 25,
@@ -29,7 +29,7 @@ expression: "(&m.variants, audio, picks)"
             audio: "audio_medium",
         },
         VodVariant {
-            url: "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_3500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
             bandwidth: 4203338,
             height: 720,
             frame_rate: 25,
@@ -37,7 +37,7 @@ expression: "(&m.variants, audio, picks)"
             audio: "audio_medium",
         },
         VodVariant {
-            url: "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_video_5500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+            url: "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_video_5500.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
             bandwidth: 6507680,
             height: 1080,
             frame_rate: 25,
@@ -46,8 +46,8 @@ expression: "(&m.variants, audio, picks)"
         },
     ],
     {
-        "audio_low": "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_audio_128kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
-        "audio_medium": "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/The-Other-Benne_DRTV-20240300_FullHD_16x9_VideoMain_audio_192kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+        "audio_low": "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_audio_128kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
+        "audio_medium": "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/Testfilm_TEST-0002_FullHD_16x9_VideoMain_audio_192kbps.m3u8?aka_me_session_id=TOKEN&aka_media_format_type=hls",
     },
     [
         (

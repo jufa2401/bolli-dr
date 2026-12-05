@@ -12,7 +12,7 @@
 //! fails makes way for the next one (HLS, MP4, archive); none left: "Programmet kan ikke afspilles lige nu".
 //!
 //! Where it is in its series (docs/series-nav.md): an episode's own page is fetched (its season, the series' seasons), so
-//! the line over the title says "Matador  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season, and Up with
+//! the line over the title says "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season, and Up with
 //! the bar showing raises the episodes shelf (`views/shelf.rs`; on a film Up goes to the menu as before).
 //!
 //! Back from a title whose picture ran keeps it loaded paused for a minute (`vodhold.rs`): playing it again within the
@@ -353,7 +353,7 @@ pub struct VodPlayerView {
     menu: PlayerMenu<MenuId>,
     scrub: Scrub,
     /// A scrub's seek went out: the bar shows its target (ms) until the media server reports a new position near it,
-    /// or until the deadline (ms) passes; and the position it reported before the seek
+    /// or until the testprogram (ms) passes; and the position it reported before the seek
     landing: Option<(u64, u64, u64)>,
     running: bool,
     was_paused: bool,
@@ -377,7 +377,7 @@ pub struct VodPlayerView {
     /// The title is leaving for its own page or a suggestion: not held
     opening: bool,
     /// The title Back left is still loaded: it continues at this position (ms) without loading, and when the media
-    /// server does not show it playing by the deadline (ms on this view's clock) it is loaded as usual
+    /// server does not show it playing by the testprogram (ms on this view's clock) it is loaded as usual
     continuing: Option<(u64, u64)>,
     /// The start being timed: its log line comes with the first picture
     timing: Option<StartMarks>,
@@ -385,7 +385,7 @@ pub struct VodPlayerView {
     /// The playing episode's own page (its season's episodes, the series' seasons); None for a film or until fetched
     season_page: Option<Page>,
     season_pending: Pending<Page>,
-    /// "Matador  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
+    /// "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
     where_line: String,
     shelf: Shelf,
 }
@@ -1100,10 +1100,10 @@ impl View for VodPlayerView {
 
         let st = ctx.live.status.clone();
         // A held title that does not play on Resume (the TV let it go): loaded afresh at that position
-        if let Some((_, deadline)) = self.continuing {
+        if let Some((_, testprogram)) = self.continuing {
             if self.running {
                 self.continuing = None;
-            } else if now >= deadline {
+            } else if now >= testprogram {
                 crate::log(&format!("vod {}: the held title is gone, loading it afresh", self.item.id));
                 self.continuing = None;
                 self.start_stream(ctx);
@@ -1436,11 +1436,11 @@ mod tests {
         let t = marks.times(2900, Some(1500), Some(80), Some(900));
         assert_eq!((t.fetch, t.ok_to_picture()), (430, 1930));
         assert_eq!(
-            crate::starttiming::start_line("Deadline", &t),
-            "start: Deadline ok->picture 1930 ms (cold, fetch 430 ms, load 80 ms, loadCompleted 900 ms)"
+            crate::starttiming::start_line("Testprogram", &t),
+            "start: Testprogram ok->picture 1930 ms (cold, fetch 430 ms, load 80 ms, loadCompleted 900 ms)"
         );
         let t = StartMarks { prepared: true, ..marks }.times(2900, Some(1500), Some(80), Some(900));
-        assert!(crate::starttiming::start_line("Deadline", &t).contains("(prepared, fetch 430 ms,"));
+        assert!(crate::starttiming::start_line("Testprogram", &t).contains("(prepared, fetch 430 ms,"));
         // No picture time from the media server: the view's clock stands in
         let t = marks.times(2900, None, None, None);
         assert_eq!((t.picture_after_command, t.load, t.load_completed), (1500, None, None));

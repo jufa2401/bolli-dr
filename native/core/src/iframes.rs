@@ -137,7 +137,7 @@ mod tests {
     const MASTER_ENCRYPTED: &str = include_str!("../tests/fixtures/master_encrypted.m3u8");
     const CLEAR: &str = include_str!("../tests/fixtures/iframes_clear.m3u8");
     const ENCRYPTED: &str = include_str!("../tests/fixtures/iframes_encrypted.m3u8");
-    const BASE: &str = "https://drod23n.akamaized.net/all/clear/none/2b/x/00952630170/stream_fmp4/";
+    const BASE: &str = "https://cdn-19.example.invalid/all/clear/none/a1/x/00000000001/stream_fmp4/";
 
     #[test]
     fn the_smallest_iframe_stream_wide_enough() {
@@ -160,7 +160,7 @@ mod tests {
     fn clear_entries_are_byte_ranges_of_the_variant_file() {
         let url = format!("{BASE}x_video_500_iframe.m3u8");
         let ix = parse_index(CLEAR, &url).unwrap();
-        assert_eq!(ix.init_url, format!("{BASE}Frank---Kastani_DRTV-20240300_FullHD_16x9_VideoMain_video_500.mp4"));
+        assert_eq!(ix.init_url, format!("{BASE}Testserie_TEST-0001_FullHD_16x9_VideoMain_video_500.mp4"));
         assert_eq!(ix.init_range, Some((0, 799)));
         assert_eq!(ix.frames.len(), 7);
         let f = &ix.frames[1];

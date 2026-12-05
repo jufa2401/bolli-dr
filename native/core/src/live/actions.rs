@@ -378,8 +378,8 @@ mod tests {
     fn open_event_by_time() {
         let channels = sample_channels();
         let e = event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "777", "20876");
-        let at = |t: &str| open_event("Landskamp", &e, &channels, iso(t));
-        assert_eq!(at("2026-12-03T10:00:00Z"), EventAction::Toast("\"Landskamp\" sendes i dag kl. 19:00 på DR2.".into()));
+        let at = |t: &str| open_event("Testkamp", &e, &channels, iso(t));
+        assert_eq!(at("2026-12-03T10:00:00Z"), EventAction::Toast("\"Testkamp\" sendes i dag kl. 19:00 på DR2.".into()));
         // 15 minutes before: the channel
         assert_eq!(at("2026-12-03T17:45:00Z"), EventAction::WatchLive(1));
         assert!(matches!(at("2026-12-03T17:44:59Z"), EventAction::Toast(_)));
@@ -389,17 +389,17 @@ mod tests {
         // Over without
         let no_vod = event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "", "20876");
         assert_eq!(
-            open_event("Landskamp", &no_vod, &channels, iso("2026-12-03T21:00:00Z")),
-            EventAction::Toast("\"Landskamp\" er slut, og DR har ikke lagt den ud endnu.".into())
+            open_event("Testkamp", &no_vod, &channels, iso("2026-12-03T21:00:00Z")),
+            EventAction::Toast("\"Testkamp\" er slut, og DR har ikke lagt den ud endnu.".into())
         );
         // On, but its channel is not in the list
         let lost = event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "", "999");
         assert_eq!(
-            open_event("Landskamp", &lost, &channels, iso("2026-12-03T19:00:00Z")),
-            EventAction::Toast("\"Landskamp\" sendes nu, men kanalen findes ikke i listen over live-kanaler.".into())
+            open_event("Testkamp", &lost, &channels, iso("2026-12-03T19:00:00Z")),
+            EventAction::Toast("\"Testkamp\" sendes nu, men kanalen findes ikke i listen over live-kanaler.".into())
         );
         // Coming, channel unknown: no "på …"
-        match open_event("Landskamp", &lost, &channels, iso("2026-12-03T10:00:00Z")) {
+        match open_event("Testkamp", &lost, &channels, iso("2026-12-03T10:00:00Z")) {
             EventAction::Toast(t) => assert!(!t.contains(" på "), "{t}"),
             other => panic!("{other:?}"),
         }
@@ -409,7 +409,7 @@ mod tests {
     fn event_from_raw_item() {
         let raw = json!({
             "type": "event", "eventStartDate": "2026-12-03T18:00:00Z", "eventEndDate": "2026-12-03T20:00:00Z",
-            "customFields": {"ChannelId": 192100}, "vodItemWatchPath": "/se/landskamp_123456"
+            "customFields": {"ChannelId": 192100}, "vodItemWatchPath": "/se/testkamp_123456"
         });
         let e = LiveEvent::from_raw(&raw).unwrap();
         assert_eq!(e, event("2026-12-03T18:00:00Z", "2026-12-03T20:00:00Z", "123456", "192100"));

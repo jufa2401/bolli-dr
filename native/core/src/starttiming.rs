@@ -95,22 +95,22 @@ mod tests {
     fn the_line_has_the_asked_shape() {
         let t = StartTimes { prepared: None, fetch: 420, picture_after_command: 1830, load: Some(95), load_completed: Some(1410) };
         assert_eq!(t.ok_to_picture(), 2250);
-        assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 2250 ms (fetch 420 ms, load 95 ms, loadCompleted 1410 ms)");
+        assert_eq!(start_line("Testprogram", &t), "start: Testprogram ok->picture 2250 ms (fetch 420 ms, load 95 ms, loadCompleted 1410 ms)");
     }
 
     #[test]
     fn an_on_demand_start_says_prepared_or_cold() {
         let t = StartTimes { prepared: Some(true), fetch: 40, picture_after_command: 900, load: Some(60), load_completed: Some(700) };
-        assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)");
+        assert_eq!(start_line("Testprogram", &t), "start: Testprogram ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)");
         let t = StartTimes { prepared: Some(false), fetch: 650, ..t };
-        assert_eq!(start_line("Deadline", &t), "start: Deadline ok->picture 1550 ms (cold, fetch 650 ms, load 60 ms, loadCompleted 700 ms)");
+        assert_eq!(start_line("Testprogram", &t), "start: Testprogram ok->picture 1550 ms (cold, fetch 650 ms, load 60 ms, loadCompleted 700 ms)");
     }
 
     #[test]
     fn what_the_media_server_did_not_say_is_n_a() {
         let t = StartTimes { prepared: None, fetch: 10, picture_after_command: 5, load: None, load_completed: None };
         assert_eq!(start_line("DR1", &t), "start: DR1 ok->picture 15 ms (fetch 10 ms, load n/a, loadCompleted n/a)");
-        assert_eq!(held_line("Matador", 120), "start: Matador ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)");
+        assert_eq!(held_line("Testserie", 120), "start: Testserie ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)");
     }
 
     #[test]

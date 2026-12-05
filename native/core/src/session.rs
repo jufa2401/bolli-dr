@@ -195,12 +195,12 @@ mod tests {
 
     #[test]
     fn items_survive_the_round_trip_between_the_two_item_types() {
-        let raw = json!({"id": 4001, "type": "episode", "title": "Deadline", "contextualTitle": "Sæson 2, afsnit 4", "duration": 1000, "path": "/episode/deadline-4001",
+        let raw = json!({"id": 4001, "type": "episode", "title": "Testprogram", "contextualTitle": "Sæson 2, afsnit 4", "duration": 1000, "path": "/episode/testprogram-4001",
             "showId": 77, "episodeNumber": 4, "seasonNumber": 2, "releaseYear": 2024, "images": {"tile": "t", "poster": "p", "wallpaper": "w"}, "description": "Nyheder"});
         let mut a = account::to_item(&raw);
         a.progress = Some(0.5);
         let c = from_account(&a);
-        assert_eq!((c.id.as_str(), c.kind.as_str(), c.title.as_str(), c.duration, c.show_id.as_str()), ("4001", "episode", "Deadline", 1000, "77"));
+        assert_eq!((c.id.as_str(), c.kind.as_str(), c.title.as_str(), c.duration, c.show_id.as_str()), ("4001", "episode", "Testprogram", 1000, "77"));
         assert_eq!((c.progress, c.episode_number, c.season_number, c.year), (0.5, 4, 2, 2024));
         assert_eq!((c.images.tile.as_str(), c.images.poster.as_str(), c.images.wallpaper.as_str()), ("t", "p", "w"));
         assert_eq!(to_account(&c), a);

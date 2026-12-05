@@ -46,10 +46,10 @@ describe("pure helpers", () => {
   });
 
   test("the start line: prepared or cold on demand, no label for a live zap or a held title", () => {
-  expect(parseStart("  4.0 start: Deadline ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)")).toEqual({ title: "Deadline", label: "prepared", okToPicture: 940, fetch: 40 });
-  expect(parseStart("  4.0 start: Matador: Del 2 ok->picture 1550 ms (cold, fetch 650 ms, load n/a, loadCompleted n/a)")).toEqual({ title: "Matador: Del 2", label: "cold", okToPicture: 1550, fetch: 650 });
+  expect(parseStart("  4.0 start: Testprogram ok->picture 940 ms (prepared, fetch 40 ms, load 60 ms, loadCompleted 700 ms)")).toEqual({ title: "Testprogram", label: "prepared", okToPicture: 940, fetch: 40 });
+  expect(parseStart("  4.0 start: Testserie: Del 2 ok->picture 1550 ms (cold, fetch 650 ms, load n/a, loadCompleted n/a)")).toEqual({ title: "Testserie: Del 2", label: "cold", okToPicture: 1550, fetch: 650 });
   expect(parseStart("  4.0 start: DR1 ok->picture 925 ms (fetch 25 ms, load 80 ms, loadCompleted 20 ms)")).toBeNull();
-  expect(parseStart("  4.0 start: Matador ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)")).toBeNull();
+  expect(parseStart("  4.0 start: Testserie ok->picture 120 ms (fetch n/a, load n/a, loadCompleted n/a)")).toBeNull();
 });
 
 test("a title is encrypted when its address says so", () => {

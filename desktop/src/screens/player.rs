@@ -14,7 +14,7 @@
 //! the bar, a click pauses, hovering the bar shows the keyframe at the pointer, a click or drag on it seeks on release.
 //!
 //! Where it is in its series (native/docs/series-nav.md): an episode's own page is fetched (its season, the series'
-//! seasons), so the line over the title says "Matador  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season,
+//! seasons), so the line over the title says "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season,
 //! and Up with the bar showing (or the bar's Afsnit button, the menu's Alle afsnit) raises the episodes shelf
 //! (`shelf.rs`).
 
@@ -269,7 +269,7 @@ pub struct VodScreen {
     /// The playing episode's own page (its season's episodes, the series' seasons); None for a film or until fetched
     season_page: Option<Page>,
     season_pending: Pending<Page>,
-    /// "Matador  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
+    /// "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
     where_line: String,
     shelf: Shelf,
 }

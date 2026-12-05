@@ -270,12 +270,12 @@ mod tests {
 
     #[test]
     fn danish_texts() {
-        assert_eq!(toast_added("Matador"), "\"Matador\" er tilføjet til Min liste");
-        assert_eq!(toast_removed("Matador", list_name("continue")), "\"Matador\" er fjernet fra Se videre");
+        assert_eq!(toast_added("Testserie"), "\"Testserie\" er tilføjet til Min liste");
+        assert_eq!(toast_removed("Testserie", list_name("continue")), "\"Testserie\" er fjernet fra Se videre");
         assert_eq!(list_name("bookmarks"), "Min liste");
-        assert_eq!(toast_removed("Matador", list_name("bookmarks")), "\"Matador\" er fjernet fra Min liste");
-        assert_eq!(toast_marked("Matador", true), "\"Matador\" er markeret som set");
-        assert_eq!(toast_marked("Matador", false), "\"Matador\" er markeret som ikke set");
+        assert_eq!(toast_removed("Testserie", list_name("bookmarks")), "\"Testserie\" er fjernet fra Min liste");
+        assert_eq!(toast_marked("Testserie", true), "\"Testserie\" er markeret som set");
+        assert_eq!(toast_marked("Testserie", false), "\"Testserie\" er markeret som ikke set");
         assert_eq!(toast_season_marked(true), "Sæsonen er markeret som set");
         assert_eq!(toast_season_marked(false), "Sæsonen er markeret som ikke set");
     }
@@ -284,12 +284,12 @@ mod tests {
     fn remove_asks_then_removes_within_four_seconds() {
         let mut c = RemoveConfirm::new();
         assert_eq!(
-            c.press("continue", "42", "Matador", 1000),
-            RemoveStep::Ask("Tryk 0 igen for at fjerne \"Matador\" fra Se videre".to_string())
+            c.press("continue", "42", "Testserie", 1000),
+            RemoveStep::Ask("Tryk 0 igen for at fjerne \"Testserie\" fra Se videre".to_string())
         );
-        assert_eq!(c.press("continue", "42", "Matador", 4000), RemoveStep::Remove);
+        assert_eq!(c.press("continue", "42", "Testserie", 4000), RemoveStep::Remove);
         // Asked again from scratch after a removal
-        assert!(matches!(c.press("continue", "42", "Matador", 4100), RemoveStep::Ask(_)));
+        assert!(matches!(c.press("continue", "42", "Testserie", 4100), RemoveStep::Ask(_)));
     }
 
     #[test]

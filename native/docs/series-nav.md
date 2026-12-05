@@ -25,7 +25,7 @@ stats, no new screens: the answers go where the eye already is (the Afspil butto
 
 1. **Conservative: say it in the words that are there.** Afspil becomes `Fortsæt afsnit 5 · 12 min tilbage` /
    `Afspil afsnit 6` / `Se afsnit 1 igen`; finished tiles get a check; the row starts at that episode; the meta line
-   counts `5 set`; the player's line says `Matador · Afsnit 2 af 24`; the end card names a new season. No way to move
+   counts `5 set`; the player's line says `Testserie · Afsnit 2 af 24`; the end card names a new season. No way to move
    around the series from the player.
 2. **Strong fit (chosen): 1, plus an episodes shelf in the player and a page that opens where you are.**
    - Player: with the bar showing, **Up** raises a shelf of the season's episodes above the info bar (on a film Up

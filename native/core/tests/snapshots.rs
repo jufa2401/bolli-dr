@@ -1,6 +1,6 @@
-//! Snapshots of what the DR parsers make of real (trimmed, anonymous) DR answers, from `tests/fixtures/`. A snapshot
-//! that fails after `fixtures/refresh.py` means DR changed its format: read the diff, then fix the parser or accept it
-//! (`cargo insta review`). See `tests/fixtures/README.md`.
+//! Snapshots of what the DR parsers make of synthetic answers in DR's format (made-up titles, ids and text, same fields
+//! and shapes as DR's anonymous API), from `tests/fixtures/`. A changed snapshot means a parser changed: read the diff,
+//! then fix the parser or accept it (`cargo insta review`). See `tests/fixtures/README.md`.
 
 use std::collections::BTreeMap;
 
@@ -23,8 +23,8 @@ fn raw_items(page: &Value) -> Vec<Value> {
     page["entries"].as_array().unwrap().iter().flat_map(|e| e["list"]["items"].as_array().cloned().unwrap_or_default()).collect()
 }
 
-const ENCRYPTED_MASTER: &str = "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/master_manifest.m3u8";
-const CLEAR_MASTER: &str = "https://drod23n.akamaized.net/all/clear/none/2b/6aeddff6ea58d70001d6702b/00952630170/stream_fmp4/master_manifest.m3u8";
+const ENCRYPTED_MASTER: &str = "https://cdn-20.example.invalid/dk/encrypted/none/b2/0000000000000000000000b2/00000000002/stream_fmp4/master_manifest.m3u8";
+const CLEAR_MASTER: &str = "https://cdn-19.example.invalid/all/clear/none/a1/0000000000000000000000a1/00000000001/stream_fmp4/master_manifest.m3u8";
 
 // ---- api/catalog.rs
 
@@ -87,13 +87,13 @@ fn schedules_programmes_per_channel() {
 
 #[test]
 fn search_groups() {
-    assert_debug_snapshot!("search_matador", search::parse_search(&fixture("search.json")).unwrap());
+    assert_debug_snapshot!("search_testserie", search::parse_search(&fixture("search.json")).unwrap());
 }
 
 // ---- api/playback.rs
 
 #[test]
-fn playback_encrypted_title_626929() {
+fn playback_encrypted_title() {
     let p = playback::to_playback(&json("videos_encrypted.json"));
     assert!(p.standard.hls_encrypted && p.spoken.hls_encrypted);
     assert_debug_snapshot!("playback_encrypted", (&p, playback::streams(&p.standard, false)));

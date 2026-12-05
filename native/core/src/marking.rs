@@ -228,8 +228,8 @@ mod tests {
 
     #[test]
     fn the_toasts() {
-        assert_eq!(toast(Some("Matador"), Mark::Seen), "\"Matador\" er markeret som set");
-        assert_eq!(toast(Some("Matador"), Mark::Unseen), "\"Matador\" er markeret som ikke set");
+        assert_eq!(toast(Some("Testserie"), Mark::Seen), "\"Testserie\" er markeret som set");
+        assert_eq!(toast(Some("Testserie"), Mark::Unseen), "\"Testserie\" er markeret som ikke set");
         assert_eq!(toast(None, Mark::Seen), "Sæsonen er markeret som set");
     }
 

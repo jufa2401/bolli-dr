@@ -203,7 +203,7 @@ pub fn season_line(number: Option<u32>, c: Count) -> String {
     parts.join("  ·  ")
 }
 
-/// The player's line over the title: "Matador  ·  Sæson 2  ·  Afsnit 3 af 8". `season`: the number, only when the
+/// The player's line over the title: "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8". `season`: the number, only when the
 /// series has more than one; "af N" only when the episode's number fits the list. '' when there is nothing to say.
 pub fn where_line(show: &str, season: Option<u32>, episode: u32, total: usize) -> String {
     let mut parts: Vec<String> = Vec::new();
@@ -554,8 +554,8 @@ mod tests {
 
     #[test]
     fn the_players_line() {
-        assert_eq!(where_line("Matador", None, 2, 24), "Matador  ·  Afsnit 2 af 24");
-        assert_eq!(where_line("Borgen", Some(4), 3, 8), "Borgen  ·  Sæson 4  ·  Afsnit 3 af 8");
+        assert_eq!(where_line("Testserie", None, 2, 24), "Testserie  ·  Afsnit 2 af 24");
+        assert_eq!(where_line("Testdrama", Some(4), 3, 8), "Testdrama  ·  Sæson 4  ·  Afsnit 3 af 8");
         // A number past the list (DR sent part of it): no total
         assert_eq!(where_line("", None, 30, 24), "Afsnit 30");
         assert_eq!(where_line("Serien", None, 0, 8), "Serien");

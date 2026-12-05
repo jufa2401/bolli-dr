@@ -462,7 +462,7 @@ fn user_items(a: &Account, mut row: Row) -> Result<(Row, Vec<Item>), String> {
     Ok((row, page.items))
 }
 
-/// DR's recommendation row; the row's heading may be completed by DR ("Fordi du så: Deadline")
+/// DR's recommendation row; the row's heading may be completed by DR ("Fordi du så: Testprogram")
 fn recommendation_items(a: &Account, mut row: Row) -> Result<(Row, Vec<Item>), String> {
     let r = a.recommendations(&row.id, &row.content_id, &row.title).map_err(|e| e.to_string())?;
     row.title = r.title;
@@ -800,7 +800,7 @@ mod tests {
         use crate::api::http::Method;
         let (acc, http) = logged_in_account();
         let list = r#"{"size": 31, "items": [
-            {"id": 4001, "type": "episode", "title": "Deadline", "duration": 1000, "path": "/episode/deadline-4001", "showId": 77, "images": {"tile": "t"}},
+            {"id": 4001, "type": "episode", "title": "Testprogram", "duration": 1000, "path": "/episode/testprogram-4001", "showId": 77, "images": {"tile": "t"}},
             {"id": "4002", "type": "movie", "title": "Film", "duration": 5400}]}"#;
         http.on(Method::Get, "https://production.dr-massive.com/api/account/profile/continue", Ok(list));
         http.on(Method::Get, "https://production.dr-massive.com/api/account/profile/watched", Ok(r#"{"4001": {"position": 250}}"#));
@@ -834,10 +834,10 @@ mod tests {
     fn recommendations_complete_their_heading() {
         use crate::api::http::Method;
         let (acc, http) = logged_in_account();
-        http.on(Method::Get, "https://production.dr-massive.com/api/recommendations/rec1?item_limit=18&content_id=show9&", Ok(r#"{"title": "Fordi du så: Deadline", "items": [{"id": 5, "type": "show", "title": "Mere"}]}"#));
+        http.on(Method::Get, "https://production.dr-massive.com/api/recommendations/rec1?item_limit=18&content_id=show9&", Ok(r#"{"title": "Fordi du så: Testprogram", "items": [{"id": 5, "type": "show", "title": "Mere"}]}"#));
         let row = Row { id: "rec1".into(), title: "Fordi du så:".into(), source: Source::Recommendation, content_id: "show9".into(), ..Default::default() };
         let (row, items) = recommendation_items(&acc, row).unwrap();
-        assert_eq!((row.title.as_str(), items.len(), items[0].title.as_str()), ("Fordi du så: Deadline", 1, "Mere"));
+        assert_eq!((row.title.as_str(), items.len(), items[0].title.as_str()), ("Fordi du så: Testprogram", 1, "Mere"));
     }
 
     #[test]
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn next_and_related() {
-        assert_eq!(next_url("622108"), format!("{API}/items/622108/next?{SHORT}"));
+        assert_eq!(next_url("4001"), format!("{API}/items/4001/next?{SHORT}"));
         assert!(related_url("1").contains("/items/1/related?"));
         let it = parse_next(&json!({"sourceItemId": "1", "next": {"id": 2, "type": "episode", "title": "Næste", "path": "/episode/n_2"}}).to_string()).unwrap();
         assert_eq!((it.id.as_str(), it.kind.as_str(), it.title.as_str()), ("2", "episode", "Næste"));

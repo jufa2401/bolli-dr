@@ -148,7 +148,7 @@ mod tests {
     use super::*;
 
     fn item(kind: &str) -> Item {
-        Item { id: "7".into(), kind: kind.into(), title: "Deadline".into(), ..Default::default() }
+        Item { id: "7".into(), kind: kind.into(), title: "Testprogram".into(), ..Default::default() }
     }
 
     #[test]
@@ -167,13 +167,13 @@ mod tests {
     fn zero_asks_then_removes_within_the_window() {
         let mut c = Confirm::default();
         let it = item("program");
-        let ask = RemovePlan::Ask("Tryk 0 igen for at fjerne \"Deadline\" fra Min liste".into());
+        let ask = RemovePlan::Ask("Tryk 0 igen for at fjerne \"Testprogram\" fra Min liste".into());
         assert_eq!(plan_remove_key(&it, Some(UserList::Bookmarks), &mut c, 1000), ask);
         assert_eq!(plan_remove_key(&it, Some(UserList::Bookmarks), &mut c, 2000), RemovePlan::Remove);
         // Asked again after a removal; too late is a new question; another title or list is a new question
         assert_eq!(plan_remove_key(&it, Some(UserList::Bookmarks), &mut c, 2100), ask);
         assert_eq!(plan_remove_key(&it, Some(UserList::Bookmarks), &mut c, 2100 + 5000), ask);
-        assert_eq!(plan_remove_key(&it, Some(UserList::Continue), &mut c, 7200), RemovePlan::Ask("Tryk 0 igen for at fjerne \"Deadline\" fra Se videre".into()));
+        assert_eq!(plan_remove_key(&it, Some(UserList::Continue), &mut c, 7200), RemovePlan::Ask("Tryk 0 igen for at fjerne \"Testprogram\" fra Se videre".into()));
         // A row that is not the user's, or a "Se alle" tile: 0 means nothing
         assert_eq!(plan_remove_key(&it, None, &mut c, 0), RemovePlan::Ignore);
         let all = Item { list: Some(Box::default()), ..item("program") };

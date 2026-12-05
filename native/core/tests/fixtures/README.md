@@ -1,38 +1,41 @@
-# DR fixtures
+# Fixtures
 
-Real answers of DR's **anonymous** API, trimmed to a few rows/items each (a few KB), for the snapshot tests in
-`../snapshots.rs`. No login, token or personal data: the requests carry none, and the CDN session tokens inside DR's
-HLS URLs (`aka_me_session_id`, `aka_sign`, ...) are replaced by `TOKEN`.
+**Synthetic.** The JSON, HLS and WebVTT files here have the shape of DR's anonymous API answers, but every title,
+description, id, image address, CDN host, file name and subtitle line is made up (`Testserie 1`, `Testafsnit 2`,
+`https://images.example.invalid/...`, `cdn-N.example.invalid`, ids from `9000…`, subtitle text like `test tekst linje`).
+Nothing in them is DR's programme text, artwork address or subtitle. What is kept from the real answers is what the
+parsers read or the app talks to DR with: field names and nesting, `type` / `template` values, channel names and ids
+(DR1, DR2, the event channels), dates and durations, the `ResizeImage` query layout, HLS tags and bandwidths, the
+`LinkItem` placeholder. The snapshots in `../snapshots/` are what the parsers make of them.
 
-| file | DR call | parser |
+| file | stands for | parser |
 |---|---|---|
 | `page_home.json`, `page_series.json`, `page_episode.json` | `/page?path=…` (home, a series, an episode) | `api::catalog::to_page` |
-| `next.json` | `/items/622108/next` | `catalog::parse_next` |
+| `next.json` | `/items/<id>/next` | `catalog::parse_next` |
 | `channels.json`, `event_channel.json` | `/lists/155156`, `/items/192100` | `schedules::parse_channels` |
-| `schedules.json` | `/schedules?channels=…` (the day of the refresh) | `schedules::parse_schedules` |
-| `search.json` | `/v2/search?term=matador` | `search::parse_search` |
-| `videos_encrypted.json` | `/items/626929/videos` (PlayReady-labelled, AES-128 fMP4 HLS) | `playback::to_playback` |
-| `videos_clear.json` | `/items/622108/videos` (unencrypted, Danish subtitles) | `playback::to_playback` |
-| `master_*.m3u8`, `media_encrypted.m3u8` | the HLS masters/variant of those titles | `hls`, `playback::parse_master` |
-| `subtitles_*.vtt` | the WebVTT files of those titles | `subtitles::parse_vtt` |
+| `schedules.json` | `/schedules?channels=…` | `schedules::parse_schedules` |
+| `search.json` | `/v2/search?term=…` | `search::parse_search` |
+| `videos_encrypted.json` | `/items/<id>/videos` of a PlayReady-labelled, AES-128 fMP4 HLS title | `playback::to_playback` |
+| `videos_clear.json` | the same for an unencrypted title with Danish subtitles | `playback::to_playback` |
+| `master_*.m3u8`, `media_encrypted.m3u8`, `iframes_*.m3u8` | the HLS masters, a variant and the I-frame playlists of those titles | `hls`, `playback::parse_master`, `iframes` |
+| `subtitles_*.vtt` | their WebVTT files (cue times, indentation, `<i>` and dash lines kept; the text is filler) | `subtitles::parse_vtt` |
 
-## Refresh
+## Changing them
 
-From `native/`, on a Danish IP (DR geo-blocks streams elsewhere):
+Edit by hand, keeping the shape, then `INSTA_UPDATE=always cargo test -p justin-dr-core --test snapshots` and read the
+snapshot diff (`cargo insta review`): it should show only what you changed. If DR changes its format, copy the new
+*structure* from a real answer and invent the content again; do not commit the real answer (programme text, subtitles
+and artwork addresses are DR's).
 
-    python3 core/tests/fixtures/refresh.py
-    cargo insta review          # or: INSTA_UPDATE=always cargo test -p justin-dr-core --test snapshots
-
-A snapshot that fails after a refresh **means DR changed its format** (or the catalogue moved on: home-page rows,
-schedules and titles change daily, so expect a data-only diff then). Read the diff: a field that is now empty or
-missing is a parser to fix; changed text is only new data and can be accepted. Titles 626929 and 622108 may
-disappear from DR: pick others in `refresh.py` (`ENCRYPTED_TITLE`, `CLEAR_TITLE`) and update `ENCRYPTED_MASTER` /
-`CLEAR_MASTER` in `snapshots.rs`.
+The tests that need the real service (`tests/thumbs_live.rs` and
+`hlsproxy::tests::live_encrypted_dr_stream_decrypts_to_fmp4`, all `#[ignore]`) take the master URLs from
+`JDR_LIVE_CLEAR_MASTER` / `JDR_LIVE_ENCRYPTED_MASTER`; none is kept here.
 
 ## AES-128 fixtures (made by openssl, not DR)
 
 Independent of the RustCrypto crates `aes128.rs` wraps, for `aes128::tests`. Key `JustinsDR-aes-12`; plain texts:
-the first fragment (moof+mdat, bytes 772..4338) of `iframe_testsrc.mp4`, and the text in the test.
+the first fragment (moof+mdat, bytes 772..4338) of `iframe_testsrc.mp4` (ffmpeg's `testsrc`, synthetic), and the text
+in the test.
 
     openssl enc -aes-128-cbc -K 4a757374696e7344522d6165732d3132 -iv 00000000000000000000000000000007 \
         -in frag.bin -out iframe_testsrc_seq7.aes        # IV = media sequence 7, as DR's I-frame entries

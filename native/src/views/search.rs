@@ -330,9 +330,9 @@ mod tests {
         let s = SearchItem {
             id: "123".into(),
             kind: "episode".into(),
-            title: "Matador".into(),
+            title: "Testserie".into(),
             subtitle: "Sæson 1, afsnit 2".into(),
-            path: "/se/matador-1_2".into(),
+            path: "/se/testserie-1_2".into(),
             duration: 3185.4,
             episode_number: 2,
             season_number: 1,
@@ -342,7 +342,7 @@ mod tests {
             ..Default::default()
         };
         let i = item_of(&s);
-        assert_eq!((i.id.as_str(), i.kind.as_str(), i.title.as_str(), i.path.as_str()), ("123", "episode", "Matador", "/se/matador-1_2"));
+        assert_eq!((i.id.as_str(), i.kind.as_str(), i.title.as_str(), i.path.as_str()), ("123", "episode", "Testserie", "/se/testserie-1_2"));
         assert_eq!((i.duration, i.episode_number, i.season_number, i.year), (3185, 2, 1, 1978));
         assert_eq!((i.images.tile.as_str(), i.images.poster.as_str(), i.images.wallpaper.as_str()), ("t", "p", "w"));
         assert_eq!(i.show_id, "99");

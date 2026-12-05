@@ -1058,11 +1058,13 @@ mod tests {
         assert_eq!((st, &body[..]), (200, &b"ts bytes"[..]));
     }
 
-    /// The real DR title that failed on the TV (626929): needs the network and a Danish IP
+    /// A real DR title with AES-128 HLS (the kind that failed on the TV): needs the network and a Danish IP, and its
+    /// master URL in `JDR_LIVE_ENCRYPTED_MASTER` (from the app's log; none is kept in the repository)
     #[test]
     #[ignore]
     fn live_encrypted_dr_stream_decrypts_to_fmp4() {
-        let master = "https://drod23j.akamaized.net/dk/encrypted/none/13/6b0c650d75d80d0001026713/00022664510/stream_fmp4/master_manifest.m3u8";
+        let master = std::env::var("JDR_LIVE_ENCRYPTED_MASTER").expect("set JDR_LIVE_ENCRYPTED_MASTER to a master_manifest.m3u8 URL");
+        let master = master.as_str();
         let proxy = Proxy::start().unwrap();
         let (st, _, body) = request(proxy.port, "GET", path_of(&proxy.url_for(master)), None);
         assert_eq!(st, 200);

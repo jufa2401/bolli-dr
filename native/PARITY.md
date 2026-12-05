@@ -100,7 +100,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   page opens on the season last watched (store key `seriesAt`) and moves on after a finished one; Afspil says "Fortsæt afsnit 5  ·
   12 min tilbage" / "Afspil afsnit 6" / "Se afsnit 1 igen" (a single title: "Fortsæt  ·  …" / "Se igen"); the row starts at
   that episode with a badge (Fortsæt / Næste), finished episodes get a check, the meta line counts them ("3 set"). Player: the
-  line over the title says "Borgen  ·  Sæson 3  ·  Afsnit 4 af 10", Up with the bar showing raises the season's episodes shelf
+  line over the title says "Testdrama  ·  Sæson 3  ·  Afsnit 4 af 10", Up with the bar showing raises the season's episodes shelf
   (`views/shelf.rs`: Spiller nu, season tabs, OK plays; also the menu's "Alle afsnit"), the end card says "Næste sæson: afsnit 1"
   when it rolls over. Host-tested; used on the TV in 0.10.x (see "What has run on the TV"); the smoke run's recorded check is still a pending TV test
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream

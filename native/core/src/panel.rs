@@ -130,7 +130,7 @@ mod tests {
     use super::*;
 
     fn item(kind: &str) -> Item {
-        Item { id: "7".into(), kind: kind.into(), title: "Deadline".into(), subtitle: "Sæson 2".into(), year: 2024, description: "Nyheder.".into(), ..Default::default() }
+        Item { id: "7".into(), kind: kind.into(), title: "Testprogram".into(), subtitle: "Sæson 2".into(), year: 2024, description: "Nyheder.".into(), ..Default::default() }
     }
 
     fn labels(c: &PanelContent<HoldAction>) -> Vec<&str> {
@@ -141,7 +141,7 @@ mod tests {
     fn a_tile_in_a_dr_row_gets_open_and_add() {
         let c = hold_content(&item("episode"), None, OpenWith::Open).unwrap();
         assert_eq!(labels(&c), ["Åbn", "Tilføj til Min liste"]);
-        assert_eq!((c.title.as_str(), c.meta.as_str(), c.text.as_str()), ("Deadline", "Sæson 2  ·  2024", "Nyheder."));
+        assert_eq!((c.title.as_str(), c.meta.as_str(), c.text.as_str()), ("Testprogram", "Sæson 2  ·  2024", "Nyheder."));
     }
 
     #[test]
@@ -163,7 +163,7 @@ mod tests {
 
     #[test]
     fn a_tile_that_ok_plays_has_play_and_the_page() {
-        let it = Item { path: "/episode/deadline_7".into(), ..item("episode") };
+        let it = Item { path: "/episode/testprogram_7".into(), ..item("episode") };
         let open = tile_open(OpenWith::Open, &it, None, true);
         assert_eq!(open, OpenWith::PlayAndPage);
         let c = hold_content(&it, None, open).unwrap();

@@ -216,12 +216,12 @@ pub struct UserListPage {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recommendations {
-    /// The row's title, completed by DR where the row's ended in ":" ("Fordi du så: Deadline")
+    /// The row's title, completed by DR where the row's ended in ":" ("Fordi du så: Testprogram")
     pub title: String,
     pub items: Vec<Item>,
 }
 
-/// "Fordi du så:" is completed by DR ("Fordi du så: Deadline"); other titles there are internal
+/// "Fordi du så:" is completed by DR ("Fordi du så: Testprogram"); other titles there are internal
 pub fn complete_title(row_title: &str, list_title: &str) -> String {
     if row_title.ends_with(':') && list_title.starts_with(row_title) { list_title.to_string() } else { row_title.to_string() }
 }
@@ -641,7 +641,7 @@ mod tests {
     }
 
     const LIST: &str = r#"{"size": 31, "items": [
-        {"id": 4001, "type": "episode", "title": "Deadline", "contextualTitle": "Sæson 2, afsnit 4", "duration": 1000, "path": "/episode/deadline-4001", "showId": 77,
+        {"id": 4001, "type": "episode", "title": "Testprogram", "contextualTitle": "Sæson 2, afsnit 4", "duration": 1000, "path": "/episode/testprogram-4001", "showId": 77,
          "images": {"tile": "https://img/t.jpg", "poster": "https://img/p.jpg"}, "shortDescription": "LinkItem", "description": "Nyheder"},
         {"id": "4002", "type": "movie", "title": "Film", "duration": 5400, "releaseYear": 2019, "customFields": {"ExtraDetails": "2019"}}
     ]}"#;
@@ -650,7 +650,7 @@ mod tests {
     fn to_item_reduces_drs_json() {
         let raw: Value = serde_json::from_str(LIST).unwrap();
         let a = to_item(&raw["items"][0]);
-        assert_eq!((a.id.as_str(), a.kind.as_str(), a.title.as_str(), a.subtitle.as_str()), ("4001", "episode", "Deadline", "Sæson 2, afsnit 4"));
+        assert_eq!((a.id.as_str(), a.kind.as_str(), a.title.as_str(), a.subtitle.as_str()), ("4001", "episode", "Testprogram", "Sæson 2, afsnit 4"));
         // DR's placeholder for an unwritten text is skipped, the other text is used
         assert_eq!(a.description, "Nyheder");
         assert_eq!((a.show_id.as_deref(), a.images.tile.as_str(), a.images.wallpaper.as_str()), (Some("77"), "https://img/t.jpg", ""));
@@ -771,7 +771,7 @@ mod tests {
         http.once(Method::Get, &marks, Ok(r#"{"55": {}}"#));
         http.on(Method::Put, API_LOGIN, Ok(""));
         // An episode goes on as its series
-        let mut ep = item("4001", "episode", "Deadline");
+        let mut ep = item("4001", "episode", "Testprogram");
         ep.show_id = Some("77".into());
         assert!(acc.add_to_list(&ep).unwrap());
         assert_eq!(http.requests().iter().find(|r| r.method == Method::Put).unwrap().url, format!("{API_LOGIN}/account/profile/bookmarks/77?{SHORT_LOGIN}"));
@@ -788,15 +788,15 @@ mod tests {
         let events = acc.subscribe();
         http.once(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks?"), Ok("{}"));
         http.on(Method::Put, API_LOGIN, Ok(""));
-        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list?page=1&page_size=24"), Ok(r#"{"items": [{"id": 1, "type": "show", "title": "Andet"}, {"id": 77, "type": "show", "title": "Deadline (serie)"}]}"#));
-        let mut ep = item("4001", "episode", "Deadline");
+        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list?page=1&page_size=24"), Ok(r#"{"items": [{"id": 1, "type": "show", "title": "Andet"}, {"id": 77, "type": "show", "title": "Testprogram (serie)"}]}"#));
+        let mut ep = item("4001", "episode", "Testprogram");
         ep.show_id = Some("77".into());
         let r = acc.list_key(&ep, false);
         let ListKey::Added { found: Some((listed, index)), .. } = &r else { panic!("{r:?}") };
         assert_eq!((listed.id.as_str(), *index), ("77", 1));
-        assert_eq!(r.toast().as_deref(), Some("\"Deadline (serie)\" er tilføjet til Min liste"));
+        assert_eq!(r.toast().as_deref(), Some("\"Testprogram (serie)\" er tilføjet til Min liste"));
         let PersonalEvent::ListChanged(change) = events.try_recv().unwrap() else { panic!() };
-        assert_eq!((change.list, change.index, change.item.title.as_str()), (UserList::Bookmarks, 1, "Deadline (serie)"));
+        assert_eq!((change.list, change.index, change.item.title.as_str()), (UserList::Bookmarks, 1, "Testprogram (serie)"));
 
         // Not found on the first page: still added, the title is the item's, no event
         let (acc, http) = rig(true);
@@ -804,8 +804,8 @@ mod tests {
         http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks?"), Ok("{}"));
         http.on(Method::Put, API_LOGIN, Ok(""));
         http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list"), Err(err(504, "")));
-        let r = acc.list_key(&item("5", "show", "Matador"), false);
-        assert_eq!(r.toast().as_deref(), Some("\"Matador\" er tilføjet til Min liste"));
+        let r = acc.list_key(&item("5", "show", "Testserie"), false);
+        assert_eq!(r.toast().as_deref(), Some("\"Testserie\" er tilføjet til Min liste"));
         assert!(events.try_recv().is_err());
     }
 
@@ -832,8 +832,8 @@ mod tests {
         let (acc, http) = rig(true);
         let events = acc.subscribe();
         http.on(Method::Delete, API_LOGIN, Ok(""));
-        let it = item("4001", "episode", "Deadline");
-        assert_eq!(acc.remove_key(UserList::Continue, &it).unwrap(), "\"Deadline\" er fjernet fra Se videre");
+        let it = item("4001", "episode", "Testprogram");
+        assert_eq!(acc.remove_key(UserList::Continue, &it).unwrap(), "\"Testprogram\" er fjernet fra Se videre");
         assert_eq!(http.requests()[0].url, format!("{API_LOGIN}/account/profile/continue-watching/4001?{SHORT_LOGIN}"));
         let PersonalEvent::ListChanged(c) = events.try_recv().unwrap() else { panic!() };
         assert_eq!((c.list, c.index), (UserList::Continue, -1));
@@ -852,18 +852,18 @@ mod tests {
         // Too late, or another tile
         assert!(!c.press("continue 1", 4100 + 4001));
         assert!(!c.press("bookmarks 2", 8200));
-        assert_eq!(remove_question("Deadline", UserList::Bookmarks), "Tryk 0 igen for at fjerne \"Deadline\" fra Min liste");
+        assert_eq!(remove_question("Testprogram", UserList::Bookmarks), "Tryk 0 igen for at fjerne \"Testprogram\" fra Min liste");
     }
 
     #[test]
     fn recommendations_complete_titles() {
-        assert_eq!(complete_title("Fordi du så:", "Fordi du så: Deadline"), "Fordi du så: Deadline");
+        assert_eq!(complete_title("Fordi du så:", "Fordi du så: Testprogram"), "Fordi du så: Testprogram");
         assert_eq!(complete_title("Fordi du så:", "Intern titel"), "Fordi du så:");
         assert_eq!(complete_title("Mere som dette", "Mere som dette: X"), "Mere som dette");
         let (acc, http) = rig(true);
-        http.on(Method::Get, API_LOGIN, Ok(r#"{"title": "Fordi du så: Deadline", "items": [{"id": 3, "type": "show", "title": "Anden"}]}"#));
+        http.on(Method::Get, API_LOGIN, Ok(r#"{"title": "Fordi du så: Testprogram", "items": [{"id": 3, "type": "show", "title": "Anden"}]}"#));
         let r = acc.recommendations("because-you-watched", "show 77", "Fordi du så:").unwrap();
-        assert_eq!((r.title.as_str(), r.items.len()), ("Fordi du så: Deadline", 1));
+        assert_eq!((r.title.as_str(), r.items.len()), ("Fordi du så: Testprogram", 1));
         assert_eq!(http.requests()[0].url, format!("{API_LOGIN}/recommendations/because-you-watched?item_limit=18&content_id=show%2077&{SHORT_LOGIN}"));
         let (acc, http) = rig(true);
         http.on(Method::Get, API_LOGIN, Ok(r#"{"items": []}"#));
@@ -894,11 +894,11 @@ mod tests {
     fn on_list_asks_for_the_whole_map_not_the_first_page() {
         let (acc, http) = rig(true);
         http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks?"), Ok(r#"{"77": {"addedAt": "x"}, "5": null, "6": false}"#));
-        let mut ep = item("4001", "episode", "Deadline");
+        let mut ep = item("4001", "episode", "Testprogram");
         ep.show_id = Some("77".into());
         // An episode is on the list as its series
         assert!(acc.on_list(&ep).unwrap());
-        assert!(!acc.on_list(&item("4001", "episode", "Deadline")).unwrap());
+        assert!(!acc.on_list(&item("4001", "episode", "Testprogram")).unwrap());
         assert!(!acc.on_list(&item("5", "show", "x")).unwrap(), "null: not there");
         assert!(!acc.on_list(&item("6", "show", "x")).unwrap(), "false: not there");
         assert_eq!(http.count(Method::Get, API_LOGIN), 1, "one cached answer");
@@ -916,9 +916,9 @@ mod tests {
         let (acc, http) = rig(true);
         let events = acc.subscribe();
         http.on(Method::Delete, API_LOGIN, Ok(""));
-        let mut ep = item("4001", "episode", "Deadline");
+        let mut ep = item("4001", "episode", "Testprogram");
         ep.show_id = Some("77".into());
-        assert_eq!(acc.remove_from_list(&ep).unwrap(), "\"Deadline\" er fjernet fra Min liste");
+        assert_eq!(acc.remove_from_list(&ep).unwrap(), "\"Testprogram\" er fjernet fra Min liste");
         assert_eq!(http.requests()[0].url, format!("{API_LOGIN}/account/profile/bookmarks/77?{SHORT_LOGIN}"));
         let PersonalEvent::ListChanged(c) = events.try_recv().unwrap() else { panic!() };
         assert_eq!((c.list, c.index, c.item.id.as_str()), (UserList::Bookmarks, -1, "77"));
