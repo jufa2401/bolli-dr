@@ -16,8 +16,9 @@ use crate::theme;
 use crate::ui::Ui;
 
 /// The Om text with this app's own version (core's crate has another one)
-pub fn about() -> (String, Vec<&'static str>) {
-    settings::about(env!("CARGO_PKG_VERSION"))
+pub fn about() -> (String, Vec<String>) {
+    // JDR_COMMIT: the commit this binary was built from (scripts/remote-build.sh sets it), the GPL-3.0 source it corresponds to
+    settings::about(env!("CARGO_PKG_VERSION"), option_env!("JDR_COMMIT"))
 }
 
 /// The rows the desktop shows, in the page's order

@@ -11,6 +11,8 @@ use std::time::Duration;
 
 /// This app's own version (core's is another crate's, and what the Om pane once showed)
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The commit this binary was built from (native/build.rs, or `JDR_COMMIT`): the GPL-3.0 source it corresponds to
+const COMMIT: Option<&str> = option_env!("JDR_COMMIT");
 
 /// What a row shows next to its label: the current choice, and for Om this app's version
 fn row_value(settings: &Settings, id: SettingId) -> String {
@@ -133,12 +135,12 @@ impl SettingsView {
         ctx.gfx.text_in(F_PANE, &setting.label.to_uppercase(), x, LIST_Y, PANE_TITLE_H, white(0.55));
         let mut y = LIST_Y + PANE_TITLE_H + CHOICES_GAP;
         if setting.id == SettingId::About {
-            let (title, paragraphs) = about(APP_VERSION);
+            let (title, paragraphs) = about(APP_VERSION, COMMIT);
             ctx.gfx.text_in(F_INFO_TITLE, &title, x, y, 48, white(1.0));
             y += 48;
             for p in paragraphs {
                 y += 21;
-                for line in ctx.gfx.wrap(F_INFO, p, PANE_W, 4) {
+                for line in ctx.gfx.wrap(F_INFO, &p, PANE_W, 4) {
                     ctx.gfx.text_in(F_INFO, &line, x, y, 40, white(0.8));
                     y += 40;
                 }
@@ -293,7 +295,7 @@ mod tests {
         let (s, _) = rig();
         assert_eq!(row_value(&s, SettingId::About), env!("CARGO_PKG_VERSION"));
         assert_eq!(row_value(&s, SettingId::Quality), "Automatisk");
-        assert_eq!(about(APP_VERSION).0, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(about(APP_VERSION, COMMIT).0, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

@@ -4,6 +4,7 @@ import { mkdirSync, rmSync, cpSync, writeFileSync, readFileSync, statSync, chmod
 import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
+const repo = resolve(root, "..");
 const pkg = readFileSync(join(root, "Cargo.toml"), "utf8");
 const version = /^version = "([^"]+)"/m.exec(pkg)![1];
 const id = "org.justin.dr.native";
@@ -19,8 +20,21 @@ cpSync(bin, join(app, "bin/justin-dr-tv"));
 chmodSync(join(app, "bin/justin-dr-tv"), 0o755);
 // The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
 for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
-// The compiled-in libraries' licence notices (OpenH264's BSD-2-Clause, SDL3's zlib), as their licences ask
-cpSync(join(root, "../THIRD-PARTY-NOTICES.txt"), join(app, "THIRD-PARTY-NOTICES.txt"));
+// The notices must list every crate in the binary: stale ones (a changed Cargo.lock) stop the package
+const lic = Bun.spawnSync(["bun", "scripts/licenses.ts", "tv", "--check"], { cwd: root, stdout: "inherit", stderr: "inherit" });
+if (lic.exitCode !== 0) throw new Error("THIRD-PARTY-NOTICES-tv.txt is stale or a licence is not GPL-3.0-compatible: bun scripts/licenses.ts tv --write");
+// The GPL-3.0 text and the compiled-in libraries' licence notices (OpenH264, SDL3 and its parts, the C++ runtime, every
+// crate), as their licences ask. The source: GPL-3.0 section 6 wants the binary to say where its corresponding source is
+cpSync(join(repo, "LICENSE"), join(app, "LICENSE"));
+cpSync(join(repo, "THIRD-PARTY-NOTICES-tv.txt"), join(app, "THIRD-PARTY-NOTICES.txt"));
+const git = (...args: string[]): string => Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
+const commit = process.env.JDR_COMMIT || git("rev-parse", "HEAD");
+const dirty = commit.endsWith("-dirty") || (!process.env.JDR_COMMIT && git("status", "--porcelain", "--untracked-files=no") !== "");
+const hash = commit.replace(/-dirty$/, "");
+const source = `https://github.com/jufa2401/bolli-dr${/^[0-9a-f]{12,40}$/.test(hash) ? `/tree/${hash}` : ""}`;
+writeFileSync(join(app, "SOURCE.txt"), `Justin's DR ${version} is free software under the GNU General Public License, version 3 only (LICENSE).\n` +
+  `Its corresponding source code, build instructions in README.md: ${source}${dirty ? " (the build had uncommitted changes)" : ""}\n` +
+  `Third-party notices: THIRD-PARTY-NOTICES.txt\n`);
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
   version,
@@ -47,6 +61,8 @@ writeFileSync(join(stage, "control/control"), [
   "Architecture: arm",
   `Installed-Size: ${installedKb}`,
   "Maintainer: jufa2401",
+  `Homepage: https://github.com/jufa2401/bolli-dr`,
+  `Source: ${source}`,
   "Description: Justin's DR, an unofficial DR player (based on Bolli DR by aktiwers)",
   "webOS-Package-Format-Version: 2",
   "webOS-Packager-Version: x.y.x",

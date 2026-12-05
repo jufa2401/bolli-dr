@@ -27,8 +27,13 @@ copyright = "Copyright (C) 2026 Justin Fabricius. GPL-3.0-only. Based on Bolli D
 category = "Video"
 out-dir = "dist"
 icons = ["icons/AppIcon.icns", "icons/*x*.png"]
-# The compiled-in libraries' licence notices (OpenH264's BSD-2-Clause), into Contents/Resources on macOS
-resources = [{ src = "../THIRD-PARTY-NOTICES.txt", target = "THIRD-PARTY-NOTICES.txt" }]
+# Into Contents/Resources on macOS: the GPL-3.0 text, the notices of every compiled-in library (generated: native/scripts/licenses.ts
+# desktop --write; bundle.sh checks they are current) and where the corresponding source is (SOURCE.txt, written by bundle.sh)
+resources = [
+    { src = "../LICENSE", target = "LICENSE" },
+    { src = "../THIRD-PARTY-NOTICES-desktop.txt", target = "THIRD-PARTY-NOTICES.txt" },
+    { src = "target/SOURCE.txt", target = "SOURCE.txt" },
+]
 
 [package.metadata.packager.macos]
 minimum-system-version = "12.0"

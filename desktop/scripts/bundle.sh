@@ -45,14 +45,37 @@ trap restore EXIT
 security unlock-keychain -p "$(cat "$signing_dir/keychain.pass")" "$kc"
 security list-keychains -d user -s "${search[@]}" "$kc"
 
+# The notices must list every crate of the binary (a changed Cargo.lock makes them stale); cargo tree only, nothing is compiled
+export PATH="/opt/homebrew/bin:$PATH"
+command -v bun >/dev/null || { echo "bundle: no bun (needed to check the licence notices)" >&2; exit 1; }
+(cd "$desktop_dir/../native" && bun scripts/licenses.ts desktop --check) ||
+    { echo "bundle: THIRD-PARTY-NOTICES-desktop.txt is stale: (cd native && bun scripts/licenses.ts desktop --write)" >&2; exit 1; }
+
+# GPL-3.0 section 6: the bundle says where its corresponding source is. The commit is the checkout's, or JDR_COMMIT's
+# when the binary was built from another one (remote-build.sh names the commit in the Om page the same way)
+commit="${JDR_COMMIT:-$(git -C "$desktop_dir" rev-parse HEAD 2>/dev/null || true)}"
+dirty=""
+if [[ -z "${JDR_COMMIT:-}" && -n "$commit" && -n "$(git -C "$desktop_dir" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+    dirty=" (the build had uncommitted changes)"
+fi
+src="https://github.com/jufa2401/bolli-dr"
+[[ "${commit%-dirty}" =~ ^[0-9a-f]{12,40}$ ]] && src="$src/tree/${commit%-dirty}"
+version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$desktop_dir/Cargo.toml" | head -1)"
+mkdir -p "$desktop_dir/target"
+printf "Justin's DR %s is free software under the GNU General Public License, version 3 only (LICENSE).\nIts corresponding source code, build instructions in README.md: %s%s\nThird-party notices: THIRD-PARTY-NOTICES.txt\n" \
+    "$version" "$src" "$dirty" >"$desktop_dir/target/SOURCE.txt"
+
 rm -rf "$app" "$zip"
 (cd "$desktop_dir" && cargo packager --release --formats app)
 restore
 trap - EXIT
 
 codesign --verify --deep --strict "$app"
-# The licence notices must be in the bundle (cargo-packager `resources`)
-test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt" || { echo "bundle: no THIRD-PARTY-NOTICES.txt in $app" >&2; exit 1; }
+# The GPL-3.0 text, the licence notices and the source statement must be in the bundle (cargo-packager `resources`)
+for f in LICENSE THIRD-PARTY-NOTICES.txt SOURCE.txt; do
+    test -s "$app/Contents/Resources/$f" || { echo "bundle: no $f in $app/Contents/Resources" >&2; exit 1; }
+done
+grep -q "GNU GENERAL PUBLIC LICENSE" "$app/Contents/Resources/LICENSE" || { echo "bundle: $app's LICENSE is not the GPL" >&2; exit 1; }
 codesign -d -r- "$app" 2>&1 | grep designated
 ditto -c -k --norsrc --keepParent "$app" "$zip"
 echo "bundle: $zip ($(du -h "$zip" | cut -f1), version $(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString))"

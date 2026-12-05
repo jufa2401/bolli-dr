@@ -1,13 +1,15 @@
 //! With the `sdl3` feature (the default): links SDL3. On the TV (armv7 Linux) the static libSDL3.a of webosbrew's SDL3
 //! for webOS (`vendor/sdl3`, or `SDL3_DIR`); when it is missing this runs `bun scripts/fetch-sdl3.ts`, which downloads
 //! the pinned release and checks its sha256. On a development host the system's SDL3 (Homebrew's on macOS), so the
-//! SDL3 code builds, tests and previews there. An `sdl2`-only build links nothing.
+//! SDL3 code builds, tests and previews there. An `sdl2`-only build links nothing. It also hands the git commit to
+//! the app as `JDR_COMMIT` (the Om page names it).
 
 use std::path::PathBuf;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-env-changed=SDL3_DIR");
+    emit_commit();
     if std::env::var_os("CARGO_FEATURE_SDL3").is_none() {
         return;
     }
@@ -35,6 +37,30 @@ fn main() {
             println!("cargo:rustc-link-search=native={dir}");
         }
         println!("cargo:rustc-link-lib=dylib=SDL3");
+    }
+}
+
+/// `JDR_COMMIT` for `option_env!` (the Om page names the commit the binary was built from, the GPL-3.0 source it
+/// corresponds to): the environment's, else `git rev-parse` (12 hex digits, `-dirty` when the tree has changes)
+fn emit_commit() {
+    println!("cargo:rerun-if-env-changed=JDR_COMMIT");
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success())?;
+        Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    // HEAD and the branch ref it points at (also in a worktree, where .git is a file)
+    for what in ["HEAD", "logs/HEAD"] {
+        if let Some(p) = git(&["rev-parse", "--git-path", what]) {
+            println!("cargo:rerun-if-changed={p}");
+        }
+    }
+    let commit = std::env::var("JDR_COMMIT").ok().filter(|c| !c.is_empty()).or_else(|| {
+        let hash = git(&["rev-parse", "--short=12", "HEAD"])?;
+        let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+        Some(if dirty { format!("{hash}-dirty") } else { hash })
+    });
+    if let Some(c) = commit {
+        println!("cargo:rustc-env=JDR_COMMIT={c}");
     }
 }
 

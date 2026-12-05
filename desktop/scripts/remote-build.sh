@@ -43,10 +43,17 @@ if ((free_gb < MIN_FREE_GB)); then
     exit 1
 fi
 
+# The commit the binary is built from (the sources are mirrored without .git): the Om page names it, as the GPL-3.0
+# source the binary corresponds to
+commit="$(git -C "$repo_dir" rev-parse --short=12 HEAD 2>/dev/null || true)"
+if [[ -n "$commit" && -n "$(git -C "$repo_dir" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
+    commit="$commit-dirty"
+fi
+
 remote() {
     # $1: the cargo subcommand line (release only)
     ssh -o BatchMode=yes "$HOST" \
-        "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
+        "cd ~/$DIR/desktop && PATH=\$HOME/.cargo/bin:\$PATH JDR_COMMIT=$commit CARGO_BUILD_JOBS=$JOBS nice -n 10 cargo $1"
 }
 
 if [[ "$MODE" == test || "$MODE" == both ]]; then
