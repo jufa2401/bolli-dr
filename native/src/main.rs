@@ -65,6 +65,8 @@ fn main() {
     }
     let _ = std::fs::remove_file(LOG);
     log(&format!("start {} APPID={:?}", env!("CARGO_PKG_VERSION"), std::env::var("APPID").ok()));
+    // Which scrub preview decoder this build has (package.ts reads its tag in the binary)
+    log(justin_dr_core::h264::banner());
     if let Err(e) = app::run() {
         log(&format!("error: {e}"));
         std::process::exit(1);

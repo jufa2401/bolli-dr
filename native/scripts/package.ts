@@ -1,5 +1,11 @@
 // Packs the native app into an IPK for Homebrew Channel / opkg: an ar archive of debian-binary, control.tar.gz and
-// data.tar.gz (usr/palm/applications/<id>/...). Usage: bun scripts/package.ts [binary] -> dist/<id>_<version>_arm.ipk
+// data.tar.gz (usr/palm/applications/<id>/...).
+//
+//   bun scripts/package.ts [binary]          a local build (OpenH264 compiled in: cargo zigbuild's default features)
+//                                            -> dist/<id>_<version>_arm.ipk
+//   bun scripts/package.ts --dist [binary]   the distribution build, with no H.264 decoder (cargo zigbuild ...
+//                                            --no-default-features --features sdl3 --target-dir target/dist) and its
+//                                            notices -> dist/<id>_<version>_arm-dist.ipk (docs/h264-variants.md)
 import { mkdirSync, rmSync, cpSync, writeFileSync, readFileSync, statSync, chmodSync } from "node:fs";
 import { join, resolve } from "node:path";
 
@@ -8,8 +14,16 @@ const repo = resolve(root, "..");
 const pkg = readFileSync(join(root, "Cargo.toml"), "utf8");
 const version = /^version = "([^"]+)"/m.exec(pkg)![1];
 const id = "org.justin.dr.native";
-const bin = resolve(process.argv[2] ?? join(root, "target/armv7-unknown-linux-gnueabi/release/justin-dr-tv"));
-const stage = join(root, "target/ipk");
+const args = process.argv.slice(2);
+const dist = args.includes("--dist");
+const binArg = args.find((a) => a !== "--dist");
+const bin = resolve(binArg ?? join(root, dist ? "target/dist/armv7-unknown-linux-gnueabi/release/justin-dr-tv" : "target/armv7-unknown-linux-gnueabi/release/justin-dr-tv"));
+const stage = join(root, dist ? "target/ipk-dist" : "target/ipk");
+// The scrub preview's decoder in the binary (its startup banner's tag, core/src/h264.rs) must be this package's
+const variant = dist ? "none" : "source";
+const tag = /jdr-h264=([a-z]+)/.exec(readFileSync(bin).toString("latin1"))?.[1];
+if (tag !== variant) throw new Error(`${bin} is jdr-h264=${tag ?? "?"}, not ${variant}: ${dist ? "build it with --no-default-features --features sdl3 --target-dir target/dist" : "build it with the default features"}`);
+const notices = dist ? "tv-dist" : "tv";
 const app = join(stage, "data/usr/palm/applications", id);
 
 rmSync(stage, { recursive: true, force: true });
@@ -21,12 +35,12 @@ chmodSync(join(app, "bin/justin-dr-tv"), 0o755);
 // The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
 for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
 // The notices must list every crate in the binary: stale ones (a changed Cargo.lock) stop the package
-const lic = Bun.spawnSync(["bun", "scripts/licenses.ts", "tv", "--check"], { cwd: root, stdout: "inherit", stderr: "inherit" });
-if (lic.exitCode !== 0) throw new Error("THIRD-PARTY-NOTICES-tv.txt is stale or a licence is not GPL-3.0-compatible: bun scripts/licenses.ts tv --write");
+const lic = Bun.spawnSync(["bun", "scripts/licenses.ts", notices, "--check"], { cwd: root, stdout: "inherit", stderr: "inherit" });
+if (lic.exitCode !== 0) throw new Error(`THIRD-PARTY-NOTICES-${notices}.txt is stale or a licence is not GPL-3.0-compatible: bun scripts/licenses.ts ${notices} --write`);
 // The GPL-3.0 text and the compiled-in libraries' licence notices (OpenH264, SDL3 and its parts, the C++ runtime, every
 // crate), as their licences ask. The source: GPL-3.0 section 6 wants the binary to say where its corresponding source is
 cpSync(join(repo, "LICENSE"), join(app, "LICENSE"));
-cpSync(join(repo, "THIRD-PARTY-NOTICES-tv.txt"), join(app, "THIRD-PARTY-NOTICES.txt"));
+cpSync(join(repo, `THIRD-PARTY-NOTICES-${notices}.txt`), join(app, "THIRD-PARTY-NOTICES.txt"));
 const git = (...args: string[]): string => Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
 const commit = process.env.JDR_COMMIT || git("rev-parse", "HEAD");
 const dirty = commit.endsWith("-dirty") || (!process.env.JDR_COMMIT && git("status", "--porcelain", "--untracked-files=no") !== "");
@@ -34,6 +48,8 @@ const hash = commit.replace(/-dirty$/, "");
 const source = `https://github.com/jufa2401/bolli-dr${/^[0-9a-f]{12,40}$/.test(hash) ? `/tree/${hash}` : ""}`;
 writeFileSync(join(app, "SOURCE.txt"), `Justin's DR ${version} is free software under the GNU General Public License, version 3 only (LICENSE).\n` +
   `Its corresponding source code, build instructions in README.md: ${source}${dirty ? " (the build had uncommitted changes)" : ""}\n` +
+  (dist ? "Build: distribution (bun scripts/package.ts --dist): no H.264 decoder, the scrub preview shows the time only\n"
+    : "Build: local (cargo feature h264-source, the default): OpenH264 compiled in from source, for personal use (Cisco's patent licence does not cover it)\n") +
   `Third-party notices: THIRD-PARTY-NOTICES.txt\n`);
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
@@ -50,7 +66,7 @@ writeFileSync(join(app, "appinfo.json"), JSON.stringify({
 
 // Which SDL the binary draws with (docs/sdl3.md): SDL3 linked in with the TV's SDL2 as fallback, or an SDL2-only rollback
 const sdl3 = readFileSync(bin).includes(Buffer.from("libwayland-webos-client.so.1")); // a string only SDL3's code has
-console.log(`backend: ${sdl3 ? "SDL3 (SDL2 fallback)" : "SDL2 only"}`);
+console.log(`backend: ${sdl3 ? "SDL3 (SDL2 fallback)" : "SDL2 only"}, scrub preview decoder: ${variant}`);
 
 const installedKb = Math.ceil(statSync(bin).size / 1024) + 64;
 writeFileSync(join(stage, "control/control"), [
@@ -91,7 +107,7 @@ function ar(members: [string, Uint8Array][]): Uint8Array {
   return Buffer.concat(parts);
 }
 mkdirSync(join(root, "dist"), { recursive: true });
-const out = join(root, "dist", `${id}_${version}_arm.ipk`);
+const out = join(root, "dist", `${id}_${version}_arm${dist ? "-dist" : ""}.ipk`);
 writeFileSync(out, ar([
   ["debian-binary", readFileSync(join(stage, "debian-binary"))],
   ["control.tar.gz", readFileSync(join(stage, "control.tar.gz"))],
