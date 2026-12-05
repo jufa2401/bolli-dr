@@ -111,7 +111,8 @@ impl Shelf {
     fn show(&mut self, mut items: Vec<Item>) {
         let at = items.iter().position(|e| e.id == self.playing);
         series::mark(&mut items, series::watched, at.map(|i| (i, series::BADGE_PLAYING)));
-        self.title = series::season_line(self.seasons.get(self.shown).map(|s| s.number), series::count(&items, series::watched));
+        // The tabs name the season: the heading counts ("10 afsnit  ·  3 set")
+        self.title = series::season_line(None, series::count(&items, series::watched));
         self.col = at.or_else(|| series::up_next(&items, series::watched, None).map(|p| p.index())).unwrap_or(0);
         self.items = items;
         self.scroll.scroll_to_item(self.col);

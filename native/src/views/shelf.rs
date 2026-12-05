@@ -127,8 +127,8 @@ impl Shelf {
     fn show_episodes(&mut self, ctx: &mut Ctx, mut items: Vec<Item>) {
         let at = items.iter().position(|e| e.id == self.playing);
         series::mark(&mut items, series::watched, at.map(|i| (i, series::BADGE_PLAYING)));
-        // "Sæson 2  ·  8 afsnit  ·  5 set" (one season: no number)
-        let title = series::season_line(self.numbers.get(self.shown).copied(), series::count(&items, series::watched));
+        // "8 afsnit  ·  5 set" (the tabs, when there are any, name the season)
+        let title = series::season_line(None, series::count(&items, series::watched));
         let start = at.or_else(|| series::up_next(&items, series::watched, None).map(|p| p.index())).unwrap_or(0);
         let mut row = RowView::new(Row { id: "shelf".into(), title, kind: RowKind::Landscape, items, ..Default::default() });
         row.set_focus(ctx, start);

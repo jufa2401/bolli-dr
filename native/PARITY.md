@@ -78,6 +78,13 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   login on top instead (`Action::Play`, as `playItem`; d7a140c). The held-OK panel: see the key routing above. LIST = add to Min liste: see the Account section
 - [x] Episode list / seasons: the season's episodes as a row starting at the open episode, season tabs (fetched once the focus
   rests, 300 ms), progress bars from the resume store, the page's own rows (03cfd65; pending TV test)
+- [x] Where am I in the series (0.8.0, beyond the web app; design `docs/series-nav.md`, rules in `core/src/series.rs`): a series
+  page opens on the season last watched (store key `seriesAt`) and moves on after a finished one; Afspil says "Fortsæt afsnit 5  ·
+  12 min tilbage" / "Afspil afsnit 6" / "Se afsnit 1 igen" (a single title: "Fortsæt  ·  …" / "Se igen"); the row starts at
+  that episode with a badge (Fortsæt / Næste), finished episodes get a check, the meta line counts them ("3 set"). Player: the
+  line over the title says "Borgen  ·  Sæson 3  ·  Afsnit 4 af 10", Up with the bar showing raises the season's episodes shelf
+  (`views/shelf.rs`: Spiller nu, season tabs, OK plays; also the menu's "Alle afsnit"), the end card says "Næste sæson: afsnit 1"
+  when it rolls over. Host-tested only; pending TV test
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
   (HLS, MP4, archive) on a media error, "Denne titel kan kun ses i DR's egen app." for DRM (03cfd65; pending TV test — whether the
   media server plays DR's fMP4 master with its separate audio is the big unknown, see `docs/vod.md` "Unverified")

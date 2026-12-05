@@ -75,27 +75,28 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `series-pages` | 71 | Eyes, if the title found is a series (detail screenshot) | `title-first` |
 | `detail` | 75 | Log: `detail <path>: N episodes` + eyes (when the title opens its page: a series, or the setting says so) | `title-first`, `title-second`, `title-path` |
 | `episodes` | 79 | Eyes, if the title found is a series | `title-first` |
-| `vod` | 81 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
-| `aes-proxy` | 84 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
-| `osd` | 85 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
-| `seek` | 87 | Log: `seek`, `pause`, `play` accepted by the media server (10 s steps; the ±30 s quick-press rule is Hand: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
-| `player-menu` | 89 | Eyes | `vod-menu-subtitles`, `live-menu` |
-| `subtitles` | 91 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
-| `hold-paused` | 93 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
-| `resume` | 96 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
-| `next-episode` | 98 | Hand (needs the end of an episode) | none |
-| `report-dr` | 100 | Hand (position shows in "Se videre" after leaving) | none |
-| `related` | 102 | Hand (logged in) | none |
-| `live-view` | 108 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
-| `live-player` | 113 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
-| `start-over` | 117 | Hand (login, programme from the guide: Se fra start) | none |
-| `programme-refresh` | 119 | Hand (30 s tick, a programme ending) | none |
-| `guide` | 121 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
-| `search` | 126 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
-| `login` | 134 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
-| `logged-in` | 137 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
-| `min-liste` | 140 | Hand (LIST / 0 change the account) | none |
-| `settings` | 147 | Eyes (nothing is changed) | `indstillinger` |
+| `series-nav` | 81 | Eyes, if the title found is a series: Afspil says where the user is (Fortsæt / Afspil afsnit N), checks and the badge on the episodes; in the player Up raises the episodes shelf (by hand) | `title-first` |
+| `vod` | 88 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
+| `aes-proxy` | 91 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
+| `osd` | 92 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
+| `seek` | 94 | Log: `seek`, `pause`, `play` accepted by the media server (10 s steps; the ±30 s quick-press rule is Hand: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
+| `player-menu` | 96 | Eyes | `vod-menu-subtitles`, `live-menu` |
+| `subtitles` | 98 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
+| `hold-paused` | 100 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
+| `resume` | 103 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
+| `next-episode` | 105 | Hand (needs the end of an episode) | none |
+| `report-dr` | 107 | Hand (position shows in "Se videre" after leaving) | none |
+| `related` | 109 | Hand (logged in) | none |
+| `live-view` | 115 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
+| `live-player` | 120 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
+| `start-over` | 124 | Hand (login, programme from the guide: Se fra start) | none |
+| `programme-refresh` | 126 | Hand (30 s tick, a programme ending) | none |
+| `guide` | 128 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
+| `search` | 133 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
+| `login` | 141 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
+| `logged-in` | 144 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
+| `min-liste` | 147 | Hand (LIST / 0 change the account) | none |
+| `settings` | 154 | Eyes (nothing is changed) | `indstillinger` |
 
 **One-press play and the title hunt (0.7.2, 0.7.4).** Since 0.7.2 OK on a single title (episode, film) or on anything in Se
 videre starts it at once; a series still opens its detail page first, and so does every title when Indstillinger › OK på et afsnit

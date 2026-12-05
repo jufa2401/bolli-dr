@@ -90,6 +90,16 @@ coalesced (only the last load; consecutive seeks collapse). The live path (`Cmd:
 - Keys: `SeekKeys` (`press`, `settle`; ±10 s, ±30 s on quick repeats, clamped), `time_line(position_ms, duration_ms)`,
   `clock`, `countdown_line`, `next_label`, constants (`NEXT_COUNTDOWN_S`, `LEFT_MS`, `STALL_S`, ...).
 
+## Where the user is in a series (`series.rs`, 0.8.0)
+
+Pure rules both apps use (design: `docs/series-nav.md`): `seen(w, duration)` (New / Partly / Done: fully watched or in the last
+minute), `story_order`, `up_next(episodes, watched, last)` → `UpNext::{Start, Continue{left_s}, Next, Done}` with `play_label`
+and `badge`, `title_label` for a single title, `count` / `season_meta` / `season_line`, `mark` (an episode list's `progress`,
+`seen` and `badge` fields), `where_line` + `season_number` (the player's line), `is_new_season` + `next_line` (the end card),
+`opening_season` and `SeriesMemory` (store key `seriesAt`: the last episode started per series, written by the player once
+the episode's own page is in), `SeasonPick` (a tab fetched once the focus rests). The lookup is `series::watched` = the resume
+store (local positions, and DR's watched map when logged in).
+
 ## Held paused after Back (`vodhold.rs`)
 
 Back from a title whose picture ran: `Cmd::Pause` instead of `Cmd::Stop`, and `vodhold::global()` remembers the id and position for

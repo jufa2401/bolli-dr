@@ -30,7 +30,8 @@ stats, no new screens: the answers go where the eye already is (the Afspil butto
 2. **Strong fit (chosen): 1, plus an episodes shelf in the player and a page that opens where you are.**
    - Player: with the bar showing, **Up** raises a shelf of the season's episodes above the info bar (on a film Up
      still goes to the menu). The playing tile is marked `Spiller nu` and focused; finished tiles have the check,
-     part-watched ones their bar. Up again reaches the season tabs (Left/Right switch season), Down or Back closes,
+     part-watched ones their bar; the row's heading counts (`10 afsnit · 3 set`, the tabs name the season). Up again
+     reaches the season tabs (Left/Right switch season), Down or Back closes,
      OK plays the focused episode (the position of the one playing is saved first). The menu also has
      `Alle afsnit`. Started from Se videre, the player fetches the episode's own page for its season, so the shelf,
      the line and the next episode work there too.

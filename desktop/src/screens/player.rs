@@ -1274,7 +1274,12 @@ impl Screen for VodScreen {
                 .right_0()
                 .bottom_0()
                 .pt(px(60.0))
-                .bg(linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.85), if self.shelf.open { 0.25 } else { 0.5 })))
+                .bg(if self.shelf.open {
+                    // The shelf's tabs and tiles over the picture need a darker shade from the top
+                    linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.88), 0.3))
+                } else {
+                    linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.85), 0.5))
+                })
                 .flex()
                 .flex_col();
             if self.shelf.open {
