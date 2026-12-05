@@ -10,10 +10,12 @@ pub const DIDENTERBACKGROUND: u32 = 0x104;
 pub const WILLENTERFOREGROUND: u32 = 0x105;
 pub const DIDENTERFOREGROUND: u32 = 0x106;
 pub const WINDOWEVENT: u32 = 0x200;
+// SDL_WindowEventID as stock SDL2 numbers it (SHOWN 1, HIDDEN 2, .., SIZE_CHANGED 6, MINIMIZED 7, MAXIMIZED 8,
+// RESTORED 9, ENTER 10); these were 9 and 10 before, which read a restore as hiding
 const WIN_SHOWN: u8 = 1;
 const WIN_HIDDEN: u8 = 2;
-const WIN_MINIMIZED: u8 = 9;
-const WIN_RESTORED: u8 = 10;
+const WIN_MINIMIZED: u8 = 7;
+const WIN_RESTORED: u8 = 9;
 
 /// The edge an SDL event is, if it is one. `window_event`: the sub-event byte of an `SDL_WINDOWEVENT` (0 for others)
 pub fn edge_of(kind: u32, window_event: u8) -> Option<Edge> {
@@ -44,6 +46,8 @@ mod tests {
         assert_eq!(edge_of(WINDOWEVENT, WIN_SHOWN), Some(Edge::Foreground));
         assert_eq!(edge_of(WINDOWEVENT, WIN_RESTORED), Some(Edge::Foreground));
         // Focus lost (12 gained, 13 lost) does not hide the app; other events are none
+        assert_eq!(edge_of(WINDOWEVENT, 9), Some(Edge::Foreground), "9 is RESTORED");
+        assert_eq!(edge_of(WINDOWEVENT, 10), None, "10 is the mouse entering");
         assert_eq!(edge_of(WINDOWEVENT, 13), None);
         assert_eq!(edge_of(WINDOWEVENT, 12), None);
         assert_eq!(edge_of(WINDOWEVENT, 0), None);

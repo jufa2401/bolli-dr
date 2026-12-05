@@ -1,40 +1,20 @@
 //! The TV's own SDL2 and SDL2_ttf, loaded at run time (nothing of them is linked at build time, so the binary
 //! builds anywhere and uses exactly the libraries the TV ships: SDL 2.0.10 with LG's Wayland backend).
 
+use super::{Color, FRect, Rect, Vertex, api};
 use libloading::Library;
-use std::ffi::{CStr, CString, c_char, c_int, c_void};
-
-pub const INIT_VIDEO: u32 = 0x20;
-pub const INIT_EVENTS: u32 = 0x4000;
-pub const WINDOW_FULLSCREEN: u32 = 0x1;
-pub const RENDERER_ACCELERATED: u32 = 0x2;
-pub const RENDERER_PRESENTVSYNC: u32 = 0x4;
-pub const QUIT: u32 = 0x100;
-pub const KEYDOWN: u32 = 0x300;
-pub const KEYUP: u32 = 0x301;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Color {
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-    pub a: u8,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub struct Rect {
-    pub x: c_int,
-    pub y: c_int,
-    pub w: c_int,
-    pub h: c_int,
-}
+use std::ffi::{c_char, c_int, c_void};
 
 /// SDL_Event is a 56-byte union; the fields read here sit at fixed offsets. LG's SDL 2.0.10 has 4 more bytes before
 /// the key state than stock SDL (measured on the CX: the scancode arrives at 20, not 16).
 #[repr(C, align(8))]
 pub struct Event(pub [u8; 56]);
+
+impl Default for Event {
+    fn default() -> Event {
+        Event([0; 56])
+    }
+}
 
 impl Event {
     pub fn kind(&self) -> u32 {
@@ -58,25 +38,6 @@ impl Event {
     pub fn window_event(&self) -> u8 {
         self.0[12]
     }
-}
-
-macro_rules! api {
-    ($name:ident { $($field:ident : $sym:literal => fn($($arg:ty),*) $(-> $ret:ty)?;)* }) => {
-        pub struct $name {
-            _lib: Library,
-            $(pub $field: unsafe extern "C" fn($($arg),*) $(-> $ret)?,)*
-        }
-        impl $name {
-            pub fn load(path: &str) -> Result<Self, String> {
-                unsafe {
-                    let lib = Library::new(path).map_err(|e| format!("{path}: {e}"))?;
-                    $(let $field = *lib.get::<unsafe extern "C" fn($($arg),*) $(-> $ret)?>($sym)
-                        .map_err(|e| format!("{path}: {e}"))?;)*
-                    Ok(Self { _lib: lib, $($field,)* })
-                }
-            }
-        }
-    };
 }
 
 api!(Sdl {
@@ -130,12 +91,6 @@ api!(Img {
     load_rw: b"IMG_Load_RW\0" => fn(*mut c_void, c_int) -> *mut c_void;
 });
 
-// The TV's libwebp (libwebp.so.7, the one its browser uses): WebP artwork decoded straight into a surface's pixels
-api!(WebP {
-    get_info: b"WebPGetInfo\0" => fn(*const u8, usize, *mut c_int, *mut c_int) -> c_int;
-    decode_rgba_into: b"WebPDecodeRGBAInto\0" => fn(*const u8, usize, *mut u8, usize, c_int) -> *mut u8;
-});
-
 /// The start of SDL_Surface (stable across SDL 2.0.x): enough to reach the pixels
 #[repr(C)]
 pub struct SurfaceHead {
@@ -147,69 +102,31 @@ pub struct SurfaceHead {
     pub pixels: *mut c_void,
 }
 
-/// A WebP file: "RIFF" <size> "WEBP"
-pub fn is_webp(data: &[u8]) -> bool {
-    data.len() >= 12 && &data[0..4] == b"RIFF" && &data[8..12] == b"WEBP"
-}
-
-pub const IMG_INIT_JPG: c_int = 1;
-pub const IMG_INIT_PNG: c_int = 2;
-/// SDL_PIXELFORMAT_ABGR8888: bytes R, G, B, A in memory on little-endian ARM
-pub const PIXELFORMAT_RGBA32: u32 = 0x1676_2004;
-pub const TEXTUREACCESS_STATIC: c_int = 0;
-pub const BLENDMODE_NONE: c_int = 0;
-pub const BLENDMODE_BLEND: c_int = 1;
-
 impl Sdl {
-    pub fn error(&self) -> String {
-        unsafe { CStr::from_ptr((self.get_error)()).to_string_lossy().into_owned() }
+    /// LG's SDL 2.0.10 has no SDL_RenderGeometry (2.0.18): the caller draws its textured fallback
+    pub fn geometry(&self, _ren: *mut c_void, _tex: *mut c_void, _verts: &[Vertex], _idx: &[c_int]) -> bool {
+        false
     }
 
-    pub fn hint(&self, name: &str, value: &str) {
-        let (n, v) = (CString::new(name).unwrap(), CString::new(value).unwrap());
-        unsafe {
-            (self.set_hint)(n.as_ptr(), v.as_ptr());
-        }
+    /// A rectangle at sub-pixel coordinates: rounded to whole pixels here (as the SDL2 app always drew)
+    pub fn fill_f(&self, ren: *mut c_void, r: &FRect) {
+        let r = round_rect(r);
+        unsafe { (self.fill_rect)(ren, &r) };
+    }
+
+    pub fn copy_f(&self, ren: *mut c_void, tex: *mut c_void, src: Option<&Rect>, dst: &FRect) {
+        let d = round_rect(dst);
+        unsafe { (self.copy)(ren, tex, src.map_or(std::ptr::null(), |r| r as *const Rect), &d) };
     }
 }
 
-/// A line of text drawn once into a texture
-pub struct Text {
-    pub tex: *mut c_void,
-    pub w: c_int,
-    pub h: c_int,
-}
-
-impl Text {
-    pub fn new(sdl: &Sdl, ttf: &Ttf, ren: *mut c_void, font: *mut c_void, s: &str, color: Color) -> Option<Text> {
-        let c = CString::new(s).ok()?;
-        unsafe {
-            let surf = (ttf.render_utf8_blended)(font, c.as_ptr(), color);
-            if surf.is_null() {
-                return None;
-            }
-            let tex = (sdl.create_texture_from_surface)(ren, surf);
-            (sdl.free_surface)(surf);
-            if tex.is_null() {
-                return None;
-            }
-            let (mut w, mut h) = (0, 0);
-            (sdl.query_texture)(tex, std::ptr::null_mut(), std::ptr::null_mut(), &mut w, &mut h);
-            Some(Text { tex, w, h })
-        }
-    }
+fn round_rect(r: &FRect) -> Rect {
+    Rect { x: r.x.round() as c_int, y: r.y.round() as c_int, w: r.w.round() as c_int, h: r.h.round() as c_int }
 }
 
 #[cfg(test)]
-mod webp_tests {
+mod tests {
     use super::*;
-
-    #[test]
-    fn webp_magic() {
-        assert!(is_webp(b"RIFF\x10\0\0\0WEBPVP8 "));
-        assert!(!is_webp(b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01"));
-        assert!(!is_webp(b"RIFF"));
-    }
 
     #[test]
     fn surface_head_layout() {

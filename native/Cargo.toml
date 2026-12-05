@@ -10,10 +10,21 @@ repository = "https://github.com/jufa2401/bolli-dr"
 [workspace]
 members = ["core"]
 
+[features]
+default = ["sdl2"]
+# The TV's own SDL2 2.0.10, SDL2_ttf and SDL2_image, dlopened at run time (the shipped app)
+sdl2 = []
+# webosbrew's SDL3 for webOS linked in statically (vendor/sdl3, `bun scripts/fetch-sdl3.ts`), text by fontdue and
+# JPEG/PNG by Rust decoders. Wins over `sdl2` when both are on. docs/sdl3.md
+sdl3 = ["dep:fontdue", "dep:zune-jpeg", "dep:png"]
+
 [dependencies]
 justin-dr-core = { path = "core" }
 libloading = "0.8"
 serde_json = "1"
+fontdue = { version = "0.9.5", optional = true }
+zune-jpeg = { version = "0.5.15", optional = true }
+png = { version = "0.18.1", optional = true }
 
 [dev-dependencies]
 # safe-storage: its tests run with the workspace's (the TV binary itself builds without it)

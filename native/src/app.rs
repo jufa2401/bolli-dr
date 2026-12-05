@@ -1112,7 +1112,7 @@ pub fn run() -> Result<(), String> {
     // Where the video window shows (a view asks with `LiveState::video`: the Live preview box; zero = full screen)
     let mut video_at = [0i32; 4];
     while !app.quit {
-        let mut ev = Event([0; 56]);
+        let mut ev = Event::default();
         let idle = app.life.hidden() || Instant::now() >= env.redraw_until;
         let mut got = if idle {
             unsafe { (sdl.wait_event_timeout)(&mut ev, app.wait_ms()) }
