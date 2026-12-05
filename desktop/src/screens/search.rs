@@ -42,6 +42,8 @@ pub fn item_of(s: &SearchItem) -> Item {
         images: Images { tile: s.images.tile.clone(), poster: s.images.poster.clone(), wallpaper: s.images.wallpaper.clone() },
         list: None,
         progress: 0.0,
+        seen: false,
+        badge: String::new(),
         show_id: s.show_id.clone().unwrap_or_default(),
         event: s.event.as_ref().map(|e| LiveEvent {
             start: e.start.unwrap_or(i64::MAX),

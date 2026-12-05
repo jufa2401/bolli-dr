@@ -145,6 +145,8 @@ pub fn from_account(i: &account::Item) -> catalog::Item {
         images: Images { tile: i.images.tile.clone(), poster: i.images.poster.clone(), wallpaper: i.images.wallpaper.clone() },
         list: None,
         progress: i.progress.unwrap_or(0.0) as f32,
+        seen: false,
+        badge: String::new(),
         show_id: i.show_id.clone().unwrap_or_default(),
         event: i.event.as_ref().map(|e| LiveEvent { start: e.start, end: e.end, channel_id: e.channel_id.clone(), vod_id: e.vod_id.clone() }),
     }

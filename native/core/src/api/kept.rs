@@ -161,6 +161,8 @@ pub fn item_from_json(v: &Value) -> Option<Item> {
         images: Images { tile: st(&v["images"], "tile"), poster: st(&v["images"], "poster"), wallpaper: st(&v["images"], "wallpaper") },
         list: None,
         progress: v["progress"].as_f64().unwrap_or(0.0) as f32,
+        seen: false,
+        badge: String::new(),
         show_id: st(v, "showId"),
         event: v.get("event").filter(|e| e.is_object()).map(|e| LiveEvent {
             start: e["start"].as_i64().unwrap_or(0),

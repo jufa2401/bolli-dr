@@ -22,6 +22,8 @@ Some(
         },
         list: None,
         progress: 0.0,
+        seen: false,
+        badge: "",
         show_id: "6954",
         event: None,
     },

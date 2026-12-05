@@ -78,6 +78,10 @@ pub struct Item {
     pub list: Option<Box<Row>>,
     /// How far the user has watched it (0..1), for "Se videre"
     pub progress: f32,
+    /// Finished: a check on the tile (an episode in its season, `series::mark`)
+    pub seen: bool,
+    /// A short label on the artwork where the user is in a season ("Fortsæt", "Næste", "Spiller nu"; '' for none)
+    pub badge: String,
     /// Episodes and seasons: their series
     pub show_id: String,
     pub event: Option<LiveEvent>,

@@ -22,6 +22,7 @@ pub mod panel;
 pub mod playstate;
 pub mod prefetch;
 pub mod qr;
+pub mod series;
 pub mod session;
 pub mod settings;
 pub mod starttiming;
