@@ -45,6 +45,17 @@ impl ButtonRow {
         self.labels.push(label.to_string());
     }
 
+    /// A button's new text (Afspil turning into "Fortsæt afsnit 5"); the focus stays
+    pub fn relabel(&mut self, index: usize, label: &str) {
+        if let Some(l) = self.labels.get_mut(index) {
+            *l = label.to_string();
+        }
+    }
+
+    pub fn label(&self, index: usize) -> Option<&str> {
+        self.labels.get(index).map(String::as_str)
+    }
+
     pub fn set_active(&mut self, active: bool) {
         self.active = active;
     }
@@ -88,6 +99,63 @@ pub fn draw_bar(gfx: &mut Gfx, r: Rect, share: f32, marker: Option<f32>) {
     }
 }
 
+// ---- season tabs (the detail page's, the player's episodes shelf)
+
+pub const SEASON_H: i32 = 51;
+const SEASON_PAD: i32 = 27;
+const SEASON_GAP: i32 = 12;
+
+/// The season tabs' left edges and widths from the text widths, from x = PAD
+pub fn season_tabs(text_widths: &[i32]) -> Vec<(i32, i32)> {
+    let mut x = PAD;
+    text_widths
+        .iter()
+        .map(|w| {
+            let tab = (x, w + 2 * SEASON_PAD);
+            x += tab.1 + SEASON_GAP;
+            tab
+        })
+        .collect()
+}
+
+/// How far the tabs are scrolled left so the selected one is in view (a series with 19 seasons has more tabs than
+/// the screen holds; the web app lets them run off the edge): its right edge stops at the right margin
+pub fn tabs_scroll(tabs: &[(i32, i32)], selected: usize) -> i32 {
+    tabs.get(selected).map(|(x, w)| (x + w - (W - PAD)).max(0)).unwrap_or(0)
+}
+
+/// "Sæson 2"
+pub fn season_label(number: u32) -> String {
+    format!("Sæson {number}")
+}
+
+/// The tabs for these season numbers, measured
+pub fn measure_season_tabs(gfx: &mut Gfx, numbers: &[u32]) -> Vec<(i32, i32)> {
+    let widths: Vec<i32> = numbers.iter().map(|n| gfx.measure(F_SEASON, &season_label(*n))).collect();
+    season_tabs(&widths)
+}
+
+/// Draws the tabs at y: the selected one lit, white with black text when the focus is on the tabs
+pub fn draw_season_tabs(gfx: &mut Gfx, tabs: &[(i32, i32)], numbers: &[u32], selected: usize, focused: bool, y: i32) {
+    let scroll = tabs_scroll(tabs, selected);
+    for (i, ((x, w), n)) in tabs.iter().zip(numbers).enumerate() {
+        let label = season_label(*n);
+        let sel = i == selected;
+        let lit = sel && focused;
+        let r = scaled(rect(x - scroll, y, *w, SEASON_H), if lit { 1.08 } else { 1.0 });
+        let (bg, fg) = if lit {
+            (white(1.0), black(1.0))
+        } else if sel {
+            (white(0.16), white(1.0))
+        } else {
+            (black(0.0), white(0.6))
+        };
+        gfx.round_fill(r, SEASON_H / 2, bg);
+        let tw = gfx.measure(F_SEASON, &label);
+        gfx.text_in(F_SEASON, &label, r.x + (r.w - tw) / 2, r.y, r.h, fg);
+    }
+}
+
 /// A check mark (two strokes, as the web app draws it with borders) in a 21 x 21 box at x, y
 pub fn draw_check(gfx: &mut Gfx, x: i32, y: i32, c: Color) {
     let dot = |gfx: &mut Gfx, px: i32, py: i32| gfx.round_fill(rect(px - 2, py - 2, 5, 5), 2, c);
@@ -117,6 +185,39 @@ mod tests {
         assert_eq!(b.index, 1);
         b.move_by(-5);
         assert_eq!(b.index, 0);
+    }
+
+    #[test]
+    fn season_tabs_run_left_to_right() {
+        let t = season_tabs(&[100, 120, 100]);
+        assert_eq!(t, [(84, 154), (84 + 154 + 12, 174), (84 + 154 + 12 + 174 + 12, 154)]);
+        assert!(season_tabs(&[]).is_empty());
+    }
+
+    #[test]
+    fn many_season_tabs_scroll_the_selected_one_into_view() {
+        // 19 tabs of 161 px + 12 gap from x = 84
+        let tabs = season_tabs(&[107; 19]);
+        assert_eq!(tabs_scroll(&tabs, 0), 0);
+        // The last one that fits (right edge <= 1836) needs no scroll
+        let fits = tabs.iter().rposition(|(x, w)| x + w <= 1920 - 84).unwrap();
+        assert_eq!(tabs_scroll(&tabs, fits), 0);
+        let last = tabs.len() - 1;
+        let (x, w) = tabs[last];
+        assert_eq!(x + w - tabs_scroll(&tabs, last), 1920 - 84);
+        assert_eq!(tabs_scroll(&tabs, fits + 1), tabs[fits + 1].0 + tabs[fits + 1].1 - 1836);
+        assert_eq!(tabs_scroll(&[], 3), 0);
+    }
+
+    #[test]
+    fn a_button_changes_its_text_and_keeps_the_focus() {
+        let mut b = ButtonRow::new();
+        b.add("Afspil afsnit 1");
+        b.add("Tilføj til Min liste");
+        b.move_by(1);
+        b.relabel(0, "Fortsæt afsnit 5");
+        b.relabel(7, "nothing");
+        assert_eq!((b.label(0), b.index()), (Some("Fortsæt afsnit 5"), 1));
     }
 
     #[test]

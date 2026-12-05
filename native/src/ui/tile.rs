@@ -5,6 +5,7 @@
 use super::gfx::{black, faded, grown, rect, rgba, scaled, white};
 use super::theme::*;
 use super::view::Ctx;
+use super::widgets::draw_check;
 use crate::api::catalog::{Item, RowKind};
 
 /// Width of a tile in a row (text pills are as wide as their text)
@@ -59,6 +60,20 @@ pub fn draw_tile(ctx: &mut Ctx, item: &Item, kind: RowKind, x: i32, y: i32, focu
         let bar = rect(f.x + 18, f.y + f.h - 21, f.w - 36, 6);
         ctx.gfx.round_fill(bar, 3, white(0.35 * alpha));
         ctx.gfx.round_fill(rect(bar.x, bar.y, (bar.w as f32 * item.progress.min(1.0)) as i32, bar.h), 3, white(alpha));
+    }
+    if item.seen {
+        // Finished: a check on a dark disc, top right
+        let d = 42;
+        let disc = rect(f.x + f.w - d - 12, f.y + 12, d, d);
+        ctx.gfx.round_fill(disc, d / 2, black(0.72 * alpha));
+        draw_check(ctx.gfx, disc.x + (d - 21) / 2 - 1, disc.y + (d - 21) / 2 - 2, white(alpha));
+    }
+    if !item.badge.is_empty() {
+        // Where the user is in the season: a dark pill, top left
+        let tw = ctx.gfx.measure(F_BADGE, &item.badge);
+        let pill = rect(f.x + 12, f.y + 12, tw + 30, 40);
+        ctx.gfx.round_fill(pill, 20, black(0.78 * alpha));
+        ctx.gfx.text_in(F_BADGE, &item.badge, pill.x + 15, pill.y, pill.h, white(alpha));
     }
     ctx.gfx.round_corners(f, radius, BG);
     if focus > 0.0 {

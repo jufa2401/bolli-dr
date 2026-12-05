@@ -4,29 +4,31 @@
 //! Left/Right within one. Resting focus fetches ahead: on Afspil or an episode, the playback info (so OK starts
 //! at once); on the season tabs, the page of the season chosen (once the focus rests).
 //!
+//! Where the user is (`series.rs`, design in docs/series-nav.md): a season page opens on the season last watched in
+//! the series (and moves on to the next one when it is finished), Afspil continues there ("Fortsæt afsnit 5  ·  12 min
+//! tilbage", "Afspil afsnit 6"), the episodes row starts at that episode with a badge on it, finished episodes carry a
+//! check and the meta line counts them. Back from the player all of it is worked out again.
+//!
 //! Min liste: LIST adds the focused title (the page's own on the buttons), and a button next to Afspil does the same
 //! (the LG remote's LIST key has no measured scancode yet). Not yet: "Log ind for at afspille" (playing needs no
 //! login here), a held OK's panel.
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
 use crate::jobs::Pending;
-use crate::playstate;
 use crate::prefetch::{self, Begin};
+use crate::series::{self, SeasonPick, UpNext};
 use crate::ui::anim::Anim;
 use crate::ui::gfx::{black, rect, rgba, white};
 use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
-use crate::ui::widgets::{BUTTON_H, ButtonRow};
+use crate::ui::widgets::{BUTTON_H, ButtonRow, draw_season_tabs, measure_season_tabs};
 use crate::views::holdpanel::{OpenWith, hold_key};
 use crate::views::page::LoadStatus;
 use crate::views::personal::{ListActions, ListPlan, plan_list_key};
 use crate::views::player::VodPlayerView;
-use crate::vod;
 use std::time::{Duration, Instant};
 
-/// A season is fetched once focus rests on its tab
-pub const SEASON_MS: u64 = 300;
 /// A start is got ready once the focus rests this long on Afspil or an episode
 pub const PREPARE_MS: u64 = 500;
 const SCROLL: Duration = Duration::from_millis(300);
@@ -44,9 +46,6 @@ const TEXT_LINE: i32 = 40;
 const TEXT_LINES: usize = 3;
 const BUTTONS_GAP: i32 = 42;
 const SEASONS_Y: i32 = 618;
-const SEASON_H: i32 = 51;
-const SEASON_PAD: i32 = 27;
-const SEASON_GAP: i32 = 12;
 const ROWS_Y: i32 = 684;
 const BACKDROP_H: i32 = 840;
 
@@ -95,25 +94,6 @@ fn info_layout(title_lines: usize, text_lines: usize, has_meta: bool) -> InfoLay
     let text_y = meta_y + if has_meta { META_H } else { 0 } + TEXT_GAP;
     let buttons_y = text_y + text_lines as i32 * TEXT_LINE + BUTTONS_GAP;
     InfoLayout { title_y, meta_y, text_y, buttons_y }
-}
-
-/// The season tabs' left edges and widths from the text widths
-fn season_tabs(text_widths: &[i32]) -> Vec<(i32, i32)> {
-    let mut x = INFO_X;
-    text_widths
-        .iter()
-        .map(|w| {
-            let tab = (x, w + 2 * SEASON_PAD);
-            x += tab.1 + SEASON_GAP;
-            tab
-        })
-        .collect()
-}
-
-/// How far the tabs are scrolled left so the selected one is in view (a series with 19 seasons has more tabs than
-/// the screen holds; the web app lets them run off the edge): its right edge stops at the right margin
-fn tabs_scroll(tabs: &[(i32, i32)], selected: usize) -> i32 {
-    tabs.get(selected).map(|(x, w)| (x + w - (W - PAD)).max(0)).unwrap_or(0)
 }
 
 fn is_season(item: &Item) -> bool {
@@ -186,36 +166,6 @@ impl PrepareTimer {
     }
 }
 
-/// The season tab chosen, fetched once the focus rests (a season already kept: at once)
-#[derive(Debug, Default)]
-struct SeasonPick {
-    index: usize,
-    due: Option<u64>,
-}
-
-impl SeasonPick {
-    /// Moves to `index` (of `count`); false when it is not a different, existing tab
-    fn select(&mut self, index: i32, count: usize, now: u64, kept: bool) -> bool {
-        if index < 0 || index as usize >= count || index as usize == self.index {
-            return false;
-        }
-        self.index = index as usize;
-        self.due = Some(now + if kept { 0 } else { SEASON_MS });
-        true
-    }
-
-    /// The tab to fetch, once the wait is over (running over the tabs fetches only the last one)
-    fn poll(&mut self, now: u64) -> Option<usize> {
-        match self.due {
-            Some(d) if now >= d => {
-                self.due = None;
-                Some(self.index)
-            }
-            _ => None,
-        }
-    }
-}
-
 pub struct DetailView {
     path: String,
     pending: Pending<Page>,
@@ -247,6 +197,11 @@ pub struct DetailView {
     actions: ListActions,
     /// The button that adds to Min liste (None: the page's item cannot go there)
     list_button: Option<usize>,
+    /// Where the user is in the season shown (None: no episodes)
+    plan: Option<UpNext>,
+    /// The page chose the season by itself (the one last watched, the next after a finished one); the user moving
+    /// over the tabs ends that
+    auto_season: bool,
 }
 
 /// What the Min liste button says (the held-OK panel's label in the web app)
@@ -281,6 +236,8 @@ impl DetailView {
             started: false,
             actions: ListActions::default(),
             list_button: None,
+            plan: None,
+            auto_season: true,
         }
     }
 
@@ -325,31 +282,81 @@ impl DetailView {
         });
         self.play_target = first;
         if page.seasons.len() > 1 {
-            let widths: Vec<i32> = page.seasons.iter().map(|s| ctx.gfx.measure(F_SEASON, &format!("Sæson {}", s.number))).collect();
-            self.season_tabs = season_tabs(&widths);
+            let numbers: Vec<u32> = page.seasons.iter().map(|s| s.number).collect();
+            self.season_tabs = measure_season_tabs(ctx.gfx, &numbers);
             self.pick.index = page.seasons.iter().position(|s| s.id == page.season_id).unwrap_or(0);
             self.seasons = page.seasons.clone();
         }
+        self.item = Some(item.clone());
         if !page.episodes.is_empty() {
-            self.set_episodes(ctx, page.episodes.clone(), &item.id);
+            // An episode's page: the row starts at it; a season's: where the user is
+            self.set_episodes(ctx, page.episodes.clone(), if self.season { "" } else { &item.id });
         }
         self.rows = page.rows.iter().cloned().map(RowView::new).collect();
-        self.item = Some(item);
+        // A series page opens on the season the user was last in
+        if self.season {
+            self.follow_memory(ctx);
+        }
         self.mark();
         self.prepare.touch(self.now_ms(ctx));
         ctx.animate(Duration::from_millis(300));
     }
 
-    /// at: the episode the row starts at ('' = the first)
-    fn set_episodes(&mut self, ctx: &mut Ctx, mut episodes: Vec<Item>, at: &str) {
-        for e in &mut episodes {
-            e.progress = progress_of(e);
-        }
-        let start = episode_start(&episodes, at);
+    /// at: the episode the row starts at ('' = where the user is in the season)
+    fn set_episodes(&mut self, ctx: &mut Ctx, episodes: Vec<Item>, at: &str) {
         let mut row = RowView::new(Row { id: "episodes".into(), title: "Afsnit".into(), kind: RowKind::Landscape, items: episodes, ..Default::default() });
+        self.plan = self.mark_episodes(&mut row.items);
+        let start = if at.is_empty() { self.plan.map_or(0, |p| p.index()) } else { episode_start(&row.items, at) };
         row.set_focus(ctx, start);
         row.set_active(self.has_focus && self.zone == Zone::Episodes);
         self.episodes = Some(row);
+        self.update_play();
+        // A finished season, opened by itself: on to the next one (once)
+        if self.season && self.auto_season && matches!(self.plan, Some(UpNext::Done(_))) && self.pick.index + 1 < self.seasons.len() {
+            self.auto_season = false;
+            self.select_season(ctx, self.pick.index as i32 + 1);
+        }
+    }
+
+    /// The episodes' bars, checks and the badge where the user is; returns where that is
+    fn mark_episodes(&self, items: &mut [Item]) -> Option<UpNext> {
+        let show = self.item.as_ref().map(|i| i.show_id.as_str()).unwrap_or("");
+        let last = series::memory().recall(show).map(|a| a.episode);
+        let plan = series::up_next(items, series::watched, last.as_deref());
+        series::mark(items, series::watched, plan.map(|p| (p.index(), p.badge())).filter(|(_, b)| !b.is_empty()));
+        plan
+    }
+
+    /// Afspil and the meta line from where the user is: a season plays the episode to continue, a single title says
+    /// whether it continues or plays again
+    fn update_play(&mut self) {
+        let Some(item) = self.item.clone() else { return };
+        if self.season {
+            let Some(row) = &self.episodes else { return };
+            if let Some(plan) = self.plan {
+                self.play_target = row.items.get(plan.index()).cloned();
+                self.buttons.relabel(0, &series::play_label(&plan, &row.items));
+            }
+            let number = self.seasons.get(self.pick.index).map_or(item.season_number, |s| s.number);
+            let c = series::count(&row.items, series::watched);
+            self.meta = series::season_meta(number, self.seasons.len(), c, item.year);
+        } else if self.play_target.is_some() && self.list_button != Some(0) {
+            let w = series::watched(&item.id);
+            self.buttons.relabel(0, &series::title_label(w.as_ref(), item.duration));
+        }
+    }
+
+    /// The season the user was last in, when the page shows another (the page opened, or Back from the player after
+    /// it went on into the next season); not while the user is on the tabs
+    fn follow_memory(&mut self, ctx: &mut Ctx) {
+        if !self.auto_season || self.zone == Zone::Seasons || self.seasons.is_empty() {
+            return;
+        }
+        let show = self.item.as_ref().map(|i| i.show_id.clone()).unwrap_or_default();
+        let shown = self.seasons.get(self.pick.index).map(|s| s.id.clone()).unwrap_or_default();
+        if let Some(i) = series::opening_season(&self.seasons, &shown, series::memory().recall(&show).as_ref()) {
+            self.select_season(ctx, i as i32);
+        }
     }
 
     fn shown_rows(&self) -> Vec<usize> {
@@ -448,22 +455,26 @@ impl DetailView {
     }
 }
 
-/// How far the resume store says an item is watched (0 = not at all)
-fn progress_of(item: &Item) -> f32 {
-    let w = playstate::resume().get(&item.id);
-    vod::progress(w.as_ref(), item.duration as f64).unwrap_or(0.0) as f32
-}
-
 impl View for DetailView {
     fn show(&mut self, ctx: &mut Ctx) {
         if !self.started {
             self.started = true;
             self.load(ctx);
         }
-        // Back from the player: the episodes' bars show where each stopped
-        if let Some(e) = &mut self.episodes {
-            for it in &mut e.items {
-                it.progress = progress_of(it);
+        // Back from the player: the bars, checks, badge and Afspil show where the user is now; the row moves to it
+        // unless the focus is on it
+        if let Some(mut items) = self.episodes.as_ref().map(|e| e.items.clone()) {
+            self.plan = self.mark_episodes(&mut items);
+            let on_row = self.zone == Zone::Episodes;
+            if let Some(e) = &mut self.episodes {
+                e.items = items;
+                if let (Some(plan), false) = (self.plan, on_row) {
+                    e.set_focus(ctx, plan.index());
+                }
+            }
+            self.update_play();
+            if self.season {
+                self.follow_memory(ctx);
             }
         }
     }
@@ -609,7 +620,10 @@ impl View for DetailView {
                 let d = if key == Key::Left { -1 } else { 1 };
                 match self.zone {
                     Zone::Buttons => self.buttons.move_by(d),
-                    Zone::Seasons => self.select_season(ctx, self.pick.index as i32 + d),
+                    Zone::Seasons => {
+                        self.auto_season = false;
+                        self.select_season(ctx, self.pick.index as i32 + d)
+                    }
                     Zone::Episodes => {
                         if let Some(e) = &mut self.episodes {
                             e.move_by(ctx, d);
@@ -690,24 +704,8 @@ impl View for DetailView {
 
 impl DetailView {
     fn draw_seasons(&self, ctx: &mut Ctx, y: i32) {
-        let scroll = tabs_scroll(&self.season_tabs, self.pick.index);
-        for (i, (x, w)) in self.season_tabs.iter().enumerate() {
-            let x = &(x - scroll);
-            let label = format!("Sæson {}", self.seasons[i].number);
-            let selected = i == self.pick.index;
-            let focused = selected && self.has_focus && self.zone == Zone::Seasons;
-            let r = crate::ui::gfx::scaled(rect(*x, y, *w, SEASON_H), if focused { 1.08 } else { 1.0 });
-            let (bg, fg) = if focused {
-                (white(1.0), black(1.0))
-            } else if selected {
-                (white(0.16), white(1.0))
-            } else {
-                (rgba(0, 0, 0, 0), white(0.6))
-            };
-            ctx.gfx.round_fill(r, SEASON_H / 2, bg);
-            let tw = ctx.gfx.measure(F_SEASON, &label);
-            ctx.gfx.text_in(F_SEASON, &label, r.x + (r.w - tw) / 2, r.y, r.h, fg);
-        }
+        let numbers: Vec<u32> = self.seasons.iter().map(|s| s.number).collect();
+        draw_season_tabs(ctx.gfx, &self.season_tabs, &numbers, self.pick.index, self.has_focus && self.zone == Zone::Seasons, y);
     }
 }
 
@@ -743,28 +741,6 @@ mod tests {
         // The longest block (2 + 3 lines) ends above the season tabs
         let l = info_layout(2, 3, true);
         assert!(l.buttons_y + BUTTON_H <= SEASONS_Y, "{}", l.buttons_y + BUTTON_H);
-    }
-
-    #[test]
-    fn season_tabs_run_left_to_right() {
-        let t = season_tabs(&[100, 120, 100]);
-        assert_eq!(t, [(84, 154), (84 + 154 + 12, 174), (84 + 154 + 12 + 174 + 12, 154)]);
-        assert!(season_tabs(&[]).is_empty());
-    }
-
-    #[test]
-    fn many_season_tabs_scroll_the_selected_one_into_view() {
-        // 19 tabs of 161 px + 12 gap from x = 84
-        let tabs = season_tabs(&[107; 19]);
-        assert_eq!(tabs_scroll(&tabs, 0), 0);
-        // The last one that fits (right edge <= 1836) needs no scroll
-        let fits = tabs.iter().rposition(|(x, w)| x + w <= 1920 - 84).unwrap();
-        assert_eq!(tabs_scroll(&tabs, fits), 0);
-        let last = tabs.len() - 1;
-        let (x, w) = tabs[last];
-        assert_eq!(x + w - tabs_scroll(&tabs, last), 1920 - 84);
-        assert_eq!(tabs_scroll(&tabs, fits + 1), tabs[fits + 1].0 + tabs[fits + 1].1 - 1836);
-        assert_eq!(tabs_scroll(&[], 3), 0);
     }
 
     #[test]
@@ -827,22 +803,5 @@ mod tests {
         t.touch(3000);
         t.cancel();
         assert!(!t.poll(9000));
-    }
-
-    #[test]
-    fn running_over_season_tabs_fetches_only_the_last() {
-        let mut p = SeasonPick::default();
-        assert!(!p.select(0, 4, 0, false), "same tab");
-        assert!(!p.select(-1, 4, 0, false) && !p.select(4, 4, 0, false));
-        assert!(p.select(1, 4, 1000, false));
-        assert_eq!(p.poll(1299), None);
-        assert!(p.select(2, 4, 1200, false));
-        assert!(p.select(3, 4, 1250, false));
-        assert_eq!(p.poll(1500), None);
-        assert_eq!(p.poll(1550), Some(3));
-        assert_eq!(p.poll(1600), None);
-        // A season already kept shows at once
-        assert!(p.select(2, 4, 2000, true));
-        assert_eq!(p.poll(2000), Some(2));
     }
 }

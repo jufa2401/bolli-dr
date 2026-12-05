@@ -55,6 +55,8 @@ pub const F_TEXT: Font = font(30, false);
 /// Detail page: title, season tabs
 pub const F_DETAIL_TITLE: Font = font(75, true);
 pub const F_SEASON: Font = font(24, true);
+/// The badge on an episode tile ("Fortsæt", "Næste", "Spiller nu")
+pub const F_BADGE: Font = font(22, true);
 /// The player's info bar (osd.ts, bolli.css .osd-*)
 pub const F_OSD_LABEL: Font = font(26, true);
 pub const F_OSD_TITLE: Font = font(51, true);
