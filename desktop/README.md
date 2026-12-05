@@ -133,6 +133,14 @@ what is under the window there (macOS has a black view under the whole window).
     `dist/Justins-DR-macos.zip` (ditto). No dmg: cargo-packager's dmg step drives Finder with AppleScript, which opens
     windows. A downloaded copy needs `xattr -dr com.apple.quarantine "Justin's DR.app"` (or right-click › Open) the
     first time: the app is not notarised.
+  - **Distribution build:** `scripts/remote-build.sh [both] --dist` builds with `--no-default-features --features
+    h264-cisco`, `scripts/bundle.sh --dist` packs it to `dist/Justins-DR-macos-dist.zip` with
+    `THIRD-PARTY-NOTICES-desktop-dist.txt` (Cisco's binary licence) and re-signs it with
+    `packaging/macos/dist.entitlements` (`com.apple.security.cs.disable-library-validation`, so the hardened runtime
+    loads Cisco's dylib; local bundles keep library validation). The scrub preview then asks before downloading Cisco's
+    OpenH264 (`src/codec.rs`, setting *Forhåndsvisning ved spoling (OpenH264 fra Cisco)*); the file lands in
+    `~/Library/Application Support/org.justin.dr.desktop/openh264/`. `bundle.sh` refuses a binary of the other variant
+    (its `jdr-h264=` tag). Why and how: [../native/docs/h264-variants.md](../native/docs/h264-variants.md).
   - **Signature:** Justin's Apple Development identity (Team J4W88KZ6NY, SHA-1 `A2F9…3237` in `Cargo.toml`;
     renews 2027-04-14), imported into its own keychain file made by `scripts/signing-setup.sh`
     (`~/bolli-signing/bolli-signing.keychain-db`, directory 700, random password in `keychain.pass` 600, never
@@ -147,9 +155,10 @@ what is under the window there (macOS has a black view under the whole window).
     app_id); the AppImage takes GStreamer's plugins along with linuxdeploy's gstreamer plugin.
   - `scripts/make-icons.sh` redraws `icons/` (AppIcon.icns, PNGs) from `scripts/make-icon.swift`.
 - `justin-dr-core` is used with `default-features = false` plus `safe-storage` and `thumbs`: its decrypting HLS proxy (feature
-  `hlsproxy`, on for the TV) is not in desktop builds; the scrub preview's OpenH264 (C++, built from source, so the build host
-  needs a C++ compiler) and the Safe Storage sealing are.
-- **Licences and source:** `bundle.sh` runs `bun scripts/licenses.ts desktop --check` (in `native/`; it fails when
+  `hlsproxy`, on for the TV) is not in desktop builds; the Safe Storage sealing is, and the scrub preview's decoder per the
+  app's feature: `h264-source` (default: OpenH264 compiled in, so the build host needs a C++ compiler) or `h264-cisco`
+  (distribution: Cisco's library at run time).
+- **Licences and source:** `bundle.sh` runs `bun scripts/licenses.ts desktop --check` (`desktop-dist` with `--dist`; in `native/`; it fails when
   `../THIRD-PARTY-NOTICES-desktop.txt` no longer matches `Cargo.lock`: regenerate it with `--write`), and the bundle's
   `Contents/Resources` holds `LICENSE` (GPL-3.0), `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt` (where the corresponding source is,
   at which commit; `target/SOURCE.txt` is written by `bundle.sh` and listed in `[package.metadata.packager] resources`).

@@ -82,6 +82,9 @@ rustup target add armv7-unknown-linux-gnueabi
 cd native
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28   # the LG CX has glibc 2.28
 bun scripts/package.ts                                               # -> dist/org.justin.dr.native_<version>_arm.ipk
+# a build to hand to others: no H.264 decoder (see "Three builds" below)
+cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28 --no-default-features --features sdl3 --target-dir target/dist
+bun scripts/package.ts --dist                                        # -> dist/org.justin.dr.native_<version>_arm-dist.ipk
 cargo test --release --workspace                                     # host tests of core and the TV app, no TV needed
 bun test scripts                                                     # the packaging scripts' and the notices' tests
 ```
@@ -91,8 +94,8 @@ Mac's SDL3 (`brew install sdl3`) and compile OpenH264 (C++) with the system comp
 SDL2_image and libwebp are loaded at run time (the SDL2 fallback and the artwork), so they are not shipped; the IPK holds
 the binary, the icons, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt`.
 
-`scripts/package.ts` stops when `THIRD-PARTY-NOTICES-tv.txt` no longer matches `Cargo.lock`: regenerate it with
-`bun scripts/licenses.ts tv --write` (see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)).
+`scripts/package.ts` stops when `THIRD-PARTY-NOTICES-tv.txt` (`-tv-dist.txt` with `--dist`) no longer matches
+`Cargo.lock`: regenerate them with `bun scripts/licenses.ts all --write` (see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)).
 
 ### Desktop app
 
@@ -101,6 +104,9 @@ cd desktop
 cargo build --release          # target/release/justin-dr
 cargo test --release
 scripts/bundle.sh              # macOS: dist/Justin's DR.app and dist/Justins-DR-macos.zip (needs cargo-packager, Bun)
+# a build to hand to others: Cisco's OpenH264, downloaded by the user (see "Three builds" below)
+cargo build --release --no-default-features --features h264-cisco
+scripts/bundle.sh --dist       # -> dist/Justins-DR-macos-dist.zip
 ```
 
 It is its own Cargo workspace. GPUI is heavy to compile (it needs several GB of free memory), and OpenH264 (scrub
@@ -109,6 +115,21 @@ previews) needs a C++ compiler (Xcode's command line tools on macOS). `scripts/b
 development packages for Wayland, xkbcommon, Vulkan, fontconfig, freetype and GStreamer. `scripts/bundle.sh` signs with
 the author's own certificate (see [desktop/README.md](desktop/README.md)): for your own copy, run the binary or sign with
 your own identity. `scripts/remote-build.sh` is a personal helper that builds on another Mac over ssh; you do not need it.
+
+### Three builds: which H.264 decoder for the scrub preview
+
+The scrub preview decodes keyframes with OpenH264, and H.264 is patented: Cisco's royalty-free patent licence covers
+only the OpenH264 binaries Cisco builds itself. So each app builds in one of these variants
+([native/docs/h264-variants.md](native/docs/h264-variants.md)):
+
+- **Local** (the default, cargo feature `h264-source`): OpenH264 compiled in from source. For your own use; don't hand
+  these builds to others.
+- **Desktop distribution** (`--no-default-features --features h264-cisco`, `bundle.sh --dist`): no OpenH264 in the app.
+  At the first scrub it asks whether to download Cisco's own OpenH264 library from Cisco; it checks the file against a
+  pinned sha256 and loads it. Indstillinger has the switch (*Forhåndsvisning ved spoling (OpenH264 fra Cisco)*) with
+  Cisco's attribution, and the notices carry Cisco's binary licence, as that licence asks.
+- **TV distribution** (`--no-default-features --features sdl3`, `package.ts --dist`): no decoder; scrubbing works and
+  its card shows the time only. Cisco's ARM Linux library needs glibc 2.34, which webOS 5 (2.28) does not have.
 
 ## Repository layout
 
@@ -154,9 +175,10 @@ account cannot. DR's programmes, images, names and logos belong to DR. Use it at
 [GPL-3.0-only](LICENSE), like the original. The web app is © aktiwers and contributors; the native apps (`native/`,
 `desktop/`) are © 2026 Justin Fabricius. Details and third-party licences: [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md);
 the notices of every compiled-in library are in [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt) and
-[THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt).
+[THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt) (the distribution builds':
+[-tv-dist](THIRD-PARTY-NOTICES-tv-dist.txt), [-desktop-dist](THIRD-PARTY-NOTICES-desktop-dist.txt)).
 
 **Source for binaries (GPL-3.0 §6):** the IPK and the macOS app carry `LICENSE`, the notices and a `SOURCE.txt`; the
-corresponding source is this repository at the commit named there and in Om. The apps use OpenH264 built from source,
-so Cisco's patent licence for its own binaries does not cover them: they are for personal use, not for redistribution
-as a product.
+corresponding source is this repository at the commit named there and in Om. The local builds use OpenH264 built from
+source, so Cisco's patent licence for its own binaries does not cover them: they are for personal use. Builds for others
+are the distribution variants (above), which contain no OpenH264.

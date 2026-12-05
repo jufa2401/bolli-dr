@@ -14,8 +14,11 @@ portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
 
 Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting HLS proxy and its `tiny_http` / `aes` /
 `cbc` dependencies; a host whose player decrypts AES-128 HLS itself (AVPlayer, hlsdemux2) leaves it out with
-`default-features = false`. `thumbs` (default, both apps) is the scrub preview: it compiles OpenH264 (C++, decoder only) from
-source through `openh264-sys2`, so a C++ compiler is needed. `safe-storage` (the desktop app) seals the login with AES-256-GCM
+`default-features = false`. `thumbs` (default, both apps) is the scrub preview; its H.264 decoder is one of
+`h264-source` (OpenH264 compiled in from source through `openh264-sys2`, decoder only, so a C++ compiler is needed; the
+apps' local builds) or `h264-cisco` (Cisco's own OpenH264 library downloaded at the user's request and loaded at run
+time, `h264::cisco`; the desktop distribution build), or neither (no preview picture; the TV distribution build). See
+[../docs/h264-variants.md](../docs/h264-variants.md). `safe-storage` (the desktop app) seals the login with AES-256-GCM
 under a key from the OS keychain (`api::safe_storage`). `test-util` exposes test helpers.
 
 ## What the host provides (call once, at start)

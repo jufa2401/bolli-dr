@@ -39,7 +39,9 @@ player takes the smallest at least 320 px wide (640x360, ~15 KB a keyframe, `ifr
 range of the variant's fMP4 (clear titles) or an Akamai address that carries the range itself and is encrypted on its
 own with AES-128 (IV = media sequence number): `thumbs::fetch` gets it, decrypts with the playlist's key (the same key
 the player's playlists use; the TV's proxy shares `aes128::decrypt`), takes the first sample out of `moof`/`mdat`, puts
-the init section's SPS/PPS in front (`fmp4`) and decodes it with OpenH264 to RGBA.
+the init section's SPS/PPS in front (`fmp4`) and decodes it with OpenH264 to RGBA. Which OpenH264 (compiled in, Cisco's
+library loaded at run time, or none, in which case the card shows the time only) depends on the build:
+[h264-variants.md](h264-variants.md).
 
 `thumbs::Preview` runs the work on the `jobs` workers, never the UI thread: loading starts at the first press (master,
 I-frame playlist, init section), one keyframe is fetched at a time and always the newest wish (a held key never queues

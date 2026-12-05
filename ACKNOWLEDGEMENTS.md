@@ -101,11 +101,14 @@ licence stops the build. Notably:
   to the TV's own **SDL2** (zlib), loaded at run time. Text on the SDL3 path is drawn by **fontdue** (MIT OR Apache-2.0 OR Zlib), JPEG and PNG artwork decoded by
   **zune-jpeg** (MIT OR Apache-2.0 OR Zlib) and **png** (MIT OR Apache-2.0).
 - **[OpenH264](https://github.com/cisco/openh264)** (BSD-2-Clause, Copyright (c) 2013, Cisco Systems): decodes the scrub
-  preview's keyframes in both apps, compiled from source by the **openh264-sys2** crate (BSD-2-Clause), decoder only.
-  H.264 is patented, and Cisco's royalty-free patent licence covers only the OpenH264 binaries Cisco builds and
-  distributes. These apps build it from source, so that licence does not apply: Justin's DR is for personal use. On the
-  TV the C++ parts also bring **libc++, libc++abi, libunwind and compiler-rt** (LLVM, `Apache-2.0 WITH LLVM-exception`),
-  linked statically by **Zig**'s toolchain (MIT).
+  preview's keyframes, through the **openh264-sys2** crate (BSD-2-Clause). H.264 is patented, and Cisco's royalty-free
+  patent licence covers only the OpenH264 binaries Cisco builds and distributes, so which OpenH264 an app has depends on
+  the build ([native/docs/h264-variants.md](native/docs/h264-variants.md)): the local builds (personal use) compile it
+  from source, decoder only, which that licence does not cover; the desktop distribution build has none compiled in and
+  lets the user download Cisco's own binary from Cisco ("OpenH264 Video Codec provided by Cisco Systems, Inc.", under
+  [Cisco's binary licence](https://www.openh264.org/BINARY_LICENSE.txt)); the TV distribution build has no decoder. In
+  the TV's local build the C++ parts also bring **libc++, libc++abi, libunwind and compiler-rt** (LLVM, `Apache-2.0 WITH
+  LLVM-exception`), linked statically by **Zig**'s toolchain (MIT).
 - **[webOS Homebrew](https://www.webosbrew.org)** and its Homebrew Channel: root access and installing native apps on the TV.
 - **[GStreamer](https://gstreamer.freedesktop.org)** (LGPL-2.1+, used through gstreamer-rs, MIT/Apache-2.0) on Linux;
   **AVFoundation** on macOS (the system's).
