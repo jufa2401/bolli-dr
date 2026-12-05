@@ -79,24 +79,24 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 | `vod` | 88 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
 | `aes-proxy` | 91 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
 | `osd` | 92 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
-| `seek` | 94 | Log: `seek`, `pause`, `play` accepted by the media server (10 s steps; the ±30 s quick-press rule is Hand: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
-| `player-menu` | 96 | Eyes | `vod-menu-subtitles`, `live-menu` |
-| `subtitles` | 98 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
-| `hold-paused` | 100 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
-| `resume` | 103 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
-| `next-episode` | 105 | Hand (needs the end of an episode) | none |
-| `report-dr` | 107 | Hand (position shows in "Se videre" after leaving) | none |
-| `related` | 109 | Hand (logged in) | none |
-| `live-view` | 115 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
-| `live-player` | 120 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
-| `start-over` | 124 | Hand (login, programme from the guide: Se fra start) | none |
-| `programme-refresh` | 126 | Hand (30 s tick, a programme ending) | none |
-| `guide` | 128 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
-| `search` | 133 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
-| `login` | 141 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
-| `logged-in` | 144 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
-| `min-liste` | 147 | Hand (LIST / 0 change the account) | none |
-| `settings` | 154 | Eyes (nothing is changed) | `indstillinger` |
+| `seek` | 94 | Log: `seek`, `pause`, `play` accepted by the media server (scrub, `docs/scrubbing.md`: the presses only move the target, one `seek` + `play` after the 1 s rest; the growing steps of a held key and the preview card are Hand/Eyes: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
+| `player-menu` | 100 | Eyes | `vod-menu-subtitles`, `live-menu` |
+| `subtitles` | 102 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
+| `hold-paused` | 104 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
+| `resume` | 107 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
+| `next-episode` | 109 | Hand (needs the end of an episode) | none |
+| `report-dr` | 111 | Hand (position shows in "Se videre" after leaving) | none |
+| `related` | 113 | Hand (logged in) | none |
+| `live-view` | 119 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
+| `live-player` | 124 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
+| `start-over` | 128 | Hand (login, programme from the guide: Se fra start) | none |
+| `programme-refresh` | 130 | Hand (30 s tick, a programme ending) | none |
+| `guide` | 132 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
+| `search` | 137 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
+| `login` | 145 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
+| `logged-in` | 148 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
+| `min-liste` | 151 | Hand (LIST / 0 change the account) | none |
+| `settings` | 158 | Eyes (nothing is changed) | `indstillinger` |
 
 **One-press play and the title hunt (0.7.2, 0.7.4).** Since 0.7.2 OK on a single title (episode, film) or on anything in Se
 videre starts it at once; a series still opens its detail page first, and so does every title when Indstillinger › OK på et afsnit
@@ -134,7 +134,7 @@ Open `report.md`, then go through the screenshots listed under "Look at". Then, 
 - [ ] Konto: scan the QR with the phone, finish the login; profile name appears; Log ud (second OK within 4 s).
 - [ ] Logged in: Forside gets Se videre / Min liste rows; add a title with LIST, remove with 0 twice; position of a title left after > 30 s is in Se videre and "Fortsætter fra ..." shows on replay.
 - [ ] OK on an episode / film / any tile in Se videre plays at once; on a series it opens the page; held OK on such a tile has Afspil and Åbn programside; the player's menu "Gå til programsiden" opens the page; Indstillinger › OK på et afsnit › Åbn programsiden gives the page first. Each start logs `start: ... ok->picture N ms (prepared|cold, fetch ...)`; after the focus rested on the tile for a second it says `prepared` and `fetch` is a fraction of a `cold` start's.
-- [ ] Quick Right Right (< 300 ms apart) seeks ±30 s; held OK opens the panel (Åbn / Afspil / Tilføj til Min liste) when `TV_SMOKE_HOLD_OK` is not set.
+- [ ] Scrub (`docs/scrubbing.md`): Right held accelerates (10 s, then 30 s after 1.5 s, 1 min, 2 min) with the keyframe card over the marker (time, +delta), the picture holds; 1 s after letting go it seeks once and plays, also from pause; OK plays at once; Back undoes; how fast the card's picture follows on the TV. Held OK opens the panel (Åbn / Afspil / Tilføj til Min liste) when `TV_SMOKE_HOLD_OK` is not set.
 - [ ] Next episode: the end card counts 10 s and plays the next one.
 - [ ] Network down (pull the cable or turn Wi-Fi off): "Ingen internetforbindelse" screen, and everything reloads when it is back.
 - [ ] Hide/unhide: Home, wait, open the app again: picture comes back at the live edge; after an hour hidden, a fresh Forside.
