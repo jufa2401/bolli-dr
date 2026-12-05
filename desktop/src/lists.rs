@@ -5,6 +5,7 @@ use justin_dr_core::api::auth::text;
 use justin_dr_core::api::catalog::{Item, UserList};
 use justin_dr_core::jobs::{Jobs, Pending};
 use justin_dr_core::marking::{self, Mark};
+use justin_dr_core::playstate;
 use justin_dr_core::session::{self, to_account, to_account_list};
 
 /// What asking for a list change comes to
@@ -34,7 +35,7 @@ pub fn remove(jobs: &Jobs, list: UserList, item: &Item) -> ListJob {
 pub fn report_marks(jobs: &Jobs, items: &[Item], mark: Mark) -> Option<Pending<String>> {
     let s = session::get().filter(|s| s.auth.is_logged_in())?;
     let (account, items) = (s.account.clone(), items.to_vec());
-    Some(jobs.run(move |_| Ok(marking::report(&account, &items, mark).err().unwrap_or_default())))
+    Some(jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &items, mark, |i| marking::catalog_duration(net, i)).err().unwrap_or_default())))
 }
 
 #[cfg(test)]

@@ -6,11 +6,14 @@
 //!   watched one offers both.
 //! - Seen is stored as `Watched { position: the end, is_fully_watched }`, not seen as position 0 (what `series::seen`
 //!   reads as new), so the page can show it at once. Logged in, DR is told as well (`Account::mark_watched`).
+//! - The mark is held against DR's watched map (a sync already in flight, DR's older state) until DR agrees or
+//!   `playstate::MARK_HOLD` has passed; a title DR can't be told (no length anywhere) is held for the run.
 //! - A season's panel (held on its Afspil button) offers the same for every episode shown.
 
 use crate::api::account::Account;
-use crate::api::catalog::Item;
-use crate::misc::toasts::{toast_marked, toast_season_marked};
+use crate::api::catalog::{self, Item};
+use crate::misc::toasts::{TOAST_MARK_NOT_SENT, toast_marked, toast_season_marked};
+use crate::net::Net;
 use crate::playstate::ResumeStore;
 use crate::series::{self, Count, Seen};
 use crate::vod::Watched;
@@ -77,9 +80,17 @@ pub fn watched_for(mark: Mark, duration_s: f64) -> Watched {
     }
 }
 
-/// The local mark: `items` marked in the resume store, so the page works out its checks, count, badge and Afspil from it
-pub fn apply(store: &dyn ResumeStore, items: &[Item], mark: Mark) {
-    store.merge(items.iter().filter(|i| !i.id.is_empty()).map(|i| (i.id.clone(), watched_for(mark, i.duration as f64))).collect());
+/// What the resume store held for each title before a mark (to put back what DR does not take)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Before(pub Vec<(String, Option<Watched>)>);
+
+/// The local mark: `items` marked in the resume store, so the page works out its checks, count, badge and Afspil from
+/// it. Held against DR's older map until DR agrees (`ResumeStore::mark`).
+pub fn apply(store: &dyn ResumeStore, items: &[Item], mark: Mark) -> Before {
+    let items: Vec<&Item> = items.iter().filter(|i| !i.id.is_empty()).collect();
+    let before = Before(items.iter().map(|i| (i.id.clone(), store.get(&i.id))).collect());
+    store.mark(items.iter().map(|i| (i.id.clone(), watched_for(mark, i.duration as f64))).collect());
+    before
 }
 
 /// The toast for a mark: a title's ("X" er markeret som set) or a season's (`title`: None)
@@ -90,13 +101,35 @@ pub fn toast(title: Option<&str>, mark: Mark) -> String {
     }
 }
 
-/// Tells DR (blocks: a worker). Logged out there is nobody to tell and it is Ok. Err: the toast saying DR could not be told.
-pub fn report(account: &Account, items: &[Item], mark: Mark) -> Result<(), String> {
+/// Tells DR (blocks: a worker). Logged out there is nobody to tell and it is Ok. Err: the toast saying DR could not be
+/// told. A title without a length (`duration` 0) is reported with `duration_of`'s (its catalog page, `catalog_duration`;
+/// 0: unknown); one still unknown can't be reported as seen, so its mark is kept here only, held for the run.
+pub fn report(account: &Account, store: &dyn ResumeStore, items: &[Item], mark: Mark, duration_of: impl Fn(&Item) -> u32) -> Result<(), String> {
     if !account.auth().is_logged_in() {
         return Ok(());
     }
-    let list: Vec<(String, f64)> = items.iter().filter(|i| !i.id.is_empty()).map(|i| (i.id.clone(), i.duration as f64)).collect();
-    account.mark_watched(&list, mark.seen())
+    let mut list: Vec<(String, f64)> = Vec::new();
+    let mut local = 0;
+    for i in items.iter().filter(|i| !i.id.is_empty()) {
+        let duration = if i.duration > 0 || !mark.seen() { i.duration } else { duration_of(i) };
+        if mark.seen() && duration == 0 {
+            store.hold(&i.id);
+            local += 1;
+            continue;
+        }
+        list.push((i.id.clone(), duration as f64));
+    }
+    let sent = if list.is_empty() { Ok(()) } else { account.mark_watched(&list, mark.seen()) };
+    if local > 0 { Err(TOAST_MARK_NOT_SENT.to_string()) } else { sent }
+}
+
+/// A title's length from its catalog page (0: unknown or not found)
+pub fn catalog_duration(net: &Net, item: &Item) -> u32 {
+    if item.path.is_empty() {
+        return 0;
+    }
+    let Ok(page) = catalog::get_page(net, &item.path) else { return 0 };
+    page.item.iter().chain(page.episodes.iter()).find(|i| i.id == item.id).map_or(0, |i| i.duration)
 }
 
 #[cfg(test)]
@@ -203,14 +236,37 @@ mod tests {
     #[test]
     fn dr_is_told_when_logged_in_and_not_when_logged_out() {
         let (acc, http) = account(false);
-        assert_eq!(report(&acc, &[ep("a", 1, 2700)], Mark::Seen), Ok(()));
+        let store = StoreResume::new(Arc::new(Store::in_memory()));
+        assert_eq!(report(&acc, &store, &[ep("a", 1, 2700)], Mark::Seen, |_| 0), Ok(()));
         assert!(http.requests().is_empty());
         let (acc, http) = account(true);
         let events = acc.subscribe();
         http.on(Method::Put, API_LOGIN, Ok(""));
-        assert_eq!(report(&acc, &[ep("a", 1, 2700), ep("b", 2, 1800)], Mark::Seen), Ok(()));
+        assert_eq!(report(&acc, &store, &[ep("a", 1, 2700), ep("b", 2, 1800)], Mark::Seen, |_| 0), Ok(()));
         let urls: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
         assert!(urls[0].contains("/watched/a?position=2700&") && urls[1].contains("/watched/b?position=1800&"), "{urls:?}");
         assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
+    }
+
+    #[test]
+    fn a_title_without_a_length_is_reported_with_the_catalogs_or_kept_here() {
+        let film = Item { id: "f".into(), kind: "movie".into(), path: "/program/f".into(), ..Default::default() };
+        // The catalog knows its length: DR is told the end
+        let (acc, http) = account(true);
+        http.on(Method::Put, API_LOGIN, Ok(""));
+        let store = StoreResume::new(Arc::new(Store::in_memory()));
+        apply(&store, std::slice::from_ref(&film), Mark::Seen);
+        assert_eq!(report(&acc, &store, std::slice::from_ref(&film), Mark::Seen, |i| if i.path == "/program/f" { 5400 } else { 0 }), Ok(()));
+        let urls: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
+        assert!(urls.len() == 1 && urls[0].contains("/watched/f?position=5400&"), "{urls:?}");
+        // Nobody knows it: nothing sent, the toast says it is kept here, and DR's older position can't undo it
+        let (acc, http) = account(true);
+        let store = StoreResume::new(Arc::new(Store::in_memory()));
+        store.put("f", Watched { position: 600.0, is_fully_watched: false });
+        apply(&store, std::slice::from_ref(&film), Mark::Seen);
+        assert_eq!(report(&acc, &store, std::slice::from_ref(&film), Mark::Seen, |_| 0), Err(crate::misc::toasts::TOAST_MARK_NOT_SENT.to_string()));
+        assert!(http.requests().is_empty());
+        store.merge_at(vec![("f".into(), Watched { position: 600.0, is_fully_watched: false })], std::time::Instant::now() + crate::playstate::MARK_HOLD * 2);
+        assert_eq!(series::seen(store.get("f").as_ref(), 0.0), Seen::Done);
     }
 }

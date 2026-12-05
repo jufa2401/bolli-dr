@@ -103,7 +103,7 @@ impl ListActions {
         ctx.toast(&marking::toast(title, mark));
         if let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) {
             let (account, items) = (s.account.clone(), items.to_vec());
-            self.marking.push(ctx.jobs.run(move |_| Ok(marking::report(&account, &items, mark))));
+            self.marking.push(ctx.jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &items, mark, |i| marking::catalog_duration(net, i)))));
         }
     }
 

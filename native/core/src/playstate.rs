@@ -28,12 +28,40 @@ const RESUME_MAX: usize = 300;
 pub trait ResumeStore: Send + Sync {
     fn get(&self, id: &str) -> Option<Watched>;
     fn put(&self, id: &str, w: Watched);
-    /// Many at once (DR's map): one write
+    /// Many at once (DR's map, `sync_watched`): one write. A mark the user made (`mark`) is not overwritten until
+    /// DR's entry agrees with it or `MARK_HOLD` has passed.
     fn merge(&self, entries: Vec<(String, Watched)>) {
         for (id, w) in entries {
             self.put(&id, w);
         }
     }
+    /// Markér som set / ikke set: kept at once, and held against DR's older map (`merge`)
+    fn mark(&self, entries: Vec<(String, Watched)>) {
+        for (id, w) in entries {
+            self.put(&id, w);
+        }
+    }
+    /// A mark DR did not take: back to what it was (`before`; None: no entry), no longer held
+    fn revert(&self, id: &str, before: Option<Watched>) {
+        self.put(id, before.unwrap_or_default());
+    }
+    /// A mark DR can't be told (no length to report): held for the rest of the run, not only `MARK_HOLD`
+    fn hold(&self, _id: &str) {}
+}
+
+/// How long a mark is held against DR's map when DR does not agree yet (a sync in flight, DR's older state)
+pub const MARK_HOLD: Duration = Duration::from_secs(600);
+
+/// A mark held against DR's map: until DR agrees or `until` (None: for the run)
+struct Held {
+    mark: Watched,
+    until: Option<Instant>,
+}
+
+/// Whether DR's entry says the same as the user's mark: seen = DR's fully watched flag; not seen = not fully
+/// watched and at the start
+fn agrees(mark: &Watched, dr: &Watched) -> bool {
+    if mark.is_fully_watched { dr.is_fully_watched } else { !dr.is_fully_watched && dr.position < 1.0 }
 }
 
 /// How an entry is saved: `[id, position, fully watched]`, oldest first
@@ -48,6 +76,11 @@ struct Kept {
 }
 
 impl Kept {
+    fn remove(&mut self, id: &str) -> bool {
+        self.order.retain(|k| k != id);
+        self.map.remove(id).is_some()
+    }
+
     fn put(&mut self, id: &str, w: Watched) {
         self.order.retain(|k| k != id);
         self.order.push_back(id.to_string());
@@ -64,6 +97,8 @@ impl Kept {
 pub struct StoreResume {
     store: Arc<Store>,
     kept: Mutex<Kept>,
+    /// The user's marks DR has not confirmed yet (in memory only)
+    held: Mutex<HashMap<String, Held>>,
 }
 
 impl StoreResume {
@@ -72,7 +107,30 @@ impl StoreResume {
         for Saved(id, position, fully) in store.load::<Vec<Saved>>(RESUME_KEY).unwrap_or_default() {
             kept.put(&id, Watched { position, is_fully_watched: fully });
         }
-        StoreResume { store, kept: Mutex::new(kept) }
+        StoreResume { store, kept: Mutex::new(kept), held: Mutex::new(HashMap::new()) }
+    }
+
+    /// `merge` at `now`: DR's entries, except over a held mark DR does not agree with yet
+    pub fn merge_at(&self, entries: Vec<(String, Watched)>, now: Instant) {
+        let mut held = self.held.lock().unwrap();
+        let mut kept = self.kept.lock().unwrap();
+        let mut changed = false;
+        for (id, w) in entries {
+            if let Some(h) = held.get(&id) {
+                if agrees(&h.mark, &w) || h.until.is_some_and(|u| now >= u) {
+                    held.remove(&id);
+                } else {
+                    continue;
+                }
+            }
+            if kept.map.get(&id) != Some(&w) {
+                kept.put(&id, w);
+                changed = true;
+            }
+        }
+        if changed {
+            self.save(&kept);
+        }
     }
 
     fn save(&self, kept: &Kept) {
@@ -96,16 +154,39 @@ impl ResumeStore for StoreResume {
     }
 
     fn merge(&self, entries: Vec<(String, Watched)>) {
+        self.merge_at(entries, Instant::now());
+    }
+
+    fn mark(&self, entries: Vec<(String, Watched)>) {
+        let until = Some(Instant::now() + MARK_HOLD);
+        let mut held = self.held.lock().unwrap();
         let mut kept = self.kept.lock().unwrap();
-        let mut changed = false;
         for (id, w) in entries {
-            if kept.map.get(&id) != Some(&w) {
-                kept.put(&id, w);
-                changed = true;
-            }
+            held.insert(id.clone(), Held { mark: w.clone(), until });
+            kept.put(&id, w);
         }
+        self.save(&kept);
+    }
+
+    fn revert(&self, id: &str, before: Option<Watched>) {
+        self.held.lock().unwrap().remove(id);
+        let mut kept = self.kept.lock().unwrap();
+        let changed = match before {
+            Some(w) if kept.map.get(id) != Some(&w) => {
+                kept.put(id, w);
+                true
+            }
+            Some(_) => false,
+            None => kept.remove(id),
+        };
         if changed {
             self.save(&kept);
+        }
+    }
+
+    fn hold(&self, id: &str) {
+        if let Some(h) = self.held.lock().unwrap().get_mut(id) {
+            h.until = None;
         }
     }
 }
@@ -360,5 +441,54 @@ mod tests {
     fn logged_out_nothing_is_reported() {
         assert!(report_to_dr(&Net::new(), "1", 10).is_err());
         assert_eq!(sync_watched(), Ok(0));
+    }
+
+    #[test]
+    fn a_sync_in_flight_does_not_undo_a_mark() {
+        use crate::api::catalog::Item;
+        use crate::marking::{Mark, apply};
+        let s = StoreResume::new(Arc::new(Store::in_memory()));
+        let ep = |id: &str| Item { id: id.into(), kind: "episode".into(), duration: 1800, ..Default::default() };
+        s.put("a", w(600.0, false));
+        s.put("b", w(1800.0, true));
+        apply(&s, &[ep("a")], Mark::Seen);
+        apply(&s, &[ep("b")], Mark::Unseen);
+        // DR's map from before the marks (a GET already in flight, or DR's older state): the marks stay
+        s.merge(vec![("a".into(), w(600.0, false)), ("b".into(), w(1800.0, true)), ("c".into(), w(60.0, false))]);
+        assert_eq!(s.get("a"), Some(w(1800.0, true)));
+        assert_eq!(s.get("b"), Some(w(0.0, false)));
+        assert_eq!(s.get("c"), Some(w(60.0, false)), "the rest of the map is merged");
+    }
+
+    #[test]
+    fn a_mark_gives_way_once_dr_agrees_or_the_hold_runs_out() {
+        let s = StoreResume::new(Arc::new(Store::in_memory()));
+        let t0 = Instant::now();
+        s.mark(vec![("a".into(), w(1800.0, true)), ("b".into(), w(0.0, false))]);
+        // DR agrees about a: its value is taken and a is free again
+        s.merge_at(vec![("a".into(), w(1795.0, true))], t0);
+        assert_eq!(s.get("a"), Some(w(1795.0, true)));
+        s.merge_at(vec![("a".into(), w(300.0, false))], t0);
+        assert_eq!(s.get("a"), Some(w(300.0, false)), "no longer held");
+        // b: DR still says watched; held until MARK_HOLD has passed
+        s.merge_at(vec![("b".into(), w(1800.0, true))], t0 + MARK_HOLD - Duration::from_secs(1));
+        assert_eq!(s.get("b"), Some(w(0.0, false)));
+        s.merge_at(vec![("b".into(), w(1800.0, true))], t0 + MARK_HOLD + Duration::from_secs(1));
+        assert_eq!(s.get("b"), Some(w(1800.0, true)));
+        // A mark DR can't be told is held for the run
+        s.mark(vec![("f".into(), w(0.0, true))]);
+        s.hold("f");
+        s.merge_at(vec![("f".into(), w(120.0, false))], t0 + MARK_HOLD * 10);
+        assert_eq!(s.get("f"), Some(w(0.0, true)));
+        // Reverted (DR refused it): back to what it was, and not held
+        s.put("g", w(500.0, false));
+        s.mark(vec![("g".into(), w(1800.0, true))]);
+        s.revert("g", Some(w(500.0, false)));
+        assert_eq!(s.get("g"), Some(w(500.0, false)));
+        s.mark(vec![("h".into(), w(1800.0, true))]);
+        s.revert("h", None);
+        assert_eq!(s.get("h"), None);
+        s.merge_at(vec![("g".into(), w(700.0, false))], t0);
+        assert_eq!(s.get("g"), Some(w(700.0, false)));
     }
 }
