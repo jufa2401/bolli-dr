@@ -1,11 +1,14 @@
 //! What an info panel shows and what its buttons do, for both apps (the TV's `views/live_panel.rs` and held-OK panel,
 //! the desktop's panel): a programme's logo, meta line, title, text and buttons (src/ui/panel.ts), and the held-OK /
 //! right-click panel of a tile (src/dr/ui/actions.ts `holdKey`): Åbn (open it; none on its own page), Tilføj til Min
-//! liste, Fjern fra <liste>. A tile that OK plays at once (a single title, anything in Se videre) has Afspil and Åbn
+//! liste, Markér som set / ikke set (on the programme page only: `marking`), Fjern fra <liste>. A tile that OK plays at once (a single title, anything in Se videre) has Afspil and Åbn
 //! programside instead of Åbn. Not a programme (a channel, a link, "Se alle"): no panel. No drawing, no keys.
 
 use crate::api::account::listable;
 use crate::api::catalog::{Item, UserList, plays_on_ok};
+use crate::marking::{self, Mark};
+use crate::series::{self, Count};
+use crate::vod::Watched;
 use crate::live::actions::{MoreAbout, NO_TEXT, ProgrammeAction};
 use crate::session::{to_account, to_account_list};
 
@@ -36,6 +39,10 @@ pub enum HoldAction {
     OpenPage(Item),
     AddToList(Item),
     RemoveFrom(UserList, Item),
+    /// Markér som set / ikke set: the title (an episode of the page, or the page's own single title)
+    Mark(Item, Mark),
+    /// Markér sæsonen som set / ikke set: every episode of the season shown
+    MarkSeason(Vec<Item>, Mark),
 }
 
 /// What the panel's first button does
@@ -65,6 +72,25 @@ pub fn tile_open<'a>(open: OpenWith<'a>, item: &Item, list: Option<UserList>, ok
 
 /// `holdKey`: the panel for `item` in a row of `list` (None: not one of the user's lists); None when it is not a programme
 pub fn hold_content(item: &Item, list: Option<UserList>, open: OpenWith) -> Option<PanelContent<HoldAction>> {
+    hold_content_with(item, list, open, Vec::new())
+}
+
+/// The buttons that mark `item` as seen or not (none when it is not a title that plays), from where the user is in it
+pub fn marking_buttons(item: &Item, w: Option<&Watched>) -> Vec<(String, HoldAction)> {
+    if !marking::markable(item) {
+        return Vec::new();
+    }
+    marking::offers(w, item.duration as f64).into_iter().map(|m| (m.label().to_string(), HoldAction::Mark(item.clone(), m))).collect()
+}
+
+/// The buttons that mark a season's `episodes` as seen or not, from how many are finished
+pub fn season_marking_buttons(episodes: &[Item], watched: impl Fn(&str) -> Option<Watched>) -> Vec<(String, HoldAction)> {
+    let c: Count = series::count(episodes, watched);
+    marking::season_offers(c).into_iter().map(|m| (m.season_label().to_string(), HoldAction::MarkSeason(episodes.to_vec(), m))).collect()
+}
+
+/// `hold_content` with `extra` buttons (the programme page's Markér ...) between Tilføj til Min liste and Fjern fra
+pub fn hold_content_with(item: &Item, list: Option<UserList>, open: OpenWith, extra: Vec<(String, HoldAction)>) -> Option<PanelContent<HoldAction>> {
     if !listable(&to_account(item), item.list.is_some()) {
         return None;
     }
@@ -82,6 +108,7 @@ pub fn hold_content(item: &Item, list: Option<UserList>, open: OpenWith) -> Opti
     if list != Some(UserList::Bookmarks) {
         buttons.push(("Tilføj til Min liste".into(), HoldAction::AddToList(item.clone())));
     }
+    buttons.extend(extra);
     if let Some(l) = list {
         buttons.push((format!("Fjern fra {}", to_account_list(l).name()), HoldAction::RemoveFrom(l, item.clone())));
     }
@@ -160,6 +187,44 @@ mod tests {
         assert_eq!(tile_open(OpenWith::Nothing, &ep, None, true), OpenWith::Nothing);
         // No page of its own: nothing to open
         assert_eq!(tile_open(OpenWith::Open, &item("episode"), None, true), OpenWith::Play);
+    }
+
+    fn ep(id: &str, n: u32) -> Item {
+        Item { id: id.into(), kind: "episode".into(), episode_number: n, duration: 2700, ..Default::default() }
+    }
+
+    #[test]
+    fn the_programme_page_adds_marking_between_add_and_remove() {
+        let w = Watched { position: 600.0, is_fully_watched: false };
+        let extra = marking_buttons(&ep("7", 1), Some(&w));
+        let c = hold_content_with(&item("episode"), Some(UserList::Continue), OpenWith::Play, extra).unwrap();
+        assert_eq!(labels(&c), ["Afspil", "Tilføj til Min liste", "Markér som set", "Markér som ikke set", "Fjern fra Se videre"]);
+        assert!(matches!(&c.buttons[2].1, HoldAction::Mark(i, Mark::Seen) if i.id == "7"));
+        assert!(matches!(&c.buttons[3].1, HoldAction::Mark(_, Mark::Unseen)));
+        // Not started: only seen; finished: only not seen
+        assert_eq!(marking_buttons(&ep("7", 1), None).len(), 1);
+        let done = Watched { position: 0.0, is_fully_watched: true };
+        let b = marking_buttons(&ep("7", 1), Some(&done));
+        assert_eq!(b.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["Markér som ikke set"]);
+        // Without them the panel is as before
+        assert_eq!(labels(&hold_content_with(&item("episode"), None, OpenWith::Play, Vec::new()).unwrap()), ["Afspil", "Tilføj til Min liste"]);
+    }
+
+    #[test]
+    fn a_season_or_a_series_has_no_title_marking_but_the_season_has_its_own() {
+        assert!(marking_buttons(&item("season"), None).is_empty());
+        assert!(marking_buttons(&item("show"), None).is_empty());
+        let eps = vec![ep("a", 1), ep("b", 2)];
+        let none = |_: &str| None;
+        let b = season_marking_buttons(&eps, none);
+        assert_eq!(b.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["Markér sæsonen som set"]);
+        assert!(matches!(&b[0].1, HoldAction::MarkSeason(v, Mark::Seen) if v.len() == 2));
+        let some = |id: &str| (id == "a").then_some(Watched { position: 0.0, is_fully_watched: true });
+        let b = season_marking_buttons(&eps, some);
+        assert_eq!(b.iter().map(|b| b.0.as_str()).collect::<Vec<_>>(), ["Markér sæsonen som set", "Markér sæsonen som ikke set"]);
+        let c = hold_content_with(&item("season"), None, OpenWith::Nothing, b).unwrap();
+        assert_eq!(labels(&c), ["Tilføj til Min liste", "Markér sæsonen som set", "Markér sæsonen som ikke set"]);
+        assert!(season_marking_buttons(&[], none).is_empty());
     }
 
     #[test]
