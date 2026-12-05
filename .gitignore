@@ -1,7 +1,9 @@
-node_modules/
-build/
-apps/bolli-dr/app.js
 native/vendor/
+node_modules/
+
+# Personal build settings (build host, signing identity): kept outside the repo, or here but never committed
+kanal-local.env
+*.local.env
 
 # DR programme artwork, logos and subtitles: local only (see ACKNOWLEDGEMENTS.md)
 desktop/docs/screenshots-local/
