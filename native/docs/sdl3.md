@@ -5,8 +5,9 @@ TV's SDL2 stays in the same binary as a **fallback**: if SDL3 cannot start (`SDL
 the app logs why and starts on SDL2 with the 0.9 drawing. Video is unchanged: the media server (`com.webos.media`) plays into an
 exported window under the app's transparent surface.
 
-Nothing here has run on the TV yet. Everything below is checked by host tests, the armv7 build and a host preview (the real
-UI drawn by the Mac's SDL3, see Preview). The TV test session is at the end of this file.
+Checked by host tests, the armv7 build and a host preview (the real UI drawn by the Mac's SDL3, see Preview). **It has run on
+the CX** (webOS 5.6.2): the SDL3 path starts, there was no fallback to SDL2, and playback, the series screens and scrubbing
+with previews work; what the log showed and what is still open is under "TV test" at the end of this file.
 
 ## Build
 
@@ -33,7 +34,7 @@ UI drawn by the Mac's SDL3, see Preview). The TV test session is at the end of t
   older TV.
 - Risks to watch in the TV test:
   - SDL3 dlopens `libwayland-egl.so` without a version suffix, as the NDK names it. If the CX only has `.so.1`, SDL3 fails at
-    init and the app falls back to SDL2 (the log says so). This is the most likely reason for a fallback.
+    init and the app falls back to SDL2 (the log says so). Did not happen on the CX: SDL3 started.
   - The release is marked pre-release.
   - SDL3 registers the app with SAM itself (`registerApp` via libhelpers, needs `APPID`, which webOS sets) and answers the
     screensaver as `<appid>.wakelock`. The app allows that answer (`SDL_VIDEO_ALLOW_SCREENSAVER=1`) so its own client
@@ -152,10 +153,10 @@ the shape-drawn Min liste icon) were checked this way for 0.10.0.
 Log: `/tmp/justin-dr-tv.log` (read-only: `tv run 'cat /tmp/justin-dr-tv.log'`). Rollback: reinstall the kept SDL2 0.9.0 IPK.
 
 1. **Start.** Open the app from the launcher.
-   - SDL3 started: `sdl: starting SDL3 ...`, then `sdl3: renderer opengles2, output 1920x1080, vsync true, panel 3840x2160, refresh 60 Hz` (or similar), then `sdl: SDL3 ... up`.
+   - SDL3 started: `sdl: starting SDL3 ...`, then `sdl3: renderer opengles2, output 1920x1080, vsync true, panel 3840x2160, refresh 120 Hz` (as read from the CX's log), then `sdl: SDL3 ... up`.
    - Fell back: `sdl: SDL3 did not start (...)` followed by `sdl: starting SDL2`. Note the reason (`libwayland-egl.so`?). The app should work as 0.9 did.
    - `drawing 1920x1080 stretched to WxH` means the window was not 1920x1080. Check that the UI fills the screen and isn't blurry.
-   - Login kept: same data dir (`store: .../.local/share/justin-dr-native/store.json`), Konto shows him logged in.
+   - Login kept: the data dir is `/media/developer/org.justin.dr.native-data` since 0.10.1 (`store: .../store.json`; the app runs as a jailed user that cannot write `$HOME`), Konto shows him logged in.
 2. **Look.** Front page: tile corners round and clean against the background, the focus ring even, text sharp with æøå
    correct. Move Right/Left along a row: the scroll and the lift should look smoother than 0.9. Open a programme: the hero
    fade has no bands, and the Min liste button and icon draw.
@@ -165,7 +166,8 @@ Log: `/tmp/justin-dr-tv.log` (read-only: `tv run 'cat /tmp/justin-dr-tv.log'`). 
    `unknown key: scancode N` line; if it is there, bind it with `keys.conf` `list=N`. Also note any `unknown key` lines for
    keys that did something in 0.9.
 4. **Magic Remote pointer.** Wave it: the pointer shows and hides. Cursor show/hide arrive as keys (`unknown key: scancode 20368/20369`
-   once each, harmless).
+   once each, harmless: SDL3's `WEBOS_CURSOR_SHOW` 368 / `WEBOS_CURSOR_HIDE` 369 plus 20000). The CX's log has
+   `unknown key: scancode 20369 keycode 0x40000171`: that is the hide event, not LIST or GUIDE.
 5. **Video.** Live: DR1 plays full screen, zap with CH±, open the Live preview box (the video window moves into the box:
    `video window x y w h: 1`). On demand: play a title, ▶/⏸, scrub with the thumbnail card, Back to the page. The UI must be
    transparent over the video (a black screen with sound means the surface is opaque: check `TRANSPARENT`/alpha).
@@ -175,6 +177,18 @@ Log: `/tmp/justin-dr-tv.log` (read-only: `tv run 'cat /tmp/justin-dr-tv.log'`). 
 7. **Screensaver.** Leave a page idle (no video) for the screensaver time: the screensaver should come. During playback it must not.
 8. **Pacing.** Scroll quickly through several rows. `frames N, images M (X MB)` lines every 600 frames. Watch for stutter
    while artwork decodes (`image:` errors?).
+
+### What the first session on the CX showed (0.10.x)
+
+Read from the app's log and from Justin's use; everything else in the list above has not been confirmed or reported on:
+
+- Step 1 (start): SDL3 started on the GPU renderer, `sdl3: renderer opengles2, output 1920x1080, vsync true, panel 3840x2160,
+  refresh 120 Hz`; no fallback; the UI is 1920x1080 (no stretch line).
+- Step 5 (video, on demand): a title played (`start: ... ok->picture 1376 ms`) and scrubbing worked: 159 keyframes of 640x360
+  loaded for the preview card, seek and play ok. The series screens (where am I, episodes shelf) worked.
+- Step 3/4 (keys): one unknown key, scancode 20369 (the pointer-hide event above). LIST is still unmeasured.
+- Not reported: steps 2 (look), 6 (hide and return), 7 (screensaver), 8 (pacing), Live video and the Live box, the Min liste
+  button (0.8.1) and the Om page.
 
 Report back: SDL3 or fallback (with the reason), the `sdl3: renderer ...` line, any `unknown key` lines, and anything that looked
 worse than 0.9.

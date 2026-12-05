@@ -1,6 +1,6 @@
 # justin-dr-core
 
-The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL2, in `native/`) and the
+The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL3 with the TV's SDL2 as fallback, in `native/`) and the
 desktop app (`justin-dr`, GPUI, in `desktop/`). Justin's DR is a Rust rewrite of [Bolli DR](https://github.com/aktiwers/bolli-dr)
 by aktiwers, whose TypeScript source (`src/` at the repository root) this core is a port of; see the [root README](../../README.md)
 and [ACKNOWLEDGEMENTS.md](../../ACKNOWLEDGEMENTS.md). GPL-3.0-only. Everything that is not a screen toolkit, a TV service (Luna) or the TV's media server: DR's API, the models
@@ -14,7 +14,9 @@ portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
 
 Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting HLS proxy and its `tiny_http` / `aes` /
 `cbc` dependencies; a host whose player decrypts AES-128 HLS itself (AVPlayer, hlsdemux2) leaves it out with
-`default-features = false`.
+`default-features = false`. `thumbs` (default, both apps) is the scrub preview: it compiles OpenH264 (C++, decoder only) from
+source through `openh264-sys2`, so a C++ compiler is needed. `safe-storage` (the desktop app) seals the login with AES-256-GCM
+under a key from the OS keychain (`api::safe_storage`). `test-util` exposes test helpers.
 
 ## What the host provides (call once, at start)
 
@@ -76,6 +78,8 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 - `misc`: `search_model` (Søg), `keymap` (`Key`, `KeyInput` repeat/OK-hold filter, `from_web_code`; no scancode table:
   map your toolkit's keys to `misc::keymap::Key` yourself), `keyhelp`, `toasts`, `netstate`, `screensaver` (the
   TV-service payload builders are TV-specific but pure).
+- `series` (where am I in a series: the season to open, the Afspil label, badges, the end card's next season), `panel` (the
+  held-OK / info panel's content), `starttiming` (the `start: ... ok->picture N ms` log line).
 - `osk` (on-screen keyboard model), `qr` (QR matrix for the login code), `subtitles` (WebVTT parse, cue lookup;
   drawing is yours), `danish_time` (Europe/Copenhagen clock and formatting), `hls`.
 - `hlsproxy` (feature `hlsproxy`): a local decrypting HLS proxy (`hlsproxy::url_for(master) -> Result<String, String>` starts it on
@@ -92,5 +96,5 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 
 ## Tests
 
-`cargo test -p justin-dr-core` (512 tests, 2 ignored: live-network checks). Feature `test-util` exposes
+`cargo test -p justin-dr-core` (525 unit tests, 22 property tests, 20 snapshot tests; 5 ignored live-network checks). Feature `test-util` exposes
 `api::schedules::tests` (sample channels, a fake `Fetch`) and `api::store::testutil::tempdir` to a host crate's tests.

@@ -60,43 +60,43 @@ PARITY.md has 45 "pending TV test" mentions in 36 bullets; the tags below are th
 
 | Tag | PARITY line | How | Steps |
 |---|---|---|---|
-| `view-stack` | 26 | Log (keys, Back pops, detail/player push) + eyes | `forside-rows`, `se-alle`, `title-first`, `title-path`, `vod-back-hold`, `vod-leave`, `vod-leave-2`, `vod-leave-3`, `vod-leave-4`, `live-back` |
-| `theme` | 27 | Eyes | `forside-rows` |
-| `images` | 28 | Eyes (artwork on tiles within two screens) | `forside-rows` |
-| `menu` | 29 | Eyes; sections switch (page lines for Kategorier, Børn) | `launch`, `live-section`, `categories`, `guide` |
-| `keyhelp` | 33 | Log: `key Guide`, `key List`, Green/Yellow/Red, digits 5/8/9, `key Hold` (needs `TV_SMOKE_HOLD_OK`); eyes for the help screen | `key-guide`, `key-list`, `hold-ok`, `colour-green`, `number-pages`, `search`, `guide`, `indstillinger` |
-| `toasts` | 45 | Hand (network-down, toast looks); Min liste toasts need a login | none |
-| `screensaver` | 51 | Log, soft: `screensaver: registered as` | `launch` |
-| `fresh-start` | 53 | Log: `key Red`, page reloaded | `se-alle`, `live-section`, every group start |
-| `hide-unhide` | 55 | Log, soft (it is a measurement): `sdl event 0x10N`, `app hidden:`, `app shown:`; eyes after the relaunch | `hide-unhide` |
-| `front-page` | 63 | Log: `page /: N rows` | `launch`, `forside-rows` |
-| `grid` | 69 | Log: no `grid ...:` error (success logs nothing) + eyes | `se-alle` |
-| `categories` | 70 | Log: `page /kategorier`, `page /ramasjang`, two key pages (8, 9) + eyes | `categories`, `number-pages` |
-| `series-pages` | 71 | Eyes, if the title found is a series (detail screenshot) | `title-first` |
-| `detail` | 75 | Log: `detail <path>: N episodes` + eyes (when the title opens its page: a series, or the setting says so) | `title-first`, `title-second`, `title-path` |
-| `episodes` | 79 | Eyes, if the title found is a series | `title-first` |
-| `series-nav` | 81 | Eyes, if the title found is a series: Afspil says where the user is (Fortsæt / Afspil afsnit N), checks and the badge on the episodes; in the player Up raises the episodes shelf (by hand) | `title-first` |
-| `vod` | 88 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
-| `aes-proxy` | 91 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
-| `osd` | 92 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
-| `seek` | 94 | Log: `seek`, `pause`, `play` accepted by the media server (scrub, `docs/scrubbing.md`: the presses only move the target, one `seek` + `play` after the 1 s rest; the growing steps of a held key and the preview card are Hand/Eyes: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
-| `player-menu` | 100 | Eyes | `vod-menu-subtitles`, `live-menu` |
-| `subtitles` | 102 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
-| `hold-paused` | 104 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
-| `resume` | 107 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
-| `next-episode` | 109 | Hand (needs the end of an episode) | none |
-| `report-dr` | 111 | Hand (position shows in "Se videre" after leaving) | none |
-| `related` | 113 | Hand (logged in) | none |
-| `live-view` | 119 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
-| `live-player` | 124 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
-| `start-over` | 128 | Hand (login, programme from the guide: Se fra start) | none |
-| `programme-refresh` | 130 | Hand (30 s tick, a programme ending) | none |
-| `guide` | 132 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
-| `search` | 137 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
-| `login` | 145 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
-| `logged-in` | 148 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
-| `min-liste` | 151 | Hand (LIST / 0 change the account) | none |
-| `settings` | 158 | Eyes (nothing is changed) | `indstillinger` |
+| `view-stack` | 44 | Log (keys, Back pops, detail/player push) + eyes | `forside-rows`, `se-alle`, `title-first`, `title-path`, `vod-back-hold`, `vod-leave`, `vod-leave-2`, `vod-leave-3`, `vod-leave-4`, `live-back` |
+| `theme` | 45 | Eyes | `forside-rows` |
+| `images` | 46 | Eyes (artwork on tiles within two screens) | `forside-rows` |
+| `menu` | 47 | Eyes; sections switch (page lines for Kategorier, Børn) | `launch`, `live-section`, `categories`, `guide` |
+| `keyhelp` | 51 | Log: `key Guide`, `key List`, Green/Yellow/Red, digits 5/8/9, `key Hold` (needs `TV_SMOKE_HOLD_OK`); eyes for the help screen | `key-guide`, `key-list`, `hold-ok`, `colour-green`, `number-pages`, `search`, `guide`, `indstillinger` |
+| `toasts` | 63 | Hand (network-down, toast looks); Min liste toasts need a login | none |
+| `screensaver` | 69 | Log, soft: `screensaver: registered as` | `launch` |
+| `fresh-start` | 71 | Log: `key Red`, page reloaded | `se-alle`, `live-section`, every group start |
+| `hide-unhide` | 73 | Log, soft (it is a measurement): `sdl event 0x10N`, `app hidden:`, `app shown:`; eyes after the relaunch | `hide-unhide` |
+| `front-page` | 81 | Log: `page /: N rows` | `launch`, `forside-rows` |
+| `grid` | 87 | Log: no `grid ...:` error (success logs nothing) + eyes | `se-alle` |
+| `categories` | 88 | Log: `page /kategorier`, `page /ramasjang`, two key pages (8, 9) + eyes | `categories`, `number-pages` |
+| `series-pages` | 89 | Eyes, if the title found is a series (detail screenshot) | `title-first` |
+| `detail` | 93 | Log: `detail <path>: N episodes` + eyes (when the title opens its page: a series, or the setting says so) | `title-first`, `title-second`, `title-path` |
+| `episodes` | 97 | Eyes, if the title found is a series | `title-first` |
+| `series-nav` | 99 | Eyes, if the title found is a series: Afspil says where the user is (Fortsæt / Afspil afsnit N), checks and the badge on the episodes; in the player Up raises the episodes shelf (by hand) | `title-first` |
+| `vod` | 106 | Log: `vod <id>: Hls ...`, `load` accepted, `loadCompleted, play` accepted, `picture after`, `start: <title> ok->picture N ms (prepared\|cold, fetch ...)` (each hunt step asserts the line and its label) | `title-first`, `title-second`, `title-path`, `title-quick` |
+| `aes-proxy` | 109 | Log: `hlsproxy:` served the `/encrypted/` title (2xx), never "playing the address directly"; seek through the proxy | `title-first` / `title-second` / `title-path` (whichever is encrypted), `title-second-seek` |
+| `osd` | 110 | Eyes (hide after 5 s, Up shows text) | `vod-osd`, `vod-seek` |
+| `seek` | 112 | Log: `seek`, `pause`, `play` accepted by the media server (scrub, `docs/scrubbing.md`: the presses only move the target, one `seek` + `play` after the 1 s rest; the growing steps of a held key and the preview card are Hand/Eyes: SSAP keys are 700 ms apart) | `vod-seek`, `vod-pause-key`, `vod-play-key`, `vod-ok-toggle`, `title-second-seek` |
+| `player-menu` | 119 | Eyes | `vod-menu-subtitles`, `live-menu` |
+| `subtitles` | 121 | Eyes (cue look and timing; the title needs subtitles) | `vod-menu-subtitles` |
+| `hold-paused` | 123 | Log: Back sends `pause`, Afspil again logs `continues at N ms without loading` and no new `load` | `vod-back-hold` |
+| `resume` | 126 | Hand (play over 30 s, leave, come back: "Fortsætter fra ..."); `vod-back-hold` covers the held case only | none |
+| `next-episode` | 128 | Hand (needs the end of an episode) | none |
+| `report-dr` | 130 | Hand (position shows in "Se videre" after leaving) | none |
+| `related` | 132 | Hand (logged in) | none |
+| `live-view` | 138 | Log: `zap:`, load/`loadCompleted`/`picture after`, `video window 1056 120 780 440: true`; eyes for list/shelf | `live-section` |
+| `live-player` | 143 | Log: `zap:` per CH+/CH-/digit, `zap DRn: N ms`, `start: DRn ok->picture N ms (...)`, pause `pause` accepted, play reloads at the live edge + eyes | `live-player`, `live-zap`, `live-digits`, `live-pause-play`, `live-menu`, `live-back` |
+| `start-over` | 147 | Hand (login, programme from the guide: Se fra start) | none |
+| `programme-refresh` | 149 | Hand (30 s tick, a programme ending) | none |
+| `guide` | 151 | Eyes (grid, now line, preview box, blue panel); soft `video window 1212 120 624 351: true` | `guide` |
+| `search` | 156 | Eyes (keyboard, results); log: no `search "..."` error | `search` |
+| `login` | 164 | Eyes + phone (code, QR, countdown) | `konto`, `colour-green` |
+| `logged-in` | 167 | Hand (profile, Mit indhold, Min liste, Se videre, Log ud); soft `page /mit-indhold` when logged in | `konto`, `colour-green` |
+| `min-liste` | 170 | Hand (LIST / 0 change the account) | none |
+| `settings` | 178 | Eyes (nothing is changed) | `indstillinger` |
 
 **One-press play and the title hunt (0.7.2, 0.7.4).** Since 0.7.2 OK on a single title (episode, film) or on anything in Se
 videre starts it at once; a series still opens its detail page first, and so does every title when Indstillinger › OK på et afsnit

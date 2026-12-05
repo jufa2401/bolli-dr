@@ -3,7 +3,10 @@
 Since 0.10 the app runs on SDL3 (LG's SDL2 is the fallback): its key and window events are translated to the SDL2 numbers
 below, see `docs/sdl3.md`.
 
-No TV was touched. Everything below is from published sources; each claim a TV test must still confirm has a log line.
+No TV was touched for this research. Everything below is from published sources; each claim a TV test must still confirm has a
+log line. First results from the CX (0.10.x, SDL3): the app started on SDL3 and keys work; the one unknown key logged was
+scancode 20369 (SDL3's `WEBOS_CURSOR_HIDE`, the Magic Remote pointer hiding, left unmapped: it is not LIST or GUIDE); LIST's
+scancode is still unmeasured and the hide/unhide events have not been read from a log yet.
 
 ## Hidden, shown, relaunched
 

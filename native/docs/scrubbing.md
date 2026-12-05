@@ -54,8 +54,9 @@ and show no picture; DR's Akamai titles encrypt each entry on its own, so only a
 
 Measured on the mini (M1, `core/tests/thumbs_live.rs`, real DR titles): decode of a 640x360 keyframe to RGBA 1.8 ms
 median; fetch + decode 10-15 ms (clear), 40-70 ms (encrypted, the key is fetched once). The TV's cores (32-bit ARM,
-NEON on) are expected to take 10-20x the M1's decode time: ~20-40 ms, well under the 100 ms budget, not measured on the
-TV. The decoder adds ~600 KB to the TV binary (3.5 → 4.1 MB: OpenH264's decoder and common code plus the C++ runtime
+NEON on) are expected to take 10-20x the M1's decode time: ~20-40 ms, well under the 100 ms budget. **On the CX (0.10.x)** the
+preview works: the log shows the I-frame playlist's 159 keyframes of 640x360 loaded for a title, and seek and play ok. The decode
+time per keyframe on the TV's CPU has still not been read from a log. The decoder adds ~600 KB to the TV binary (3.5 → 4.1 MB: OpenH264's decoder and common code plus the C++ runtime
 zig links statically).
 
 ## Options turned down

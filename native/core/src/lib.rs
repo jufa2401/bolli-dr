@@ -1,6 +1,6 @@
 //! The core of Justin's DR: everything that is not a screen toolkit, a TV service or a media pipeline. DR's API (ports of
 //! `src/dr/api/*.ts`), the models behind the screens (live, guide, search, settings, playback state, key routing),
-//! the HLS proxy, the JSON store and the clock in Danish time. Shared by the webOS TV app (`justin-dr-tv`, SDL2) and
+//! the HLS proxy, the JSON store and the clock in Danish time. Shared by the webOS TV app (`justin-dr-tv`, SDL3) and
 //! the desktop app. See `README.md` for what to call and from which thread.
 //!
 //! Nothing in here loads SDL, talks to Luna or the TV's media server. What the host provides: a data directory

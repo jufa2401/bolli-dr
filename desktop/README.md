@@ -146,5 +146,11 @@ what is under the window there (macOS has a black view under the whole window).
     16-512 and `justin-dr.desktop` from `packaging/linux/` with `StartupWMClass=org.justin.dr.desktop` (the Wayland
     app_id); the AppImage takes GStreamer's plugins along with linuxdeploy's gstreamer plugin.
   - `scripts/make-icons.sh` redraws `icons/` (AppIcon.icns, PNGs) from `scripts/make-icon.swift`.
-- `justin-dr-core` is used with `default-features = false`: its decrypting HLS proxy (feature `hlsproxy`, on for the TV)
-  is not in desktop builds.
+- `justin-dr-core` is used with `default-features = false` plus `safe-storage` and `thumbs`: its decrypting HLS proxy (feature
+  `hlsproxy`, on for the TV) is not in desktop builds; the scrub preview's OpenH264 (C++, built from source, so the build host
+  needs a C++ compiler) and the Safe Storage sealing are.
+- **Licences and source:** `bundle.sh` runs `bun scripts/licenses.ts desktop --check` (in `native/`; it fails when
+  `../THIRD-PARTY-NOTICES-desktop.txt` no longer matches `Cargo.lock`: regenerate it with `--write`), and the bundle's
+  `Contents/Resources` holds `LICENSE` (GPL-3.0), `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt` (where the corresponding source is,
+  at which commit; `target/SOURCE.txt` is written by `bundle.sh` and listed in `[package.metadata.packager] resources`).
+  `remote-build.sh` passes the commit as `JDR_COMMIT`, which the Om page shows.

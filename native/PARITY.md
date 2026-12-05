@@ -1,8 +1,8 @@
 # Justin's DR TV app: road to feature parity with Bolli DR's web app
 
 The web app (`src/`, ~11.9k lines TypeScript, runs in WebAppMgr/Chrome 68) is the spec. The native app
-(`native/`, Rust, armv7 glibc 2.28, SDL2 from the TV) must do everything it does. Tick items off here as they
-land on the TV, with the commit that did it.
+(`native/`, Rust, armv7 glibc 2.28, webosbrew's SDL3 linked in, the TV's SDL2 as fallback) must do everything it does.
+Tick items off here as they land on the TV, with the commit that did it.
 
 ## Architecture (decided)
 
@@ -10,13 +10,31 @@ land on the TV, with the commit that did it.
   video window (`src/media.rs`, `src/luna.rs`). The Luna client must register as `com.webos.media.client.*`
   (the role file refuses anonymous callers). Do NOT `play` before `loadCompleted`. The NDL frame-feeding fallback
   (`player.rs`, `ndl.rs`, `ts.rs`, `aac.rs`, `symphonia`) is removed (it showed B-frame video choppily in low-delay mode).
-- **UI:** SDL2 renderer, transparent where video shows; text via SDL2_ttf with LG's fonts
-  (`/usr/share/fonts/LG_Smart_UI-{Regular,SemiBold}.ttf`); images via the TV's SDL2_image (dlopen, like SDL2).
-  All libraries are dlopened at run time (`src/sdl.rs`); nothing is linked.
+- **UI:** since 0.10.0 webosbrew's SDL3 for webOS, linked statically (`vendor/sdl3`, downloaded by `build.rs`; `docs/sdl3.md`):
+  GPU renderer, transparent where video shows; text drawn by fontdue on LG's fonts
+  (`/usr/share/fonts/LG_Smart_UI-{Regular,SemiBold}.ttf`); WebP through the TV's libwebp (dlopen), JPEG/PNG by Rust decoders.
+  If SDL3 does not start, the TV's own SDL2, SDL2_ttf and SDL2_image are dlopened instead (the 0.9 drawing; `src/sdl/`).
 - **Data:** DR's API (`https://production-cdn.dr-massive.com/api`, `device=web_browser&lang=da`), port of
   `src/dr/api/*.ts`. HTTP via `src/net.rs` (rustls). Persistent state: a JSON file in the app's data dir
   (the web app's versioned localStorage keys).
 - 1920x1080 logical canvas.
+
+## What has run on the TV
+
+The "pending TV test" tags below date from phases built without TV access (0.4.0 to 0.10.0). Justin has since used the
+app on the CX (0.10.x); only what that evidence shows is marked verified, everything else keeps its tag until a recorded
+test (`docs/tv-test.md`) confirms it:
+
+- **Verified (0.10.x, Justin's use and the app's log):** the SDL3 build starts on the GPU renderer (`sdl3: renderer opengles2,
+  output 1920x1080, vsync true, panel 3840x2160, refresh 120 Hz`); a title starts and plays through the media server
+  (`start: ... ok->picture 1376 ms`; on-demand playback needs the login, so the login on a real DR account worked too); the series features (where am I, badges, episodes shelf, next episode); scrubbing with
+  the preview card (log: 159 keyframes of 640x360 loaded, seek and play ok).
+- **Not confirmed yet:** the Min liste button and Markér som set (0.8.1), the Om page and its commit line (0.10.2), the
+  decode time of one keyframe on the TV's CPU (not in the log lines read), LIST and GUIDE on the real remote (below).
+- **Unknown key seen on the CX with SDL3:** `unknown key: scancode 20369 keycode 0x40000171`. That is SDL3's scancode 369,
+  `SDL_SCANCODE_WEBOS_CURSOR_HIDE` (the Magic Remote pointer hiding, delivered as a key: SDL-webOS `SDL_scancode.h`), so it is
+  not LIST or GUIDE. It is left unmapped on purpose (harmless); 20368 is the matching show event. LIST's scancode is still
+  unmeasured.
 
 ## Checklist
 
@@ -84,7 +102,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   that episode with a badge (Fortsæt / Næste), finished episodes get a check, the meta line counts them ("3 set"). Player: the
   line over the title says "Borgen  ·  Sæson 3  ·  Afsnit 4 af 10", Up with the bar showing raises the season's episodes shelf
   (`views/shelf.rs`: Spiller nu, season tabs, OK plays; also the menu's "Alle afsnit"), the end card says "Næste sæson: afsnit 1"
-  when it rolls over. Host-tested only; pending TV test
+  when it rolls over. Host-tested; used on the TV in 0.10.x (see "What has run on the TV"); the smoke run's recorded check is still a pending TV test
 - [x] VOD playback via media server: `/videos?` → `choose` → DRM check of the master (`check_hls`) → `Cmd::PlayVod`, next stream
   (HLS, MP4, archive) on a media error, "Denne titel kan kun ses i DR's egen app." for DRM (03cfd65; pending TV test — whether the
   media server plays DR's fMP4 master with its separate audio is the big unknown, see `docs/vod.md` "Unverified")
@@ -96,7 +114,8 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   I-frame playlist decoded with OpenH264, AES-128 titles too; `core/src/thumbs.rs`, `views/scrub.rs`), ONE seek when the presses
   rest 1 s or on OK/▶ and then it plays (also from pause), ⏸ seeks and stays paused, Back undoes; OK pause/play otherwise; the
   position between the media server's reports is carried on by the clock. Host-tested (decoder on real DR keyframes on the
-  mini); pending TV test (decode time on the TV's CPU, the media server's seek while paused then Resume)
+  mini); worked on the TV in 0.10.x (159 keyframes of 640x360 loaded, seek and play ok); still a pending TV test: the decode
+  time on the TV's CPU, the media server's seek while paused then Resume
 - [x] Player menu: Undertekster, Tilgængelighed (where DR has versions), Start forfra, Næste afsnit, Gå til programsiden
   (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
 - [x] Subtitles (WebVTT) on the overlay: `SubtitleTrack::text_at_ms`, each line on a dark box, raised above the bar while it shows
@@ -151,8 +170,9 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 - [x] Min liste: a plus/check "Min liste" button next to Afspil on the detail page (0.8.1, below), and LIST on a tile (detail, page, grid), 0 twice on a
   "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
   LIST's SDL scancode is unmeasured (candidate 1056 in the table, see Core; `keys.conf` binds the real one)
-- [x] Persistence at start: `session::init()` opens the store (`$JUSTIN_DR_DATA_DIR` / `$HOME/.local/share/justin-dr-native`; TV persistence
-  across restart and reboot unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
+- [x] Persistence at start: `session::init()` opens the store (`$JUSTIN_DR_DATA_DIR`, else `/media/developer/org.justin.dr.native-data` on the TV,
+  `src/datadir.rs`; the app runs as a jailed user that cannot write `$HOME`, so until 0.10.1 the data was in `/tmp` and lost at a
+  reboot; persistence across a TV reboot of the new dir is unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
 ### Settings (`views/settings.ts`)
 - [x] Indstillinger section (`views/settings.rs`): Live-siden, Fjernbetjening (incl. "Vis fjernbetjeningen": opens the key help),
@@ -178,13 +198,14 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 
 ## Remaining gaps (what the web app does that the native app does not, yet)
 
-Everything ticked above is built and unit-tested on the host (537 tests, 3 more run against DR with `--ignored`) and cross-builds for armv7; none of it has run on the TV
-since 0.5.1 (no TV access while building). The `jf/native-gaps` branch closed the parity gaps of 0.6.0 (all "built, pending TV test"):
+Everything ticked above is built and unit-tested on the host (741 tests in `cargo test --release --workspace`, 5 more run against DR with
+`--ignored`) and cross-builds for armv7. The TV last ran it in 0.10.x (see "What has run on the TV": what that confirmed is marked,
+the rest of the tags stand). The `jf/native-gaps` branch closed the parity gaps of 0.6.0 (all "built, pending TV test"):
 hide/unhide + relaunch, Kategorier/Børn, saved Forside, prefetch, held OK + info panel, hold-paused-60s, live stall watch + zap
 timing, network-back retry, LIST/GUIDE key table. What is left:
 
-- **Needs a TV to settle** (each has a log line to read): the SDL scancodes of LIST and GUIDE (`unknown key:` lines; the table's
-  458 / 1056 are guesses; bind the real ones in `keys.conf`), whether LG's SDL sends `SDL_APP_*` events when the app is hidden (`sdl event
+- **Needs a TV to settle** (each has a log line to read): the SDL scancode of LIST (`unknown key:` lines; the table's 1056 is a
+  guess; bind the real one in `keys.conf`; GUIDE arrives as SDL3's WEBOS_GUIDE, mapped to 458 by `sdl/events3.rs`, not yet pressed in a log read here), whether LG's SDL sends `SDL_APP_*` events when the app is hidden (`sdl event
   0x103..` and `app hidden/shown` lines; the webOS 4 Home ribbon does not background an app at all) and whether window-event sub-events sit
   at byte 12 on LG's layout, whether the media server reports `currentTime` for live (else the stall watch stays silent) and keeps a paused
   title loaded for a minute (`vod ...: continues at ... ms without loading` or `the held title is gone`), the auto-repeat of a held OK
@@ -193,10 +214,10 @@ timing, network-back retry, LIST/GUIDE key table. What is left:
   place names when it shows the guide, the focused channel kept when Live-siden rebuilds the Live section, a relaunch's launch
   parameters (only a hook on a pointer slot of LG's SDL reads them; absent on webOS 4-6), freshened rows of the kept Forside go in at
   once (the web app waits until they are out of sight).
-- **Unverified on the TV**: the exported video window into the Live box, DR's fMP4 / AES-128 via the proxy on the media server, the
-  connection-manager and screensaver Luna calls under this app's bus name, persistence of the store across restart / reboot, the
-  login on a real DR account, WebP artwork.
-- **Warnings left**: `sdl.rs` (`get_ticks`, `get_renderer_output_size`).
+- **Unverified on the TV** (nothing in the logs read says otherwise): the exported video window into the Live box, DR's AES-128 titles
+  via the proxy on the media server (the scrub log shows a title playing and seeking, not which kind), the connection-manager and
+  screensaver Luna calls under this app's bus name, persistence of the store across a reboot, WebP artwork, Min liste, Markér som set, Om.
+- **Warnings left**: `misc/sdlkeys.rs` `is_candidate` is unused (dead-code warning).
 
 ## UI API (how a phase plugs in a screen)
 

@@ -30,13 +30,17 @@ app's, stored as `justindr.v1.<key>` in one JSON file, written atomically (temp 
 `theme`, `live`, `forside`). Every `save` rewrites the whole file: keep large caches (`live`, page keeps) to
 save-on-change.
 
-Data dir (`store::data_dir()`): `$JUSTIN_DR_DATA_DIR`, else `$HOME/.local/share/justin-dr-native`, else the temp dir.
-The app was Bolli DR (`org.bolli.dr.native`) before: when that dir has no `store.json` and
-`$HOME/.local/share/bolli-dr-native/store.json` exists, everything there is copied over (old dir left in place;
-`src/datadir.rs`, `store::adopt_legacy_dir`), and the store's `bolli.v1.*` keys are renamed `justindr.v1.*` when it
-opens. The TV's login is plain JSON in that file, so it comes along: no new login after the rename.
-**TODO(TV), unverified:** that `$HOME` (root's `/home/root`) is writable and persists across app restart and TV
-reboot; if not, `/media/developer/org.justin.dr.native-data` is the alternative. Do not use the app's install dir.
+Data dir (TV, `src/datadir.rs`): `$JUSTIN_DR_DATA_DIR`, else `/media/developer/org.justin.dr.native-data` (the TV's persistent
+partition, where other homebrew apps keep their `<appid>-data`), else `$HOME/.local/share/justin-dr-native`, else the temp
+dir. The TV app runs as a jailed user (uid 6069) that cannot write `$HOME` (`/home/root` is not its home), so before 0.10.1
+everything landed in `/tmp` (a tmpfs) and the login and resume positions were lost at every reboot. Core takes the directory
+as an argument (`session::init`); the desktop app uses `dirs::data_dir()/org.justin.dr.desktop`.
+The app was Bolli DR (`org.bolli.dr.native`) before: when the new dir has no `store.json`, the first of `/tmp/justin-dr-native`,
+`$HOME/.local/share/justin-dr-native` and `$HOME/.local/share/bolli-dr-native` that has one is copied over (old dirs left in
+place; `store::adopt_legacy_dir`), and the store's `bolli.v1.*` keys are renamed `justindr.v1.*` when it opens. The TV's login is
+plain JSON in that file, so it comes along: no new login after the rename.
+**Unverified on the TV:** that `/media/developer/org.justin.dr.native-data` persists across a TV reboot (it is the partition
+other apps rely on; the move is from 0.10.1). Do not use the app's install dir.
 
 ## auth.rs (login, DR device flow)
 Login page flow (see views/account.ts; texts in `auth::text`):

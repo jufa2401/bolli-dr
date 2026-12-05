@@ -1,5 +1,5 @@
 //! Drawing on the SDL renderer: filled and rounded rectangles, focus rings, gradients, images and text (LG's fonts
-//! through SDL2_ttf, each string kept as a texture while it is drawn). Everything is in 1920x1080 screen pixels.
+//! through fontdue on SDL3, SDL2_ttf on the SDL2 fallback, each string kept as a texture while it is drawn). Everything is in 1920x1080 screen pixels.
 //! Rounded shapes come from small generated textures (a circle, its inverse and rings, per radius), drawn as four
 //! corners plus plain rectangles, so nothing is stretched. Where the backend has GPU geometry (SDL3: `Sdl::geometry`)
 //! they are antialiased triangle meshes instead (`mesh.rs`), gradients are vertex colours, and the `_f` calls draw at

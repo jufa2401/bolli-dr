@@ -10,6 +10,10 @@ mpv-owned window) were dropped before they were prototyped, so there are no numb
 | macOS | AVFoundation: `AVPlayer` + `AVPlayerLayer` (objc2-av-foundation 0.3.2) — `src/player/avf.rs` | an `NSView` hosting the `AVPlayerLayer`, added to the window's `contentView` **below** GPUI's view |
 | Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
 
+The scrub preview's keyframes are the one place where the app decodes video itself: DR's I-frame playlist entries are decoded
+by OpenH264 in `justin-dr-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
+OS player (`native/docs/scrubbing.md`).
+
 ## The overlay: video under a transparent GPUI window
 
 GPUI opens the window with `WindowBackgroundAppearance::Transparent`: its Metal/Vulkan surface has alpha, and the

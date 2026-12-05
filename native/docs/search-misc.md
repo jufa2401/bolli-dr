@@ -4,7 +4,8 @@ Pure Rust ports of the web app's search, on-screen keyboard, key routing/help, s
 logic. No SDL, no globals, no clocks inside: every state machine takes `now_ms: u64` (any monotonic ms clock, e.g.
 `Instant` since start) and returns what the UI should do. All tests are host-only (`cargo test --release`).
 
-Declared in `main.rs`: `mod api; mod misc; mod osk;` (all `#[allow(dead_code)]` until the UI uses them).
+They live in the shared core (`core/src/misc/`, `core/src/osk.rs`, `core/src/api/search.rs`); `src/misc/` in the TV app holds only
+its key table (`sdlkeys.rs`).
 
 ## Threading
 

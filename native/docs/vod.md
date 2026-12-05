@@ -3,8 +3,9 @@
 Modules for the UI phase to plug the detail/player views into. Everything here is host-tested
 (`cargo test --release` in `native/`, no network) and cross-builds for armv7. The web app's TypeScript is the spec.
 
-**Not verified on the TV:** the media server's behaviour for DR's on-demand streams (fMP4 HLS master with a
-separate audio group, start position, `sourceInfo` duration unit) was not tested; see "Unverified" below.
+**On the TV:** on-demand titles have since played on the CX (0.10.x log: `start: ... ok->picture 1376 ms`, and scrubbing's seek and
+play ok), so the media-server path works for at least one title. Which of the individual points under "Unverified" below
+(the separate audio group, the `sourceInfo` unit, AES-128 titles through the proxy) the log confirmed is not recorded.
 
 ## Threading
 
@@ -170,7 +171,7 @@ got there first). Log: `prefetch: preparing the start of <title>`.
 
 ## Unverified on the TV (media server)
 
-No real VOD run happened on the TV (stopped by the user). A media-server load needs a persistent client with the
+When this section was written no real VOD run had happened on the TV (since then one has, see the top of this file). A media-server load needs a persistent client with the
 app's exported window; luna-send attempts (windowless, and into the running live app's window while its own
 pipeline was loaded) all ended in error 104 "Failed To Load", even for a live stream, so they say nothing about
 VOD. The `currentTime` shape was confirmed from the running live app's subscription; the rest is inferred from the

@@ -2,8 +2,8 @@
 
 Pure Rust, no drawing, no clock, no network inside the models. Ports of `src/dr/api/dr.ts`,
 `src/dr/views/live.ts`, `src/dr/views/guide.ts`, `src/dr/player/live-player.ts` and the live parts of
-`src/dr/main.ts`. Declared in `main.rs` as `mod api; mod danish_time; mod live;` (all `#[allow(dead_code)]`
-until the UI uses them). 122 host tests (`cargo test --release`), all on synthetic fixtures.
+`src/dr/main.ts`. They live in the shared core (`core/src/{api,danish_time,live}`, crate `justin-dr-core`) and the TV's views
+(`src/views/`) and the desktop app's screens use them. Host tests (`cargo test --release --workspace`) on synthetic fixtures.
 
 Units: times are `i64` ms since the epoch. Sizes in `guide.rs` / `nav.rs` are the web app's 1280x720 layout units;
 `api::schedules::px(n)` / `LAYOUT_SCALE` (1.5) convert to the 1920x1080 canvas. Every time-dependent call takes
