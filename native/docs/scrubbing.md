@@ -44,7 +44,9 @@ the init section's SPS/PPS in front (`fmp4`) and decodes it with OpenH264 to RGB
 `thumbs::Preview` runs the work on the `jobs` workers, never the UI thread: loading starts at the first press (master,
 I-frame playlist, init section), one keyframe is fetched at a time and always the newest wish (a held key never queues
 work), and when the wish shows, the next two in the scrub's direction are fetched ahead. Eight decoded frames stay cached
-(0.9 MB each). A title with no I-frame playlist, a DRM key method or no init section scrubs without the picture.
+(0.9 MB each). A title with no I-frame playlist, a DRM key method or no init section scrubs without the picture. A load
+or keyframe that failed (a network blip) is tried again after 2 s and 5 s (`thumbs::TRIES`, 3 in all) before the title
+goes without it.
 
 Measured on the mini (M1, `core/tests/thumbs_live.rs`, real DR titles): decode of a 640x360 keyframe to RGBA 1.8 ms
 median; fetch + decode 10-15 ms (clear), 40-70 ms (encrypted, the key is fetched once). The TV's cores (32-bit ARM,

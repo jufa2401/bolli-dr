@@ -9,14 +9,16 @@
 //! least `MIN_WIDTH` wide, its init section: three small requests). One keyframe is fetched at a time, always the
 //! newest wish, so a held key never queues work; when the wish is shown the next ones in the scrub's direction are
 //! fetched ahead. The last `CACHE_FRAMES` decoded frames are kept (0.9 MB each at 640x360). A title without
-//! I-frame playlists (or with DRM on them) scrubs without a picture: `state()` says `Absent`.
+//! I-frame playlists (or with DRM on them) scrubs without a picture: `state()` says `Absent`. A load or keyframe that
+//! failed (a network blip) is tried again after `RETRY_S` (`TRIES` in all) before it is given up for the title.
 
 use crate::fmp4::{self, AvcConfig};
 use crate::iframes::{self, IFrameIndex};
 use crate::jobs::{Jobs, Pending};
 use crate::net::Net;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// The narrowest I-frame playlist wanted (DR's smallest is 640x360)
 pub const MIN_WIDTH: u32 = 320;
@@ -24,6 +26,10 @@ pub const MIN_WIDTH: u32 = 320;
 pub const CACHE_FRAMES: usize = 8;
 /// Frames fetched ahead of the target, in the scrub's direction
 pub const AHEAD: usize = 2;
+/// The waits (s) before a failed load or keyframe is tried again
+const RETRY_S: [u64; 2] = [2, 5];
+/// Tries in all before a load or keyframe is given up for the title
+pub const TRIES: u32 = RETRY_S.len() as u32 + 1;
 const MAX_FRAME_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_INIT_BYTES: u64 = 256 * 1024;
 
@@ -222,6 +228,32 @@ pub enum State {
     Ready,
 }
 
+/// Something that failed: how often, and when it may be tried again (None: given up)
+#[derive(Debug, Clone, Copy)]
+struct Failed {
+    tries: u32,
+    due: Option<Instant>,
+}
+
+impl Failed {
+    /// One more failure at `now`; when a retry is due, the host is woken then (its loop may sleep while idle)
+    fn again(old: Option<Failed>, now: Instant) -> Failed {
+        let tries = old.map_or(0, |f| f.tries) + 1;
+        let wait = RETRY_S.get(tries as usize - 1).map(|&s| Duration::from_secs(s));
+        if let Some(wait) = wait {
+            std::thread::spawn(move || {
+                std::thread::sleep(wait);
+                crate::jobs::wake();
+            });
+        }
+        Failed { tries, due: wait.map(|w| now + w) }
+    }
+
+    fn waiting(&self, now: Instant) -> bool {
+        self.due.is_none_or(|d| now < d)
+    }
+}
+
 /// The preview of one player (UI thread)
 #[derive(Default)]
 pub struct Preview {
@@ -237,7 +269,9 @@ pub struct Preview {
     /// Newest last
     frames: VecDeque<Arc<Frame>>,
     shown: Option<Arc<Frame>>,
-    failed: HashSet<usize>,
+    /// The load that failed (tried again when due)
+    load_failed: Option<Failed>,
+    failed: HashMap<usize, Failed>,
 }
 
 impl Preview {
@@ -269,13 +303,14 @@ impl Preview {
 
     /// The scrub target moved (seconds) and where the next presses would go
     pub fn want(&mut self, jobs: &Jobs, seconds: f64, ahead: &[f64]) {
-        if self.absent {
+        self.want_at(jobs, seconds, ahead, Instant::now());
+    }
+
+    fn want_at(&mut self, jobs: &Jobs, seconds: f64, ahead: &[f64], now: Instant) {
+        if self.absent || self.master.is_none() {
             return;
         }
-        if self.source.is_none() && self.load.is_none() {
-            let Some(url) = self.master.clone() else { return };
-            self.load = Some(jobs.run(move |net| load(net, &url, MIN_WIDTH)));
-        }
+        self.start_load(jobs, now);
         self.wish = Some((seconds, ahead.to_vec()));
         let at = |s: f64| self.source.as_ref().and_then(|src| src.index.at(s));
         self.want = at(seconds);
@@ -286,7 +321,16 @@ impl Preview {
                 self.shown = Some(f);
             }
         }
-        self.kick(jobs);
+        self.kick(jobs, now);
+    }
+
+    /// Loads the index when there is none and none is on its way, unless a failed load waits for its retry
+    fn start_load(&mut self, jobs: &Jobs, now: Instant) {
+        if self.source.is_some() || self.load.is_some() || self.load_failed.is_some_and(|f| f.waiting(now)) {
+            return;
+        }
+        let Some(url) = self.master.clone() else { return };
+        self.load = Some(jobs.run(move |net| load(net, &url, MIN_WIDTH)));
     }
 
     /// The scrub ended: nothing more is fetched (the cache stays for the next scrub)
@@ -304,21 +348,32 @@ impl Preview {
 
     /// Every frame: collects finished work and starts the next. True when the frame to show changed.
     pub fn update(&mut self, jobs: &Jobs) -> bool {
+        self.update_at(jobs, Instant::now())
+    }
+
+    fn update_at(&mut self, jobs: &Jobs, now: Instant) -> bool {
         let mut changed = false;
+        // A failed load whose retry is due, while a wish waits for it
+        if self.wish.is_some() && !self.absent {
+            self.start_load(jobs, now);
+        }
         if let Some(r) = self.load.as_mut().and_then(|p| p.poll()) {
             self.load = None;
             match r {
                 Ok(Some(src)) => {
                     self.source = Some(Arc::new(src));
+                    self.load_failed = None;
                     // The wish made while loading, now that the index is known
                     if let Some((s, ahead)) = self.wish.clone() {
-                        self.want(jobs, s, &ahead);
+                        self.want_at(jobs, s, &ahead, now);
                     }
                 }
                 Ok(None) => self.absent = true,
                 Err(e) => {
-                    crate::log(&format!("thumbs: {e}"));
-                    self.absent = true;
+                    let f = Failed::again(self.load_failed, now);
+                    crate::log(&format!("thumbs: {e} (try {} of {TRIES})", f.tries));
+                    self.absent = f.due.is_none();
+                    self.load_failed = Some(f);
                 }
             }
             changed = true;
@@ -344,13 +399,15 @@ impl Preview {
                         }
                     }
                     Err(e) => {
-                        crate::log(&format!("thumbs: keyframe {i}: {e}"));
-                        self.failed.insert(i);
+                        let f = Failed::again(self.failed.get(&i).copied(), now);
+                        crate::log(&format!("thumbs: keyframe {i}: {e} (try {} of {TRIES})", f.tries));
+                        self.failed.insert(i, f);
                     }
                 }
-                self.kick(jobs);
             }
         }
+        // The next fetch (also a failed keyframe whose retry is now due)
+        self.kick(jobs, now);
         changed
     }
 
@@ -362,12 +419,12 @@ impl Preview {
     }
 
     /// One fetch at a time: the wish first, then the ones ahead
-    fn kick(&mut self, jobs: &Jobs) {
+    fn kick(&mut self, jobs: &Jobs, now: Instant) {
         if self.busy.is_some() {
             return;
         }
         let Some(src) = self.source.clone() else { return };
-        let have = |i: usize| self.frames.iter().any(|f| f.index == i) || self.failed.contains(&i);
+        let have = |i: usize| self.frames.iter().any(|f| f.index == i) || self.failed.get(&i).is_some_and(|f| f.waiting(now));
         let next = self.want.into_iter().chain(self.ahead.iter().copied()).find(|&i| !have(i));
         if let Some(i) = next {
             self.busy = Some((i, jobs.run(move |net| fetch(net, &src, i))));
@@ -463,5 +520,65 @@ mod tests {
         assert!(p.busy.is_none());
         p.stop();
         assert!(p.frame().is_none() && p.want.is_none());
+    }
+
+    #[test]
+    fn a_failed_load_does_not_turn_previews_off() {
+        // No workers: every job is lost at once, like a network failure
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut p = Preview::new();
+        p.open("https://example.invalid/master.m3u8");
+        p.want(&jobs, 10.0, &[]);
+        p.update(&jobs);
+        assert_eq!(p.state(), State::Loading, "a failure is tried again, not taken as no preview");
+    }
+
+    #[test]
+    fn failed_loads_and_keyframes_are_tried_again_with_backoff() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let t0 = Instant::now();
+        let s = Duration::from_secs;
+        let mut p = Preview::new();
+        p.open("https://example.invalid/master.m3u8");
+        p.want_at(&jobs, 10.0, &[], t0);
+        p.update_at(&jobs, t0);
+        assert!(p.load.is_none() && p.state() == State::Loading);
+        // Not before 2 s
+        p.want_at(&jobs, 20.0, &[], t0 + s(1));
+        p.update_at(&jobs, t0 + s(1));
+        assert!(p.load.is_none());
+        // Second try at 2 s (from the frame update, without a new wish), fails; the third after 5 more
+        assert!(p.update_at(&jobs, t0 + s(2)));
+        assert_eq!(p.state(), State::Loading);
+        p.update_at(&jobs, t0 + s(6));
+        assert!(p.load.is_none() && p.state() == State::Loading);
+        p.update_at(&jobs, t0 + s(7));
+        assert_eq!(p.state(), State::Absent, "given up after {TRIES} tries");
+        p.want_at(&jobs, 30.0, &[], t0 + s(60));
+        assert!(p.load.is_none());
+
+        // A keyframe that failed is fetched again once due, and given up after the same tries
+        let mut p = Preview::new();
+        let index = iframes::parse_index(include_str!("../tests/fixtures/iframes_clear.m3u8"), "https://x/i.m3u8").unwrap();
+        let avc = AvcConfig { nal_len: 4, sps: vec![vec![0x67]], pps: vec![vec![0x68]] };
+        p.master = Some("https://x/m.m3u8".into());
+        p.source = Some(Arc::new(Source { index, avc, keys: Mutex::new(HashMap::new()) }));
+        p.want_at(&jobs, 35.0, &[], t0);
+        assert_eq!(p.busy.as_ref().map(|b| b.0), Some(3));
+        p.update_at(&jobs, t0);
+        assert!(p.busy.is_none(), "failed, waiting");
+        p.update_at(&jobs, t0 + s(1));
+        assert!(p.busy.is_none());
+        p.update_at(&jobs, t0 + s(2));
+        assert_eq!(p.busy.as_ref().map(|b| b.0), Some(3), "tried again");
+        p.update_at(&jobs, t0 + s(2));
+        p.update_at(&jobs, t0 + s(7));
+        assert_eq!(p.busy.as_ref().map(|b| b.0), Some(3), "third try");
+        p.update_at(&jobs, t0 + s(7));
+        p.update_at(&jobs, t0 + s(100));
+        assert!(p.busy.is_none(), "given up");
+        // Another title starts over
+        p.open("https://x/other.m3u8");
+        assert!(p.failed.is_empty() && p.load_failed.is_none());
     }
 }
