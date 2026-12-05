@@ -295,6 +295,44 @@ pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, 
     if item.progress > 0.0 {
         frame = frame.child(div().absolute().left(px(10.0)).right(px(10.0)).bottom(px(8.0)).child(bar(item.progress, px(w - 20.0), px(4.0))));
     }
+    if item.seen {
+        // Finished: a check on a dark disc, top right
+        frame = frame.child(
+            div()
+                .absolute()
+                .top(px(8.0))
+                .right(px(8.0))
+                .size(px(26.0))
+                .rounded(px(13.0))
+                .bg(theme::black(0.72))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(15.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme::white(1.0))
+                .child("✓"),
+        );
+    }
+    if !item.badge.is_empty() {
+        // Where the user is in the season ("Fortsæt", "Næste", "Spiller nu"): a dark pill, top left
+        frame = frame.child(
+            div()
+                .absolute()
+                .top(px(8.0))
+                .left(px(8.0))
+                .px(px(10.0))
+                .h(px(24.0))
+                .rounded(px(12.0))
+                .bg(theme::black(0.78))
+                .flex()
+                .items_center()
+                .text_size(px(14.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(theme::white(1.0))
+                .child(item.badge.clone()),
+        );
+    }
     let ringed = div().p(theme::RING).rounded(theme::TILE_RADIUS + theme::RING).bg(if lit { theme::white(0.9) } else { theme::black(0.0) }).child(frame);
     let mut out = ui.hit(id, row, col).flex_none().w(px(w) + theme::RING * 2.0).flex().flex_col().gap(px(6.0)).child(ringed);
     if !no_title {

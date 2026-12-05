@@ -10,6 +10,7 @@ pub mod page;
 pub mod player;
 pub mod search;
 pub mod settings;
+pub mod shelf;
 
 use justin_dr_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
 use justin_dr_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
@@ -355,11 +356,6 @@ impl RowState {
     }
 }
 
-/// The resume store's share watched (0 = none), for the episodes' and tiles' bars
-pub fn progress_of(item: &Item) -> f32 {
-    let w = justin_dr_core::playstate::resume().get(&item.id);
-    justin_dr_core::vod::progress(w.as_ref(), item.duration as f64).unwrap_or(0.0) as f32
-}
 
 /// What OK on a tile does: a single playable title (anything in Se videre) plays at once when Indstillinger says so,
 /// everything else opens its page

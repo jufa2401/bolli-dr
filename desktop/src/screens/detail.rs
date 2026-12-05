@@ -2,16 +2,21 @@
 //! shows its series title, season tabs and its episodes as a row; an episode shows its own title and its season the
 //! same way, the row starting at it. The page's own rows follow below. Afspil plays the title (a season: its first
 //! episode); an episode tile plays that episode with its season as the playlist (next episode).
+//!
+//! Where the user is (core `series.rs`, design in native/docs/series-nav.md): a series page opens on the season last
+//! watched (and moves on after a finished one), Afspil continues there ("Fortsæt afsnit 5  ·  12 min tilbage"), the
+//! episodes row starts at that episode with a badge, finished episodes carry a check and the meta line counts them.
 
 use justin_dr_core::api::account;
 use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season, format_duration};
 use justin_dr_core::jobs::Pending;
 use justin_dr_core::panel::OpenWith;
+use justin_dr_core::series::{self, UpNext};
 use justin_dr_core::{playstate, session};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, RowState, Screen, progress_of, tile_panel};
+use super::{Action, Env, RowState, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
@@ -124,6 +129,11 @@ pub struct DetailScreen {
     started: bool,
     /// Afspil at once when the page is here (the command line's --play-path)
     autoplay: bool,
+    /// Where the user is in the season shown
+    plan: Option<UpNext>,
+    /// The page chose the season by itself (the one last watched, the next after a finished one); the user picking a
+    /// tab ends that
+    auto_season: bool,
 }
 
 impl DetailScreen {
@@ -154,6 +164,8 @@ impl DetailScreen {
             prepare_job: Pending::none(),
             started: false,
             autoplay: false,
+            plan: None,
+            auto_season: true,
         }
     }
 
@@ -207,20 +219,70 @@ impl DetailScreen {
             self.season_index = page.seasons.iter().position(|s| s.id == page.season_id).unwrap_or(0);
             self.seasons = page.seasons.clone();
         }
-        self.set_episodes(page.episodes.clone(), &item.id);
-        self.rows = page.rows.into_iter().map(RowState::new).collect();
-        self.item = Some(item);
+        self.item = Some(item.clone());
+        // (Before the episodes: their row remembers the column it starts at)
         self.focus = GridFocus::default();
+        // An episode's page: the row starts at it; a season's: where the user is
+        self.set_episodes(page.episodes.clone(), if self.season { "" } else { &item.id });
+        self.rows = page.rows.into_iter().map(RowState::new).collect();
+        if self.season {
+            self.follow_memory();
+        }
         let lengths = self.lengths();
         self.focus.clamp(&lengths);
     }
 
-    fn set_episodes(&mut self, mut episodes: Vec<Item>, at: &str) {
-        for e in &mut episodes {
-            e.progress = progress_of(e);
+    /// The episodes' bars, checks and the badge where the user is; returns where that is
+    fn mark_episodes(&self, items: &mut [Item]) -> Option<UpNext> {
+        let show = self.item.as_ref().map(|i| i.show_id.as_str()).unwrap_or("");
+        let last = series::memory().recall(show).map(|a| a.episode);
+        let plan = series::up_next(items, series::watched, last.as_deref());
+        series::mark(items, series::watched, plan.map(|p| (p.index(), p.badge())).filter(|(_, b)| !b.is_empty()));
+        plan
+    }
+
+    /// Afspil and the meta line from where the user is
+    fn update_play(&mut self) {
+        let Some(item) = self.item.clone() else { return };
+        let play_button = self.play_target.is_some() && self.list_button != Some(0);
+        if self.season {
+            if let Some(plan) = self.plan {
+                self.play_target = self.episodes.get(plan.index()).cloned();
+                if play_button && let Some(b) = self.buttons.first_mut() {
+                    *b = series::play_label(&plan, &self.episodes);
+                }
+            }
+            let number = self.seasons.get(self.season_index).map_or(item.season_number, |s| s.number);
+            let c = series::count(&self.episodes, series::watched);
+            self.meta = series::season_meta(number, self.seasons.len(), c, item.year);
+        } else if play_button && let Some(b) = self.buttons.first_mut() {
+            *b = series::title_label(series::watched(&item.id).as_ref(), item.duration);
         }
-        let start = episode_start(&episodes, at);
+    }
+
+    /// The season the user was last in, when the page shows another (opened, or back from the player after it went
+    /// on into the next season); not once the user picked a tab
+    fn follow_memory(&mut self) {
+        if !self.auto_season || self.seasons.is_empty() {
+            return;
+        }
+        let show = self.item.as_ref().map(|i| i.show_id.clone()).unwrap_or_default();
+        let shown = self.seasons.get(self.season_index).map(|s| s.id.clone()).unwrap_or_default();
+        if let Some(i) = series::opening_season(&self.seasons, &shown, series::memory().recall(&show).as_ref()) {
+            self.pick_season(i, 0, true);
+        }
+    }
+
+    fn set_episodes(&mut self, mut episodes: Vec<Item>, at: &str) {
+        self.plan = self.mark_episodes(&mut episodes);
+        let start = if at.is_empty() { self.plan.map_or(0, |p| p.index()) } else { episode_start(&episodes, at) };
         self.episodes = episodes;
+        self.update_play();
+        // A finished season, opened by itself: on to the next one (once)
+        if self.season && self.auto_season && matches!(self.plan, Some(UpNext::Done(_))) && self.season_index + 1 < self.seasons.len() {
+            self.auto_season = false;
+            self.pick_season(self.season_index + 1, 0, true);
+        }
         if let Some(row) = self.zone_list().iter().position(|z| *z == Zone::Episodes) {
             // The row starts at the open episode (keeping the focus where it is)
             let here = self.focus.get();
@@ -242,7 +304,10 @@ impl DetailScreen {
                     env.act(Action::PlayVod { item, playlist: self.episodes.clone(), from: None });
                 }
             }
-            Some(Zone::Seasons) => self.pick_season(c, env.mono_ms, true),
+            Some(Zone::Seasons) => {
+                self.auto_season = false;
+                self.pick_season(c, env.mono_ms, true)
+            }
             Some(Zone::Episodes) => {
                 if let Some(item) = self.episodes.get(c).cloned() {
                     env.act(Action::PlayVod { item, playlist: self.episodes.clone(), from: None });
@@ -329,9 +394,25 @@ impl Screen for DetailScreen {
             let path = self.path.clone();
             self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
         }
-        // Back from the player: the episodes' bars show where each stopped
-        for e in &mut self.episodes {
-            e.progress = progress_of(e);
+        // Back from the player: the bars, checks, badge and Afspil show where the user is now; the row moves to it
+        // unless the focus is on it
+        if !self.episodes.is_empty() {
+            let mut items = std::mem::take(&mut self.episodes);
+            self.plan = self.mark_episodes(&mut items);
+            self.episodes = items;
+            self.update_play();
+            let zones = self.zone_list();
+            if let (Some(plan), Some(er)) = (self.plan, zones.iter().position(|z| *z == Zone::Episodes))
+                && self.focus.get().0 != er
+            {
+                let here = self.focus.get();
+                self.focus.set(er, plan.index());
+                self.focus.set(here.0, here.1);
+                self.scrolls.get(er).scroll_to_item(plan.index());
+            }
+            if self.season {
+                self.follow_memory();
+            }
         }
     }
 
@@ -401,6 +482,7 @@ impl Screen for DetailScreen {
                     self.page_scroll.scroll_to_item(r);
                     self.scrolls.get(r).scroll_to_item(c);
                     if self.zone_at(r) == Some(Zone::Seasons) && matches!(key, Key::Left | Key::Right) {
+                        self.auto_season = false;
                         self.pick_season(c, env.mono_ms, false);
                     }
                     true

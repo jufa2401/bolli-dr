@@ -11,19 +11,26 @@
 //! Keys: Space/Enter pause and play, Left/Right seek (presses add up, quick presses take bigger steps), Up the bar
 //! with the description, Down the menu, Esc/Backspace back. Mouse: moving shows the bar, a click pauses, a click on
 //! the bar seeks.
+//!
+//! Where it is in its series (native/docs/series-nav.md): an episode's own page is fetched (its season, the series'
+//! seasons), so the line over the title says "Matador  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season,
+//! and Up with the bar showing (or the bar's Afsnit button, the menu's Alle afsnit) raises the episodes shelf
+//! (`shelf.rs`).
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use justin_dr_core::api::catalog::{self, Item};
+use justin_dr_core::api::catalog::{self, Item, Page};
 use justin_dr_core::api::playback::{self, Access, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
 use justin_dr_core::jobs::Pending;
 use justin_dr_core::playstate;
+use justin_dr_core::series;
 use justin_dr_core::subtitles::SubtitleTrack;
 use justin_dr_core::vod::{self, Reporter, SeekKeys, Watched};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
+use super::shelf::{self, Shelf, ShelfKey};
 use super::{Action, Env, Screen};
 use crate::nav::Key;
 use crate::media::{NowPlaying, Remote};
@@ -106,8 +113,13 @@ pub fn playlist_prev(list: &[Item], id: &str) -> Option<Item> {
     list.get(i.checked_sub(1)?).cloned()
 }
 
-/// What the keys line under the bar says (vod-player.ts keysLine, in desktop keys)
-pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended: bool, paused: bool) -> &'static str {
+/// What the keys line under the bar says (vod-player.ts keysLine, in desktop keys). `episodes`: an episode of a season
+/// (Up raises the shelf); `shelf`: the shelf is open.
+#[allow(clippy::too_many_arguments)]
+pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended: bool, paused: bool, episodes: bool, shelf: bool) -> &'static str {
+    if shelf {
+        return "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk";
+    }
     if let Some(retryable) = problem {
         if retryable { "Enter: prøv igen  ·  Esc: tilbage" } else { "Esc: tilbage" }
     } else if counting {
@@ -117,7 +129,9 @@ pub fn keys_line(problem: Option<bool>, counting: bool, suggesting: bool, ended:
     } else if ended {
         "Slut  ·  Enter: se igen  ·  Esc: tilbage"
     } else if paused {
-        "Pause  ·  Mellemrum: afspil  ·  ned: menu"
+        if episodes { "Pause  ·  Mellemrum: afspil  ·  op: afsnit  ·  ned: menu" } else { "Pause  ·  Mellemrum: afspil  ·  ned: menu" }
+    } else if episodes {
+        "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu"
     } else {
         "Mellemrum: pause  ·  venstre/højre: spol  ·  ned: menu"
     }
@@ -155,6 +169,8 @@ enum MenuId {
     Access(Access),
     Restart,
     Next,
+    /// The episodes shelf
+    Episodes,
     Page,
 }
 
@@ -245,6 +261,13 @@ pub struct VodScreen {
     quality: String,
     osd_visible: bool,
     seen: String,
+    // Where it is in its series
+    /// The playing episode's own page (its season's episodes, the series' seasons); None for a film or until fetched
+    season_page: Option<Page>,
+    season_pending: Pending<Page>,
+    /// "Matador  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
+    where_line: String,
+    shelf: Shelf,
 }
 
 impl VodScreen {
@@ -298,6 +321,10 @@ impl VodScreen {
             quality: String::new(),
             osd_visible: true,
             seen: String::new(),
+            season_page: None,
+            season_pending: Pending::none(),
+            where_line: String::new(),
+            shelf: Shelf::default(),
         }
     }
 
@@ -334,6 +361,8 @@ impl VodScreen {
         self.ended_handled = false;
         self.seek.cancel();
         self.menu = None;
+        self.shelf.close();
+        self.follow_series(env);
         self.reporter.reset();
         self.pos = 0.0;
         self.dur = self.item.duration as f64;
@@ -342,6 +371,66 @@ impl VodScreen {
         let fetch_id = id.clone();
         self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &justin_dr_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = env.jobs.run(move |net| catalog::get_next(net, &id));
+    }
+
+    /// Where the new title is in its series: the season known already (the next episode, one picked on the shelf), else
+    /// the episode's own page is fetched (`on_season_page`)
+    fn follow_series(&mut self, env: &mut Env) {
+        let id = self.item.id.clone();
+        if self.season_page.as_ref().is_some_and(|p| p.episodes.iter().any(|e| e.id == id)) {
+            self.on_season_known();
+            self.shelf.set_playing(&id);
+            return;
+        }
+        self.season_page = None;
+        self.where_line.clear();
+        self.season_pending = Pending::none();
+        if self.item.kind == "episode" && !self.item.path.is_empty() {
+            let path = self.item.path.clone();
+            self.season_pending = env.jobs.run(move |net| catalog::get_page(net, &path));
+        }
+    }
+
+    fn on_season_page(&mut self, page: Page) {
+        // Only the page of what plays (the user may have moved on meanwhile)
+        let mine = page.item.as_ref().is_some_and(|i| i.id == self.item.id) || page.episodes.iter().any(|e| e.id == self.item.id);
+        if !mine {
+            return;
+        }
+        self.shelf.set_page(&page, &self.item);
+        self.season_page = Some(page);
+        self.on_season_known();
+    }
+
+    /// The line over the title, and the series remembers this episode (the detail page opens on its season)
+    fn on_season_known(&mut self) {
+        let Some(p) = &self.season_page else { return };
+        self.where_line = series::where_line(&p.show_title, series::season_number(&p.seasons, &p.season_id), self.item.episode_number, p.episodes.len());
+        let show = if self.item.show_id.is_empty() { p.item.as_ref().map(|i| i.show_id.clone()).unwrap_or_default() } else { self.item.show_id.clone() };
+        series::memory().remember(&show, &p.season_id, &self.item.id);
+    }
+
+    fn open_shelf(&mut self, env: &mut Env) {
+        // Choosing another episode: the countdown to the next one stops
+        self.hide_end_card();
+        self.menu = None;
+        self.shelf.open();
+        self.show_osd(env, false);
+    }
+
+    /// An episode picked on the shelf: the position of this one is kept, that one starts
+    fn switch_to(&mut self, env: &mut Env, item: Item) {
+        if self.sent && self.running {
+            let at = (self.pos * 1000.0) as u64;
+            self.report(env, at, self.ended);
+        }
+        self.begin(env, item, None, false);
+    }
+
+    /// The next episode is the first of another season (the season playing is known)
+    fn new_season(&self, next: &Item) -> bool {
+        let season = self.season_page.as_ref().map_or(&self.playlist, |p| &p.episodes);
+        series::is_new_season(next, season)
     }
 
     fn on_playback(&mut self, env: &mut Env, pb: Playback) {
@@ -444,7 +533,7 @@ impl VodScreen {
     }
 
     fn stays(&self) -> bool {
-        self.paused || self.ended || self.seek.pending().is_some() || self.countdown.active() || self.suggesting || !self.problem.is_empty() || self.menu.is_some()
+        self.paused || self.ended || self.seek.pending().is_some() || self.countdown.active() || self.suggesting || !self.problem.is_empty() || self.menu.is_some() || self.shelf.open
     }
 
     fn osd_shown(&self, now: u64) -> bool {
@@ -469,6 +558,9 @@ impl VodScreen {
         lines.push(MenuLine { label: "Start forfra".into(), id: MenuId::Restart, checked: false });
         if let Some(next) = &self.next {
             lines.push(MenuLine { label: format!("{}: {}", vod::next_label(&next.kind), next.title), id: MenuId::Next, checked: false });
+        }
+        if self.shelf.has_episodes() {
+            lines.push(MenuLine { label: "Alle afsnit".into(), id: MenuId::Episodes, checked: false });
         }
         if !self.item.path.is_empty() {
             lines.push(MenuLine { label: "Gå til programsiden".into(), id: MenuId::Page, checked: false });
@@ -528,6 +620,10 @@ impl VodScreen {
                 }
                 true
             }
+            MenuId::Episodes => {
+                self.open_shelf(env);
+                true
+            }
             MenuId::Next => {
                 self.play_next(env);
                 true
@@ -551,6 +647,7 @@ impl VodScreen {
         let end = (self.pos.max(self.dur) * 1000.0) as u64;
         self.report(env, end, true);
         self.menu = None;
+        self.shelf.close();
         if self.next.is_some() {
             self.countdown.start(env.mono_ms);
         } else {
@@ -748,7 +845,7 @@ impl VodScreen {
         }
         let after = if self.next.is_some() { self.next.as_ref() } else { self.suggestion.as_ref() }?;
         let label = match (self.countdown.left, &self.next) {
-            (Some(left), Some(n)) => vod::countdown_line(&n.kind, left),
+            (Some(left), Some(n)) => series::next_line(n, self.new_season(n), Some(left)),
             _ => "Du vil måske også kunne lide".to_string(),
         };
         let (w, h) = (380.0, 214.0);
@@ -798,6 +895,7 @@ impl Screen for VodScreen {
         self.sent = false;
         self.running = false;
         self.menu = None;
+        self.shelf.close();
         self.started = false;
         playstate::player_closed();
     }
@@ -842,6 +940,12 @@ impl Screen for VodScreen {
         if let Some(Ok(list)) = self.suggest_pending.poll() {
             self.suggestion = list.into_iter().next();
         }
+        match self.season_pending.poll() {
+            Some(Ok(page)) => self.on_season_page(page),
+            Some(Err(e)) => eprintln!("justin-dr: vod {}: its page: {e}", self.item.id),
+            None => {}
+        }
+        let shelf_changed = self.shelf.update(env.jobs, now);
         self.report_jobs.retain_mut(|p| p.poll().is_none() && p.waiting());
 
         if self.sent && self.problem.is_empty() {
@@ -898,7 +1002,9 @@ impl Screen for VodScreen {
         self.sub_text = text;
         self.osd_visible = self.osd_shown(now);
         let sig = format!(
-            "{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}",
+            self.shelf.sig(),
+            self.where_line,
             self.osd_shown(now),
             self.sub_text,
             self.pos,
@@ -913,7 +1019,7 @@ impl Screen for VodScreen {
             self.menu.as_ref().map(|m| m.focus).unwrap_or(999),
             self.seek.pending().map(|s| s as i64)
         );
-        let changed = sig != self.seen;
+        let changed = sig != self.seen || shelf_changed;
         self.seen = sig;
         changed
     }
@@ -923,13 +1029,30 @@ impl Screen for VodScreen {
             self.menu_key(key, env);
             return true;
         }
+        match self.shelf.key(key, env.mono_ms) {
+            ShelfKey::Play(item) => {
+                self.switch_to(env, item);
+                return true;
+            }
+            ShelfKey::Used | ShelfKey::Closed => {
+                self.show_osd(env, false);
+                return true;
+            }
+            ShelfKey::Unused => {}
+        }
         match key {
             Key::Enter | Key::Space => self.toggle(env),
             Key::Left => self.seek_key(env, -1),
             Key::Right => self.seek_key(env, 1),
             Key::Up => {
-                let with_text = env.mono_ms < self.osd_until;
-                self.show_osd(env, with_text);
+                let shown = self.osd_shown(env.mono_ms);
+                // With the bar showing, an episode raises its season's shelf; else the bar (with the description)
+                if self.shelf.has_episodes() && shown && self.problem.is_empty() {
+                    self.open_shelf(env);
+                } else {
+                    let with_text = shown || self.shelf.has_episodes();
+                    self.show_osd(env, with_text);
+                }
             }
             Key::Down => self.open_menu(env),
             // Back: the app pops the screen (hide reports the position)
@@ -961,13 +1084,29 @@ impl Screen for VodScreen {
                     self.open_menu(env);
                 }
             }
+            HIT_TOP if col == 2 => {
+                if self.shelf.open {
+                    self.shelf.close();
+                } else {
+                    self.open_shelf(env);
+                }
+            }
             HIT_CARD => self.toggle(env),
+            shelf::HIT_TABS => self.shelf.click_tab(col, env.mono_ms),
+            shelf::HIT_TILES => {
+                if let ShelfKey::Play(item) = self.shelf.click_tile(col) {
+                    self.switch_to(env, item);
+                }
+            }
             _ => {}
         }
         self.show_osd(env, false);
     }
 
     fn hover(&mut self, row: usize, col: usize, _env: &mut Env) -> bool {
+        if row == shelf::HIT_TILES && self.shelf.open {
+            return self.shelf.hover_tile(col);
+        }
         if row == HIT_MENU
             && let Some(m) = &mut self.menu
             && m.focus != col
@@ -1043,8 +1182,8 @@ impl Screen for VodScreen {
     }
 
     fn tick_ms(&self) -> u64 {
-        // Subtitles want the position often; a paused or failed title little
-        if self.problem.is_empty() && !self.paused { 100 } else { 500 }
+        // Subtitles want the position often; a paused or failed title little (a season being fetched for the shelf: often)
+        if (self.problem.is_empty() && !self.paused) || self.shelf.busy() { 100 } else { 500 }
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
@@ -1054,19 +1193,37 @@ impl Screen for VodScreen {
         let (time, share) = vod::time_line((pos * 1000.0) as u64, (self.dur * 1000.0) as u64);
         let marker = self.seek.pending().map(|s| if self.dur > 0.0 { (s / self.dur).min(1.0) as f32 } else { 0.0 });
         let line = if !self.problem.is_empty() || self.running {
-            keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused).to_string()
+            keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused, self.shelf.has_episodes(), self.shelf.open).to_string()
         } else {
             "Henter …".to_string()
         };
         let bar_w = ui.vw - 2.0 * theme::PAD_F;
         let mut root = div().size_full().relative().child(ui.hit("picture", HIT_PICTURE, 0).absolute().inset_0());
-        if let Some(card) = self.render_end_card(ui) {
+        // The shelf covers the lower half: no end card or subtitles under it
+        if !self.shelf.open
+            && let Some(card) = self.render_end_card(ui)
+        {
             root = root.child(card);
         }
         if shown {
             let back = ui.hit("vod-back", HIT_TOP, 0).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("‹ Tilbage");
             let menu = ui.hit("vod-menu", HIT_TOP, 1).occlude().px(px(16.0)).h(px(36.0)).flex().items_center().rounded(px(18.0)).bg(theme::black(0.5)).text_size(px(16.0)).hover(|d| d.bg(theme::white(0.25))).child("Menu");
-            root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(menu));
+            let episodes = self.shelf.has_episodes().then(|| {
+                ui.hit("vod-episodes", HIT_TOP, 2)
+                    .occlude()
+                    .px(px(16.0))
+                    .h(px(36.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(18.0))
+                    .bg(if self.shelf.open { theme::white(0.9) } else { theme::black(0.5) })
+                    .text_color(if self.shelf.open { theme::black(1.0) } else { theme::white(1.0) })
+                    .text_size(px(16.0))
+                    .hover(|d| d.bg(theme::white(0.25)))
+                    .child("Afsnit")
+            });
+            let right = div().flex().gap(px(10.0)).children(episodes).child(menu);
+            root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
             let seek_bar = div()
                 .id("seekbar")
                 .relative()
@@ -1084,25 +1241,14 @@ impl Screen for VodScreen {
                 )
                 .child(ui::bar(share as f32, px(bar_w), px(6.0)))
                 .when_some(marker, |d, m| d.child(div().absolute().top(px(1.0)).left(px(m * bar_w - 2.0)).w(px(4.0)).h(px(16.0)).rounded(px(2.0)).bg(theme::white(1.0))));
-            let mut bottom = div()
-                .id("vod-osd")
-                .occlude()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .px(theme::PAD)
-                .pt(px(60.0))
-                .pb(px(28.0))
-                .bg(linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.85), 0.5)))
-                .flex()
-                .flex_col()
-                .gap(px(10.0));
-            if !self.item.subtitle.is_empty() {
-                bottom = bottom.child(div().text_size(px(16.0)).text_color(theme::white(0.65)).child(self.item.subtitle.clone()));
+            let mut bottom = div().px(theme::PAD).pb(px(28.0)).flex().flex_col().gap(px(10.0));
+            // Where it is in its series, else DR's line
+            let label = if self.where_line.is_empty() { self.item.subtitle.clone() } else { self.where_line.clone() };
+            if !label.is_empty() {
+                bottom = bottom.child(div().text_size(px(16.0)).text_color(theme::white(0.65)).child(label));
             }
             bottom = bottom.child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).truncate().child(self.item.title.clone()));
-            if self.osd_text && !self.item.description.is_empty() {
+            if self.osd_text && !self.shelf.open && !self.item.description.is_empty() {
                 bottom = bottom.child(div().w(px(bar_w.min(900.0))).text_size(px(17.0)).text_color(theme::white(0.85)).line_clamp(4).child(self.item.description.clone()));
             }
             if !self.problem.is_empty() {
@@ -1120,10 +1266,24 @@ impl Screen for VodScreen {
                     .child(div().flex_1())
                     .child(line),
             );
-            root = root.child(bottom);
+            let mut osd = div()
+                .id("vod-osd")
+                .occlude()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .pt(px(60.0))
+                .bg(linear_gradient(180.0, linear_color_stop(theme::black(0.0), 0.0), linear_color_stop(theme::black(0.85), if self.shelf.open { 0.25 } else { 0.5 })))
+                .flex()
+                .flex_col();
+            if self.shelf.open {
+                osd = osd.child(self.shelf.render(ui));
+            }
+            root = root.child(osd.child(bottom));
         }
         // Subtitles (over the bar's shade): each line on a dark box, raised above the bar while it shows
-        if !self.sub_text.is_empty() {
+        if !self.sub_text.is_empty() && !self.shelf.open {
             let lines: Vec<AnyElement> = self
                 .sub_text
                 .lines()
@@ -1187,9 +1347,12 @@ mod tests {
         assert_eq!(playlist_prev(&list, "b").map(|i| i.id), Some("a".to_string()));
         assert_eq!(playlist_prev(&list, "a"), None, "the first episode has none before it");
         assert_eq!(playlist_prev(&list, "zz"), None);
-        assert_eq!(keys_line(Some(true), false, false, false, false), "Enter: prøv igen  ·  Esc: tilbage");
-        assert_eq!(keys_line(None, true, false, false, false), "Enter: afspil nu  ·  Esc: stop");
-        assert!(keys_line(None, false, false, false, true).starts_with("Pause"));
+        assert_eq!(keys_line(Some(true), false, false, false, false, false, false), "Enter: prøv igen  ·  Esc: tilbage");
+        assert_eq!(keys_line(None, true, false, false, false, true, false), "Enter: afspil nu  ·  Esc: stop");
+        assert!(keys_line(None, false, false, false, true, false, false).starts_with("Pause"));
+        // An episode: Up raises the shelf; the shelf open: its own keys
+        assert_eq!(keys_line(None, false, false, false, false, true, false), "Mellemrum: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu");
+        assert_eq!(keys_line(None, false, false, false, true, true, true), "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 
     /// A player that only writes down the seeks it is asked for
