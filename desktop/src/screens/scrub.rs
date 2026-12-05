@@ -8,16 +8,22 @@
 //! time under the pointer, a press starts a drag (the card follows), the release seeks once there; the play state
 //! stays as it was (a click on a bar is not a "play").
 
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use justin_dr_core::jobs::Jobs;
 use justin_dr_core::scrub::Scrubber;
-use justin_dr_core::thumbs::{AHEAD, Preview, State};
+use justin_dr_core::thumbs::{AHEAD, CACHE_FRAMES, Frame, Preview, State};
 use justin_dr_core::vod::clock;
 
 use crate::theme;
+use crate::ui::release;
+
+/// Frame images kept for GPUI (as many as the core keeps decoded frames); older ones are released, so hovering along
+/// a long title does not keep every keyframe GPUI ever decoded (~0.9 MB each plus its atlas sprite)
+pub const SCRUB_IMAGES: usize = CACHE_FRAMES;
 
 /// The card's picture (16:9)
 pub const CARD_W: f32 = 256.0;
@@ -51,8 +57,14 @@ pub struct DeskScrub {
     /// The pointer over the bar (share), and whether a drag runs
     pointer: Option<f32>,
     dragging: bool,
-    /// The shown frame as an image, by keyframe index
-    image: Option<(usize, Arc<Image>)>,
+    /// The frames shown lately as images, by keyframe index (newest last, the one showing among them)
+    images: VecDeque<(usize, Arc<Image>)>,
+}
+
+impl Drop for DeskScrub {
+    fn drop(&mut self) {
+        release(self.images.drain(..).map(|(_, img)| img));
+    }
 }
 
 impl DeskScrub {
@@ -65,7 +77,7 @@ impl DeskScrub {
         }
         self.pointer = None;
         self.dragging = false;
-        self.image = None;
+        release(self.images.drain(..).map(|(_, img)| img));
     }
 
     pub fn close(&mut self) {
@@ -152,11 +164,27 @@ impl DeskScrub {
     }
 
     fn image(&mut self) -> Option<Arc<Image>> {
-        let f = self.preview.frame()?;
-        if self.image.as_ref().map(|i| i.0) != Some(f.index) {
-            self.image = Some((f.index, Arc::new(Image::from_bytes(ImageFormat::Bmp, f.to_bmp()))));
+        let f = self.preview.frame()?.clone();
+        Some(self.picture(&f))
+    }
+
+    /// The image of a frame: one made lately, else a new one; the oldest beyond `SCRUB_IMAGES` is released (never
+    /// the one returned, which is drawn now)
+    fn picture(&mut self, f: &Frame) -> Arc<Image> {
+        match self.images.iter().position(|(i, _)| *i == f.index) {
+            Some(at) => {
+                if let Some(e) = self.images.remove(at) {
+                    self.images.push_back(e);
+                }
+            }
+            None => {
+                self.images.push_back((f.index, Arc::new(Image::from_bytes(ImageFormat::Bmp, f.to_bmp()))));
+                while self.images.len() > SCRUB_IMAGES {
+                    release(self.images.pop_front().map(|(_, img)| img));
+                }
+            }
         }
-        self.image.as_ref().map(|i| i.1.clone())
+        self.images.back().map(|(_, img)| img.clone()).expect("just put there")
     }
 
     /// The card, absolutely placed in the bar's own box (bar_w: its width), or None when nothing scrubs or hovers
@@ -213,9 +241,34 @@ pub fn card_left(share: f32, bar_w: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::{BarMouse, DeskScrub, PointerSeek, card_left};
+    use super::{BarMouse, DeskScrub, PointerSeek, SCRUB_IMAGES, card_left};
     use justin_dr_core::jobs::Jobs;
     use justin_dr_core::net::Net;
+    use justin_dr_core::thumbs::Frame;
+    use std::sync::Arc;
+
+    #[test]
+    fn hovering_a_long_title_keeps_only_the_last_frames() {
+        // A 1-hour title: ~360 keyframes hovered one after another
+        let mut s = DeskScrub::default();
+        s.title(Some("https://example.invalid/master.m3u8"));
+        let frame = |i: usize| Frame { index: i, start: i as f64 * 10.0, width: 2, height: 1, rgba: vec![i as u8, (i >> 8) as u8, 7, 255, 1, 2, 3, 255] };
+        let shown: Vec<_> = (0..360).map(|i| s.picture(&frame(i))).collect();
+        assert_eq!(s.images.len(), SCRUB_IMAGES);
+        // The last SCRUB_IMAGES stay; the older ones left the scrub and wait in GPUI's release (the test's Arc and the
+        // release's: 2), so GPUI can forget its decoded copies
+        assert!(s.images.iter().all(|(i, _)| *i >= 360 - SCRUB_IMAGES));
+        assert!(shown[..360 - SCRUB_IMAGES].iter().all(|img| Arc::strong_count(img) == 2), "evicted frames must reach GPUI's release");
+        // Shown again: the same image (GPUI's copy is reused), moved to the newest, nothing released
+        let again = s.picture(&frame(355));
+        assert!(Arc::ptr_eq(&again, &shown[355]));
+        assert_eq!(s.images.back().map(|e| e.0), Some(355));
+        drop(again);
+        // The title changes: every image goes to the release
+        s.title(None);
+        assert!(s.images.is_empty());
+        assert!(shown[360 - SCRUB_IMAGES..].iter().all(|img| Arc::strong_count(img) == 2), "now held by the release only");
+    }
 
     #[test]
     fn the_card_follows_the_share_inside_the_bar() {

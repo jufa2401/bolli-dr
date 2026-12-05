@@ -53,6 +53,28 @@ fn retry_after(tries: u32) -> Option<Duration> {
 
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 
+/// Pictures the app has let go of. GPUI keeps every `Arc<Image>` it has drawn (its decoded BGRA in the app's asset
+/// cache and a sprite in the window's atlas) until told to forget it, so dropping our `Arc` frees nothing. Whoever
+/// drops a picture hands it here; `free_released` tells GPUI at the start of the next render, which has the window.
+static RELEASED: Mutex<Vec<Arc<Image>>> = Mutex::new(Vec::new());
+
+/// Hands pictures that will not be drawn again to GPUI's release (see `RELEASED`)
+pub fn release(images: impl IntoIterator<Item = Arc<Image>>) {
+    RELEASED.lock().unwrap().extend(images);
+}
+
+/// Frees the released pictures in GPUI: the sprite in every window's atlas, then the decoded image. Call at the start
+/// of a render, before anything is drawn (a released picture is never one the last frame drew, see `evictable`).
+pub fn free_released(window: &mut Window, cx: &mut App) {
+    let released = std::mem::take(&mut *RELEASED.lock().unwrap());
+    for img in released {
+        if let Some(render) = img.clone().get_render_image(window, cx) {
+            cx.drop_image(render, Some(&mut *window));
+        }
+        img.remove_asset(cx);
+    }
+}
+
 /// Artwork, downloaded by a few worker threads (GPUI's own HTTP client is a no-op unless the app sets one)
 pub struct Images {
     jobs: mpsc::Sender<String>,
@@ -148,10 +170,13 @@ impl Images {
     pub fn next_frame(&mut self) {
         let last = self.frame;
         self.frame += 1;
+        let mut gone = Vec::new();
         for url in evictable(&self.map, last) {
-            self.map.remove(&url);
+            gone.extend(self.map.remove(&url).map(|(img, _)| img));
             self.requested.remove(&url);
         }
+        // GPUI's decoded copies go too (they are most of the memory)
+        release(gone);
     }
 }
 
@@ -496,5 +521,30 @@ mod image_retry_tests {
         let gone = evictable(&map, 10);
         assert_eq!(gone.len(), 150, "only the old ones, though the map stays above IMAGES_KEEP ({IMAGES_KEEP})");
         assert!(gone.iter().all(|u| u.starts_with("old")));
+    }
+
+    #[test]
+    fn evicted_pictures_are_handed_to_gpuis_release() {
+        use super::{IMAGES_MAX, Images};
+        use gpui_kit::{Image, ImageFormat};
+        use std::sync::Arc;
+        let mut images = Images::start(0, Arc::new(|| {}));
+        let pic = |i: usize| Arc::new(Image::from_bytes(ImageFormat::Png, format!("evict-test-{i}").into_bytes()));
+        // 100 old pictures (frame 0), then IMAGES_MAX drawn in the last frame
+        let old: Vec<Arc<Image>> = (0..100).map(pic).collect();
+        for (i, p) in old.iter().enumerate() {
+            images.map.insert(format!("old{i}"), (p.clone(), 0));
+        }
+        images.next_frame();
+        let drawn: Vec<Arc<Image>> = (100..100 + IMAGES_MAX).map(pic).collect();
+        for (i, p) in drawn.iter().enumerate() {
+            images.map.insert(format!("new{i}"), (p.clone(), 1));
+        }
+        images.next_frame();
+        images.next_frame();
+        // The old ones left the map and wait in the release (held there: this test's Arc + the release's)
+        assert!(old.iter().all(|p| Arc::strong_count(p) == 2), "evicted pictures must reach GPUI's release");
+        assert_eq!(images.map.len(), IMAGES_MAX);
+        assert!(drawn.iter().all(|p| Arc::strong_count(p) == 2), "the drawn ones stay in the map");
     }
 }

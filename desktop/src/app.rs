@@ -968,6 +968,8 @@ impl Render for JustinDrApp {
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
         self.vw = vw;
         self.images.next_frame();
+        // Pictures let go of (old artwork, scrub frames): GPUI forgets its decoded copies and atlas sprites
+        crate::ui::free_released(window, cx);
         let full = self.top().is_some_and(|s| s.full_screen());
         let rect = self.top().and_then(|s| s.video_rect(vw, vh));
         if let (Some(p), Some(r)) = (self.video.player.as_mut(), rect)
