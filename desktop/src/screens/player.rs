@@ -1371,7 +1371,8 @@ impl Screen for VodScreen {
             root = root.child(osd.child(bottom));
         }
         // Subtitles (over the bar's shade): each line on a dark box, raised above the bar while it shows
-        if !self.sub_text.is_empty() && !self.shelf.open {
+        // (Not under the scrub card: it sits where the raised subtitles would)
+        if !self.sub_text.is_empty() && !self.shelf.open && self.scrub.card(self.dur).is_none() {
             let lines: Vec<AnyElement> = self
                 .sub_text
                 .lines()

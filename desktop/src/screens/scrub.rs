@@ -23,7 +23,7 @@ use crate::theme;
 pub const CARD_W: f32 = 256.0;
 pub const CARD_H: f32 = 144.0;
 /// From the card's bottom edge to the bar's centre line
-const ABOVE_BAR: f32 = 22.0;
+const ABOVE_BAR: f32 = 30.0;
 
 /// What the pointer does on the bar (share: 0..1 of its length)
 #[derive(Debug, Clone, Copy, PartialEq)]

@@ -7,6 +7,7 @@
 //   /tmp/shot capture OUT.png   # the window, as a PNG
 //   /tmp/shot scroll X Y DY     # the wheel at X,Y: DY px (negative: rows further down come into view)
 //   /tmp/shot key NAME          # a key for the frontmost app: i escape return space left right up down
+//   /tmp/shot move X Y          # the pointer to X,Y inside the window (logical px from its top left): hover
 //   /tmp/shot click X Y [right|long]   # a click at X,Y inside the window (logical px from its top left);
 //                                      # right: the right button, long: the left button held 0.8 s
 import AppKit
@@ -75,6 +76,9 @@ case "click" where args.count >= 4:
         usleep(60_000)
         post(.leftMouseUp, at, .left)
     }
+case "move" where args.count >= 4:
+    // The pointer to X,Y (hover: the player's seek bar shows its preview there)
+    post(.mouseMoved, CGPoint(x: win.rect.minX + (Double(args[2]) ?? 0), y: win.rect.minY + (Double(args[3]) ?? 0)), .left)
 case "scroll" where args.count >= 5:
     let at = CGPoint(x: win.rect.minX + (Double(args[2]) ?? 0), y: win.rect.minY + (Double(args[3]) ?? 0))
     post(.mouseMoved, at, .left)
