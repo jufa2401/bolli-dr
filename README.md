@@ -7,9 +7,9 @@ Rust apps on one shared core:
 
 | | App | For | Status |
 |---|---|---|---|
-| [`native/`](native) | **Justin's DR TV** (`justin-dr-tv`, version 0.8.0) | LG webOS TVs with root access | Developed on and used on one LG CX (webOS 5.6.2); no other model or webOS version tried |
-| [`desktop/`](desktop) | **Justin's DR** (`justin-dr`, version 0.7.0) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in use; the Linux build is written and configured but has not been run on real hardware |
-| [`native/core/`](native/core) | `justin-dr-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide |
+| [`native/`](native) | **Justin's DR TV** (`justin-dr-tv`, version 0.10.2) | LG webOS TVs with root access | Developed on and used on one LG CX (webOS 5.6.2); no other model or webOS version tried. Runs on webosbrew's SDL3 (GPU renderer, vsync) |
+| [`desktop/`](desktop) | **Justin's DR** (`justin-dr`, version 0.8.1) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in use; the Linux build is written and configured but has not been run on real hardware |
+| [`native/core/`](native/core) | `justin-dr-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
 
 It is a rewrite in Rust of **[Bolli DR](https://github.com/aktiwers/bolli-dr) by aktiwers**, a web app for LG webOS and
 Android TV that this repository was forked from. Bolli DR is the reference the native apps were ported from, screen by
@@ -30,8 +30,9 @@ The user interface is in Danish, like DR's.
 - **Forside, Kategorier, Børn and Søg:** browse and search DR's catalogue.
 - **Konto:** log in with your DR account. **Se videre** and **Min liste** are your own, kept in sync with DR.
 - **Series:** Fortsæt on the programme page, episodes checked off as you watch them, an episode shelf in the player and the next episode after the current one.
-- **Playback:** resume where you stopped, subtitles and DR's accessibility versions, quality choice.
-- **TV:** made for the LG remote (arrows, OK, colour keys, GUIDE, CH +/–), with a held OK for more.
+- **Min liste:** a plus/check button on the programme page shows whether the title is on your list and adds or removes it; **Markér som set / ikke set** on episodes and titles (held OK on the TV, right-click or `i` on the desktop).
+- **Playback:** resume where you stopped, subtitles and DR's accessibility versions, quality choice. **Scrubbing** moves a target marker in growing steps with a picture of the scene over it (decoded from DR's keyframe playlist), then makes one seek.
+- **TV:** made for the LG remote (arrows, OK, colour keys, GUIDE, CH +/–); with the Google TV remote setting a held OK opens the info panel. Om (Indstillinger) names the version and the commit the app was built from.
 - **Desktop:** media keys, AirPods and Now Playing in macOS, picture in picture, matching the display's refresh rate to the video, and the login sealed with a key in the macOS Keychain.
 
 What is done, what was tested where and what is still open is tracked in [native/PARITY.md](native/PARITY.md).
@@ -50,8 +51,10 @@ The TV app is a native ARM binary, so the TV must be rooted with the [webOS Home
    from the webOS Homebrew project, or `ares-install` from LG's webOS CLI.
 3. Open **Justin's DR** from the launcher. Log in under **Konto**.
 
-The app id is `org.justin.dr.native`. Its data (login, settings, resume positions) stays on the TV; on the first start
-it copies the data of an earlier Bolli DR native build, if there is one.
+The app id is `org.justin.dr.native`. Its data (login, settings, resume positions) stays on the TV, in
+`/media/developer/org.justin.dr.native-data/` (the app runs as a jailed user that cannot write `$HOME`); on the first
+start it copies the data of an earlier build (Bolli DR native, or Justin's DR before 0.10.1 when it landed in `/tmp`), if
+there is one. Its log is `/tmp/justin-dr-tv.log`.
 
 ### macOS
 
@@ -70,19 +73,27 @@ base, good, bad (waylandsink) and libav plugins.
 
 ### TV app
 
-Needs [rustup](https://rustup.rs), [Zig](https://ziglang.org), [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild)
-and [Bun](https://bun.sh).
+Needs [rustup](https://rustup.rs), [Zig](https://ziglang.org) (0.17.1 here; it is also the C++ compiler for OpenH264 and
+brings the static libc++), [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild) and [Bun](https://bun.sh), and a
+network connection the first time: `build.rs` runs `scripts/fetch-sdl3.ts`, which downloads webosbrew's SDL3 for webOS
+(`release-3.4.16-webos.6`, checked against a pinned sha256) into `native/vendor/sdl3`. Or set `SDL3_DIR` to a copy.
 
 ```sh
 rustup target add armv7-unknown-linux-gnueabi
 cd native
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28   # the LG CX has glibc 2.28
 bun scripts/package.ts                                               # -> dist/org.justin.dr.native_<version>_arm.ipk
-cargo test --workspace                                               # host tests of core and the TV app, no TV needed
+cargo test --release --workspace                                     # host tests of core and the TV app, no TV needed
+bun test scripts                                                     # the packaging scripts' and the notices' tests
 ```
 
-Use rustup's toolchain, not a package manager's `rustc` (it has no armv7 standard library). The app loads the TV's own
-SDL2, SDL2_ttf and SDL2_image at run time, so nothing but the binary is shipped.
+Use rustup's toolchain, not a package manager's `rustc` (it has no armv7 standard library). The host tests link the
+Mac's SDL3 (`brew install sdl3`) and compile OpenH264 (C++) with the system compiler. The TV's own SDL2, SDL2_ttf,
+SDL2_image and libwebp are loaded at run time (the SDL2 fallback and the artwork), so they are not shipped; the IPK holds
+the binary, the icons, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt`.
+
+`scripts/package.ts` stops when `THIRD-PARTY-NOTICES-tv.txt` no longer matches `Cargo.lock`: regenerate it with
+`bun scripts/licenses.ts tv --write` (see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)).
 
 ### Desktop app
 
@@ -90,10 +101,12 @@ SDL2, SDL2_ttf and SDL2_image at run time, so nothing but the binary is shipped.
 cd desktop
 cargo build --release          # target/release/justin-dr
 cargo test --release
-scripts/bundle.sh              # macOS: dist/Justin's DR.app and dist/Justins-DR-macos.zip (needs cargo-packager)
+scripts/bundle.sh              # macOS: dist/Justin's DR.app and dist/Justins-DR-macos.zip (needs cargo-packager, Bun)
 ```
 
-It is its own Cargo workspace. GPUI is heavy to compile (it needs several GB of free memory). Linux needs the
+It is its own Cargo workspace. GPUI is heavy to compile (it needs several GB of free memory), and OpenH264 (scrub
+previews) needs a C++ compiler (Xcode's command line tools on macOS). `scripts/bundle.sh` checks that
+`THIRD-PARTY-NOTICES-desktop.txt` is current and puts `LICENSE`, the notices and `SOURCE.txt` in the bundle. Linux needs the
 development packages for Wayland, xkbcommon, Vulkan, fontconfig, freetype and GStreamer. `scripts/bundle.sh` signs with
 the author's own certificate (see [desktop/README.md](desktop/README.md)): for your own copy, run the binary or sign with
 your own identity. `scripts/remote-build.sh` is a personal helper that builds on another Mac over ssh; you do not need it.
@@ -102,7 +115,7 @@ your own identity. `scripts/remote-build.sh` is a personal helper that builds on
 
 | Path | What |
 |---|---|
-| `native/` | The TV app (SDL2 UI, the TV's media server, a local decrypting HLS proxy), [PARITY.md](native/PARITY.md) and [docs/](native/docs) |
+| `native/` | The TV app (SDL3 UI with the TV's SDL2 as fallback, the TV's media server, a local decrypting HLS proxy), [PARITY.md](native/PARITY.md) and [docs/](native/docs); `native/scripts/` has packaging, the SDL3 download and the licence tooling |
 | `native/core/` | `justin-dr-core`, shared by both apps ([README](native/core/README.md)) |
 | `desktop/` | The GPUI desktop app ([README](desktop/README.md), [video notes](desktop/docs/video.md), screenshots) |
 | `src/`, `apps/`, `android/`, `build.mjs`, `package.json`, `assets/` | The original **Bolli DR** web app by aktiwers (TypeScript, ES5). The native apps follow its behaviour; it is no longer built or released from here |
@@ -126,8 +139,10 @@ This repository is a fork of it and keeps its history. Thank you.
 Bolli DR in turn thanks the Kodi add-on for DR TV, yt-dlp, webOS Homebrew and Glasshouse for their work with DR's and LG's
 services; those thanks carry over. The libraries, fonts and icons the apps use are listed in
 [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md), among them [GPUI](https://github.com/zed-industries/zed) (Zed Industries) with
-[GPUI Kit](https://github.com/longbridge/gpui-kit) (Longbridge), [SDL2](https://libsdl.org), the
-[webOS Homebrew](https://www.webosbrew.org) project and [GStreamer](https://gstreamer.freedesktop.org).
+[GPUI Kit](https://github.com/longbridge/gpui-kit) (Longbridge), [SDL3](https://libsdl.org) as built for webOS by the
+[webOS Homebrew](https://www.webosbrew.org) project, [OpenH264](https://github.com/cisco/openh264) (Cisco),
+[GStreamer](https://gstreamer.freedesktop.org), and the projects the TV code learned the remote and the Luna bus from,
+plx-native and ytnative.
 
 ## Disclaimer
 
@@ -138,4 +153,11 @@ account cannot. DR's programmes, images, names and logos belong to DR. Use it at
 ## Licence
 
 [GPL-3.0-only](LICENSE), like the original. The web app is © aktiwers and contributors; the native apps (`native/`,
-`desktop/`) are © 2026 Justin Fabricius. Details and third-party licences: [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
+`desktop/`) are © 2026 Justin Fabricius. Details and third-party licences: [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md);
+the notices of every compiled-in library are in [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt) and
+[THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt).
+
+**Source for binaries (GPL-3.0 §6):** the IPK and the macOS app carry `LICENSE`, the notices and a `SOURCE.txt`; the
+corresponding source is this repository at the commit named there and in Om. The apps use OpenH264 built from source,
+so Cisco's patent licence for its own binaries does not cover them: they are for personal use, not for redistribution
+as a product.
