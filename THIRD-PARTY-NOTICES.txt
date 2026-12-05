@@ -1,0 +1,104 @@
+Justin's DR: third-party notices
+================================
+
+Justin's DR (the TV app for LG webOS and the desktop app) is free software under the GNU General Public License,
+version 3 only. Copyright (C) 2026 Justin Fabricius. Based on Bolli DR by aktiwers. Source:
+https://github.com/jufa2401/bolli-dr
+
+The apps contain the third-party software below, compiled in. Their notices follow, as their licences ask. The
+other Rust crates the apps are built from (MIT, Apache-2.0, ISC, BSD, Zlib and similar licences) are listed with
+their versions in native/Cargo.lock and desktop/Cargo.lock, and summarised in ACKNOWLEDGEMENTS.md.
+
+Contents
+  1. OpenH264 (both apps: the scrub preview's keyframe decoder)
+  2. SDL3 for webOS (TV app)
+  3. Other compiled-in libraries named here (both apps or the TV app)
+
+
+1. OpenH264
+-----------
+
+Cisco's H.264 codec (https://github.com/cisco/openh264), upstream commit 1bca62311e447fd9c39fc93de2c4b96cd5ce971c,
+compiled from source into both apps by the Rust crate openh264-sys2 0.9.10 (Ralf Biedert, BSD-2-Clause). Only the
+decoder is used.
+
+Patent note: H.264 is covered by patents. Cisco's royalty-free patent licence for OpenH264 covers only the binaries
+Cisco itself builds and distributes. These apps compile OpenH264 from source, so that licence does not apply to
+them. Justin's DR is a personal, non-commercial project and is distributed for personal use only.
+
+  Copyright (c) 2013, Cisco Systems
+  All rights reserved.
+
+  Redistribution and use in source and binary forms, with or without modification,
+  are permitted provided that the following conditions are met:
+
+  * Redistributions of source code must retain the above copyright notice, this
+    list of conditions and the following disclaimer.
+
+  * Redistributions in binary form must reproduce the above copyright notice, this
+    list of conditions and the following disclaimer in the documentation and/or
+    other materials provided with the distribution.
+
+  THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+  ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+  WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+  DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR
+  ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+  (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+  LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
+  ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+  (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+  SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+2. SDL3 for webOS
+-----------------
+
+Simple DirectMedia Layer 3 (https://libsdl.org), as built for webOS by the webOS Homebrew project
+(https://github.com/webosbrew/SDL-webOS, release-3.4.16-webos.6), linked statically into the TV app. When it cannot
+start, the TV app falls back to the TV's own SDL2, loaded at run time.
+
+  Simple DirectMedia Layer
+  Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+
+  This software is provided 'as-is', without any express or implied
+  warranty.  In no event will the authors be held liable for any damages
+  arising from the use of this software.
+
+  Permission is granted to anyone to use this software for any purpose,
+  including commercial applications, and to alter it and redistribute it
+  freely, subject to the following restrictions:
+
+  1. The origin of this software must not be misrepresented; you must not
+     claim that you wrote the original software. If you use this software
+     in a product, an acknowledgment in the product documentation would be
+     appreciated but is not required.
+  2. Altered source versions must be plainly marked as such, and must not be
+     misrepresented as being the original software.
+  3. This notice may not be removed or altered from any source distribution.
+
+
+3. Other compiled-in libraries named here
+-----------------------------------------
+
+  fontdue 0.9.5        TV app: text on the TV's fonts        MIT OR Apache-2.0 OR Zlib   Joe Cumbo
+  zune-jpeg 0.5        TV app: JPEG artwork                  MIT OR Apache-2.0 OR Zlib   caleb (zune-image)
+  png 0.18             TV app: PNG artwork                   MIT OR Apache-2.0           The image-rs Developers
+  aes 0.8, cbc 0.1     both: AES-128 HLS decryption          MIT OR Apache-2.0           RustCrypto Developers
+  openh264-sys2 0.9    both: builds and binds OpenH264       BSD-2-Clause                Ralf Biedert
+
+Under the MIT licence, used here:
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+  documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+  the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+  permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+  the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+  THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+  TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.

@@ -19,6 +19,8 @@ cpSync(bin, join(app, "bin/justin-dr-tv"));
 chmodSync(join(app, "bin/justin-dr-tv"), 0o755);
 // The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
 for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
+// The compiled-in libraries' licence notices (OpenH264's BSD-2-Clause, SDL3's zlib), as their licences ask
+cpSync(join(root, "../THIRD-PARTY-NOTICES.txt"), join(app, "THIRD-PARTY-NOTICES.txt"));
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
   version,

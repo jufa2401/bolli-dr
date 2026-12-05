@@ -51,6 +51,8 @@ restore
 trap - EXIT
 
 codesign --verify --deep --strict "$app"
+# The licence notices must be in the bundle (cargo-packager `resources`)
+test -s "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt" || { echo "bundle: no THIRD-PARTY-NOTICES.txt in $app" >&2; exit 1; }
 codesign -d -r- "$app" 2>&1 | grep designated
 ditto -c -k --norsrc --keepParent "$app" "$zip"
 echo "bundle: $zip ($(du -h "$zip" | cut -f1), version $(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString))"

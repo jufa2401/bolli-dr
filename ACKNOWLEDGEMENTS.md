@@ -35,8 +35,9 @@ owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](
 
 ## Fonts, icons and other bundled assets
 
-- **TV app:** bundles no fonts. It draws text with the TV's own `LG_Smart_UI` fonts and uses the TV's own SDL2, SDL2_ttf,
-  SDL2_image and libwebp, loaded at run time. Its launcher icons (`native/icons/`) are our own drawing.
+- **TV app:** bundles no fonts. It draws text with the TV's own `LG_Smart_UI` fonts (through fontdue) and decodes WebP
+  artwork with the TV's own libwebp, loaded at run time; with the SDL2 fallback (below) it uses the TV's SDL2, SDL2_ttf
+  and SDL2_image. Its launcher icons (`native/icons/`) are our own drawing.
 - **Desktop app:** bundles no fonts. Its icons (`desktop/icons/`) are our own drawing. The UI's symbols come from
   [Lucide](https://lucide.dev) (ISC licence, Copyright (c) 2026 Lucide Icons and Contributors), embedded through the
   `gpui-kit-assets` crate.
@@ -54,13 +55,27 @@ certificates in `webpki-roots`. Notably:
 
 - **[GPUI](https://github.com/zed-industries/zed)** (Zed Industries; Apache-2.0, as `gpui-pre`) with
   **[GPUI Kit](https://github.com/longbridge/gpui-kit)** and gpui-component (Longbridge; Apache-2.0): the desktop UI.
-- **[SDL2](https://libsdl.org)** (zlib licence): the TV UI, from the TV's own installation.
+- **[SDL3](https://libsdl.org)** (zlib licence, Copyright (C) 1997-2026 Sam Lantinga), as built for webOS by the webOS
+  Homebrew project ([SDL-webOS](https://github.com/webosbrew/SDL-webOS) `release-3.4.16-webos.6`): the TV UI, linked
+  statically into the TV app. When SDL3 does not start, the app falls back to the TV's own **SDL2** (zlib), loaded at
+  run time. Text on the SDL3 path is drawn by **fontdue** (MIT OR Apache-2.0 OR Zlib), JPEG and PNG artwork decoded by
+  **zune-jpeg** (MIT OR Apache-2.0 OR Zlib) and **png** (MIT OR Apache-2.0).
+- **[OpenH264](https://github.com/cisco/openh264)** (BSD-2-Clause, Copyright (c) 2013, Cisco Systems): decodes the scrub
+  preview's keyframes in both apps, compiled from source by the **openh264-sys2** crate (BSD-2-Clause), decoder only.
+  H.264 is patented, and Cisco's royalty-free patent licence covers only the OpenH264 binaries Cisco builds and
+  distributes. These apps build it from source, so that licence does not apply: Justin's DR is for personal use.
 - **[webOS Homebrew](https://www.webosbrew.org)** and its Homebrew Channel: root access and installing native apps on the TV.
 - **[GStreamer](https://gstreamer.freedesktop.org)** (LGPL-2.1+, used through gstreamer-rs, MIT/Apache-2.0) on Linux;
   **AVFoundation** on macOS (the system's).
 - **[rustls](https://github.com/rustls/rustls)** and **[ureq](https://github.com/algesten/ureq)**: HTTPS. RustCrypto's
-  `aes`, `cbc` and `aes-gcm` (the TV's decrypting HLS proxy; the desktop's sealed login).
+  `aes`, `cbc` (MIT OR Apache-2.0; AES-128 HLS: the TV's decrypting proxy and both apps' scrub previews) and `aes-gcm`
+  (the desktop's sealed login).
 - `tiny_http`, `m3u8-rs`, `jiff`, `qrcodegen`, `serde`, `url`, `libloading`; on the desktop `objc2`, `keyring`,
   `souvlaki` (MPRIS), `keepawake`, `dirs`, and, in the tests, `insta` and `proptest`.
 - **[Bun](https://bun.sh)**, **[Zig](https://ziglang.org)** and **cargo-zigbuild** build the TV app's IPK;
   **cargo-packager** packs the desktop app.
+
+The licence notices of the compiled-in libraries that ask for them in binary distributions (OpenH264's BSD-2-Clause,
+SDL3's zlib licence, and the MIT text of the crates named above) are in
+[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which ships inside the TV app's IPK (next to its binary) and the
+macOS app (`Contents/Resources/THIRD-PARTY-NOTICES.txt`).

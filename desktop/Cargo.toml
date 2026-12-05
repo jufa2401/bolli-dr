@@ -27,6 +27,8 @@ copyright = "Copyright (C) 2026 Justin Fabricius. GPL-3.0-only. Based on Bolli D
 category = "Video"
 out-dir = "dist"
 icons = ["icons/AppIcon.icns", "icons/*x*.png"]
+# The compiled-in libraries' licence notices (OpenH264's BSD-2-Clause), into Contents/Resources on macOS
+resources = [{ src = "../THIRD-PARTY-NOTICES.txt", target = "THIRD-PARTY-NOTICES.txt" }]
 
 [package.metadata.packager.macos]
 minimum-system-version = "12.0"
