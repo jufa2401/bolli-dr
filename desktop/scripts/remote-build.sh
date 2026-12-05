@@ -4,6 +4,10 @@
 #   desktop/scripts/remote-build.sh           # mirror the sources, cargo build --release, copy the binary back
 #   desktop/scripts/remote-build.sh test      # mirror the sources, cargo test --release (nothing copied)
 #   desktop/scripts/remote-build.sh both      # test, then build and copy
+#   desktop/scripts/remote-build.sh [mode] --dist   # the distribution build: Cisco's OpenH264 downloaded at run time
+#                                                   # (--no-default-features --features h264-cisco) instead of
+#                                                   # OpenH264 compiled in (native/docs/h264-variants.md); then
+#                                                   # scripts/bundle.sh --dist
 #
 # Steps: 1. rsync desktop/ and native/ (sources only: no target, .git, dist) to $JDR_BUILD_HOST:~/$DIR/,
 # so ../native/core resolves as in the repo; 2. refuse to build when the host has less than $JDR_MIN_FREE_GB
@@ -17,15 +21,18 @@ MIN_FREE_GB="${JDR_MIN_FREE_GB:-6}"
 JOBS="${JDR_BUILD_JOBS:-6}"
 # One build directory per worktree when several builds run at once (JDR_BUILD_DIR=justin-dr-build-pip)
 DIR="${JDR_BUILD_DIR:-justin-dr-build}"
-MODE="${1:-build}"
-
-case "$MODE" in
-    build | test | both) ;;
-    *)
-        echo "usage: $0 [build|test|both]" >&2
-        exit 2
-        ;;
-esac
+MODE=build
+FEATURES=""
+for arg in "$@"; do
+    case "$arg" in
+        build | test | both) MODE="$arg" ;;
+        --dist) FEATURES=" --no-default-features --features h264-cisco" ;;
+        *)
+            echo "usage: $0 [build|test|both] [--dist]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 desktop_dir="$(cd "$script_dir/.." && pwd)"
@@ -57,13 +64,13 @@ remote() {
 }
 
 if [[ "$MODE" == test || "$MODE" == both ]]; then
-    echo "remote-build: cargo test --release"
-    remote "test --release"
+    echo "remote-build: cargo test --release$FEATURES"
+    remote "test --release$FEATURES"
 fi
 
 if [[ "$MODE" == build || "$MODE" == both ]]; then
-    echo "remote-build: cargo build --release"
-    remote "build --release"
+    echo "remote-build: cargo build --release$FEATURES"
+    remote "build --release$FEATURES"
     mkdir -p "$desktop_dir/target/release"
     scp -q "$HOST:$DIR/desktop/target/release/justin-dr" "$desktop_dir/target/release/justin-dr"
     # Cargo may have resolved new dependencies there: the lock file comes back with the binary

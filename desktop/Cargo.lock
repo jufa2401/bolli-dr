@@ -761,6 +761,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
+name = "bzip2"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
+dependencies = [
+ "libbz2-rs-sys",
+]
+
+[[package]]
 name = "calloop"
 version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3702,7 +3711,7 @@ dependencies = [
 
 [[package]]
 name = "justin-dr"
-version = "0.8.2"
+version = "0.8.3"
 dependencies = [
  "block2 0.6.2",
  "dirs 6.0.0",
@@ -3737,6 +3746,7 @@ version = "0.7.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
+ "bzip2",
  "cbc 0.1.2",
  "getrandom 0.4.3",
  "jiff",
@@ -3746,6 +3756,7 @@ dependencies = [
  "qrcodegen",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ureq",
  "url",
 ]
@@ -3855,6 +3866,12 @@ name = "lebe"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
+
+[[package]]
+name = "libbz2-rs-sys"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5314d1d545fce0307c770d791adf20d997e0b63b64e1ffeed8a920e290eabe4"
 
 [[package]]
 name = "libc"
@@ -5069,7 +5086,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b8de206369120cab1be98e587adad1389e2ec00b63c62cdb3c13238000c1290a"
 dependencies = [
  "cc",
+ "libloading",
  "nasm-rs",
+ "sha2 0.10.9",
  "walkdir",
 ]
 

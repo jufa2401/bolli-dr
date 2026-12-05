@@ -3,6 +3,7 @@
 
 mod app;
 mod cli;
+mod codec;
 mod datadir;
 mod display;
 mod lists;
@@ -101,6 +102,8 @@ fn main() {
     // Where the store lives (`datadir`: Bolli DR's copied in the first time)
     let data_dir = datadir::data_dir();
     justin_dr_core::session::init_with_keychain(&data_dir, secrets::for_this_os(APP_ID));
+    // The scrub preview's decoder (`codec`): a distribution build loads Cisco's library here if the user switched it on
+    codec::start(&data_dir);
     if opts.check_login_store {
         std::process::exit(match secrets::check_login_store(&data_dir, APP_ID) {
             Ok(()) => 0,

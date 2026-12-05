@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<!-- Distribution builds only (scripts/bundle.sh --dist): the app loads Cisco's OpenH264 library, which the user
+     downloads from Cisco at run time (native/docs/h264-variants.md). Under the hardened runtime, library validation
+     refuses a library signed by another team (Cisco's), so it is switched off for these builds. Local builds have
+     OpenH264 compiled in and keep library validation. -->
+<dict>
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+</dict>
+</plist>

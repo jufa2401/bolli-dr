@@ -210,11 +210,13 @@ impl Menu {
     }
 }
 
-// Click targets: row 0 the picture, row 1 the menu's lines, row 2 the top buttons, row 3 the end card
+// Click targets: row 0 the picture, row 1 the menu's lines, row 2 the top buttons, row 3 the end card (4 and 5: the
+// shelf's), row 6 the question about Cisco's OpenH264 (`crate::codec`)
 const HIT_PICTURE: usize = 0;
 const HIT_MENU: usize = 1;
 const HIT_TOP: usize = 2;
 const HIT_CARD: usize = 3;
+const HIT_CODEC: usize = 6;
 
 pub struct VodScreen {
     item: Item,
@@ -272,6 +274,8 @@ pub struct VodScreen {
     /// "Testserie  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
     where_line: String,
     shelf: Shelf,
+    /// A distribution build's first scrub asks whether to fetch Cisco's OpenH264 for the preview (`crate::codec`)
+    codec_ask: bool,
 }
 
 impl VodScreen {
@@ -329,6 +333,7 @@ impl VodScreen {
             season_pending: Pending::none(),
             where_line: String::new(),
             shelf: Shelf::default(),
+            codec_ask: false,
         }
     }
 
@@ -752,6 +757,7 @@ impl VodScreen {
         }
         let first = !self.scrub.active();
         let playing = !self.paused && !self.ended;
+        self.ask_codec();
         self.scrub.press(env.jobs, direction, env.mono_ms, self.pos, self.dur, playing);
         // The picture holds while scrubbing
         if first
@@ -760,6 +766,70 @@ impl VodScreen {
         {
             p.pause();
         }
+    }
+
+    /// A scrub in a distribution build that has not asked yet: the question about Cisco's OpenH264 shows (until
+    /// answered or the player closes)
+    fn ask_codec(&mut self) {
+        if crate::codec::should_ask() {
+            self.codec_ask = true;
+        }
+    }
+
+    /// The question's answer (the button's column: 0 yes, 1 no)
+    fn answer_codec(&mut self, yes: bool) {
+        crate::codec::set(yes);
+        self.codec_ask = false;
+    }
+
+    fn render_codec_question(&self, ui: &mut Ui) -> Option<AnyElement> {
+        if !self.codec_ask || !crate::codec::should_ask() {
+            return None;
+        }
+        let (title, text, attribution) = crate::codec::question();
+        let button = |ui: &mut Ui, col: usize, label: &'static str, primary: bool| {
+            ui.hit(format!("codec-{col}"), HIT_CODEC, col)
+                .occlude()
+                .px(px(18.0))
+                .h(px(36.0))
+                .flex()
+                .items_center()
+                .rounded(px(18.0))
+                .text_size(px(16.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .bg(if primary { theme::white(0.92) } else { theme::white(0.16) })
+                .text_color(if primary { theme::black(1.0) } else { theme::white(1.0) })
+                .hover(|d| d.bg(theme::white(0.6)))
+                .child(label)
+        };
+        let yes = button(ui, 0, "Ja, hent", true);
+        let no = button(ui, 1, "Nej tak", false);
+        Some(
+            div()
+                .absolute()
+                .top(px(90.0))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .id("codec-question")
+                        .occlude()
+                        .w(px(520.0))
+                        .p(px(20.0))
+                        .rounded(px(14.0))
+                        .bg(theme::black(0.85))
+                        .flex()
+                        .flex_col()
+                        .gap(px(10.0))
+                        .child(div().text_size(px(20.0)).font_weight(FontWeight::BOLD).child(title))
+                        .child(div().text_size(px(15.0)).line_height(px(21.0)).text_color(theme::white(0.8)).child(text))
+                        .child(div().flex().gap(px(10.0)).child(yes).child(no))
+                        .child(div().text_size(px(13.0)).text_color(theme::white(0.6)).child(attribution)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// The scrub ends at its target: one exact seek, then it plays (play: false for a pause key, which stays paused)
@@ -1043,7 +1113,7 @@ impl Screen for VodScreen {
         self.sub_text = text;
         self.osd_visible = self.osd_shown(now);
         let sig = format!(
-            "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}",
+            "{}|{}|{}|{}|{:.0}|{:.0}|{}|{}|{}|{:?}|{}|{}|{}|{}|{:?}|{}",
             self.shelf.sig(),
             self.where_line,
             self.osd_shown(now),
@@ -1058,7 +1128,8 @@ impl Screen for VodScreen {
             self.problem,
             self.quality,
             self.menu.as_ref().map(|m| m.focus).unwrap_or(999),
-            self.scrub.sig()
+            self.scrub.sig(),
+            self.codec_ask && crate::codec::should_ask()
         );
         let changed = sig != self.seen || shelf_changed || scrub_changed;
         self.seen = sig;
@@ -1149,6 +1220,7 @@ impl Screen for VodScreen {
                 }
             }
             HIT_CARD => self.toggle(env),
+            HIT_CODEC => self.answer_codec(col == 0),
             shelf::HIT_TABS => self.shelf.click_tab(col, env.mono_ms),
             shelf::HIT_TILES => {
                 if let ShelfKey::Play(item) = self.shelf.click_tile(col) {
@@ -1189,6 +1261,9 @@ impl Screen for VodScreen {
         if matches!(ev, BarMouse::Down(_)) {
             // A press on the bar ends a keys' scrub where it is (the drag decides the place)
             self.commit_scrub(env, true);
+        }
+        if matches!(ev, BarMouse::Move(_) | BarMouse::Down(_)) && self.sent && self.dur > 0.0 {
+            self.ask_codec();
         }
         match self.scrub.mouse(env.jobs, ev, if self.sent { self.dur } else { 0.0 }) {
             PointerSeek::To(at) => {
@@ -1379,6 +1454,9 @@ impl Screen for VodScreen {
                 .map(|l| div().px(px(12.0)).py(px(2.0)).rounded(px(6.0)).bg(theme::black(0.72)).text_size(theme::SUBTITLE).line_height(px(46.0)).font_weight(FontWeight::SEMIBOLD).child(l.to_string()).into_any_element())
                 .collect();
             root = root.child(div().absolute().left(px(120.0)).right(px(120.0)).bottom(px(if shown { 170.0 } else { 60.0 })).flex().flex_col().items_center().gap(px(4.0)).children(lines));
+        }
+        if let Some(q) = self.render_codec_question(ui) {
+            root = root.child(q);
         }
         if let Some(m) = self.render_menu(ui) {
             root = root.child(m);

@@ -2,7 +2,8 @@
 //! Tilgængelighed, Kvalitet, OK på et afsnit, Tema and Om, saved in the store at once (the players read the same
 //! wishes, the tiles read OK på et afsnit when they are clicked). The TV remote's rows (Fjernbetjening, Farveknapper)
 //! are left out: the desktop has a keyboard and a mouse. The desktop adds its own row, Tilpas skærmens Hz
-//! (`crate::display`), kept in the store beside core's.
+//! (`crate::display`), kept in the store beside core's, and a distribution build (`h264-cisco`) the switch for Cisco's
+//! OpenH264, Forhåndsvisning ved spoling (`crate::codec`), with Cisco's attribution under it.
 
 use justin_dr_core::session;
 use justin_dr_core::settings::{self, Choice, Effect, SettingId};
@@ -10,6 +11,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 
 use super::{Action, Env, Screen};
+use crate::codec;
 use crate::display;
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
@@ -18,7 +20,10 @@ use crate::ui::Ui;
 /// The Om text with this app's own version (core's crate has another one)
 pub fn about() -> (String, Vec<String>) {
     // JDR_COMMIT: the commit this binary was built from (scripts/remote-build.sh sets it), the GPL-3.0 source it corresponds to
-    settings::about(env!("CARGO_PKG_VERSION"), option_env!("JDR_COMMIT"))
+    let (title, mut paras) = settings::about(env!("CARGO_PKG_VERSION"), option_env!("JDR_COMMIT"));
+    // A distribution build: Cisco's attribution and where its licence is
+    paras.extend(codec::about_line());
+    (title, paras)
 }
 
 /// The rows the desktop shows, in the page's order
@@ -36,12 +41,17 @@ const MATCH_HZ_CHOICES: &[Choice] = &[
     Choice { value: "off", label: "Fra", text: Some("Skærmen bliver ved sin frekvens; 50 billeder i sekundet på en 60 Hz-skærm hakker en smule."), action: None },
 ];
 
+/// Forhåndsvisning ved spoling: the line under it is `codec::status_text` (the state and Cisco's attribution)
+const CODEC_CHOICES: &[Choice] = &[Choice { value: "on", label: "Til", text: None, action: None }, Choice { value: "off", label: "Fra", text: None, action: None }];
+
 /// A row of the page: one of core's settings, or the desktop's own
 #[derive(Clone, Copy)]
 pub enum Row {
     Core(&'static settings::Setting),
     /// Tilpas skærmens Hz
     MatchHz,
+    /// Forhåndsvisning ved spoling (OpenH264 fra Cisco): distribution builds only
+    Codec,
 }
 
 impl Row {
@@ -49,6 +59,7 @@ impl Row {
         match self {
             Row::Core(s) => s.label,
             Row::MatchHz => "Tilpas skærmens Hz",
+            Row::Codec => codec::LABEL,
         }
     }
 
@@ -56,6 +67,7 @@ impl Row {
         match self {
             Row::Core(s) => s.choices,
             Row::MatchHz => MATCH_HZ_CHOICES,
+            Row::Codec => CODEC_CHOICES,
         }
     }
 
@@ -63,6 +75,8 @@ impl Row {
         match self {
             Row::Core(s) => session::settings().current_choice(s.id),
             Row::MatchHz => Some(if display::enabled() { 0 } else { 1 }),
+            // Not asked yet: neither is ticked
+            Row::Codec => codec::choice().map(|on| if on { 0 } else { 1 }),
         }
     }
 
@@ -73,6 +87,18 @@ impl Row {
                 display::set_enabled(value == "on");
                 Effect::None
             }
+            Row::Codec => {
+                codec::set(value == "on");
+                Effect::None
+            }
+        }
+    }
+
+    /// The line under the row for choice `c` (the codec's: its state, whichever choice)
+    fn text(&self, c: Option<usize>) -> String {
+        match self {
+            Row::Codec => codec::status_text(),
+            _ => c.and_then(|c| self.choices().get(c)).and_then(|c| c.text).unwrap_or("").to_string(),
         }
     }
 
@@ -81,13 +107,17 @@ impl Row {
     }
 }
 
-/// The page's rows: core's, with Tilpas skærmens Hz after Kvalitet
+/// The page's rows: core's, with Tilpas skærmens Hz after Kvalitet and (a distribution build) Forhåndsvisning ved
+/// spoling after that
 pub fn rows() -> Vec<Row> {
     let mut out = Vec::new();
     for s in shown_settings() {
         out.push(Row::Core(s));
         if s.id == SettingId::Quality {
             out.push(Row::MatchHz);
+            if codec::offered() {
+                out.push(Row::Codec);
+            }
         }
     }
     out
@@ -97,11 +127,13 @@ pub struct SettingsScreen {
     focus: GridFocus,
     scroll: ScrollHandle,
     placed: bool,
+    /// The codec row's line as last drawn
+    codec_text: String,
 }
 
 impl SettingsScreen {
     pub fn new() -> SettingsScreen {
-        SettingsScreen { focus: GridFocus::default(), scroll: ScrollHandle::new(), placed: false }
+        SettingsScreen { focus: GridFocus::default(), scroll: ScrollHandle::new(), placed: false, codec_text: String::new() }
     }
 
     fn lengths(&self) -> Vec<usize> {
@@ -138,7 +170,11 @@ impl Screen for SettingsScreen {
     }
 
     fn update(&mut self, _env: &mut Env) -> bool {
-        false
+        // Cisco's library being fetched: its line follows (the core wakes the app when the state changes)
+        let now = codec::status_text();
+        let changed = self.codec_text != now;
+        self.codec_text = now;
+        changed
     }
 
     fn key(&mut self, key: Key, env: &mut Env) -> bool {
@@ -218,7 +254,7 @@ impl Screen for SettingsScreen {
                 .collect();
             // The text of the choice in focus on this row (else the current one)
             let shown = if fr == r { Some(fc) } else { current };
-            let text = shown.and_then(|c| row.choices().get(c)).and_then(|c| c.text).unwrap_or("");
+            let text = row.text(shown);
             list = list.child(
                 div()
                     .flex()
@@ -236,6 +272,7 @@ impl Screen for SettingsScreen {
 #[cfg(test)]
 mod tests {
     use super::{Row, about, rows, shown_settings};
+    use crate::codec;
     use justin_dr_core::settings::SettingId;
 
     #[test]
@@ -254,12 +291,30 @@ mod tests {
     #[test]
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
-        assert_eq!(labels, vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Justin's DR"]);
+        let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Justin's DR"];
+        if crate::codec::offered() {
+            want.insert(5, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
+        }
+        assert_eq!(labels, want);
         // The store is the in-memory one in tests
         assert_eq!(Row::MatchHz.current(), Some(0));
         Row::MatchHz.set("off");
         assert_eq!(Row::MatchHz.current(), Some(1));
         Row::MatchHz.set("on");
         assert_eq!(Row::MatchHz.current(), Some(0));
+    }
+
+    #[test]
+    fn the_cisco_switch_and_its_attribution_are_in_distribution_builds_only() {
+        let codec_rows = rows().iter().filter(|r| matches!(r, Row::Codec)).count();
+        let (_, paras) = about();
+        if codec::offered() {
+            assert_eq!(codec_rows, 1);
+            assert!(Row::Codec.text(None).contains("OpenH264 Video Codec provided by Cisco Systems, Inc."));
+            assert!(paras.last().unwrap().contains("OpenH264 Video Codec provided by Cisco Systems, Inc."));
+        } else {
+            assert_eq!(codec_rows, 0);
+            assert!(!paras.iter().any(|p| p.contains("Cisco")));
+        }
     }
 }

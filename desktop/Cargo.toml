@@ -1,6 +1,6 @@
 [package]
 name = "justin-dr"
-version = "0.8.2"
+version = "0.8.3"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
@@ -67,12 +67,22 @@ depends = [
 # GStreamer's plugins (hlsdemux2, the decoders) go in with the library, or the host's plugins meet our libgstreamer
 linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh" }
 
+[features]
+# The scrub preview's H.264 decoder (docs/h264-variants.md in native/): OpenH264 compiled in from source for Justin's
+# own builds (the default), or Cisco's own OpenH264 library, downloaded from Cisco when the user switches it on, for
+# builds handed to others (`scripts/remote-build.sh --dist` = `--no-default-features --features h264-cisco`; Cisco's
+# patent licence covers only its own binaries). Exactly one of the two.
+default = ["h264-source"]
+h264-source = ["justin-dr-core/h264-source"]
+h264-cisco = ["justin-dr-core/h264-cisco"]
+
 [dependencies]
 # GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
 # the default set includes `x11`; without it the Linux platform builds Wayland only.
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
-# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (OpenH264).
+# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (its decoder: the
+# features above).
 justin-dr-core = { path = "../native/core", default-features = false, features = ["safe-storage", "thumbs"] }
 serde_json = "1"
 raw-window-handle = "0.6"
