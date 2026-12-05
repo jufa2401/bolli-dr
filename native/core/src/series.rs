@@ -60,8 +60,7 @@ pub enum UpNext {
     Continue { index: usize, left_s: u32 },
     /// The one after the last one watched
     Next(usize),
-    /// The last episode in story order is finished, nothing after the user's place is left: the season is done
-    /// (index: its first, to see again)
+    /// Every episode is finished: the season is done (index: its first, to see again)
     Done(usize),
 }
 
@@ -104,23 +103,31 @@ pub fn up_next(episodes: &[Item], watched: impl Fn(&str) -> Option<Watched>, las
     let remembered = last.and_then(|id| order.iter().position(|&i| episodes[i].id == id)).filter(|&k| states[order[k]].1 != Seen::New);
     let furthest = order.iter().rposition(|&i| states[i].1 != Seen::New);
     let Some(at) = remembered.or(furthest) else { return Some(UpNext::Start(first)) };
-    let i = order[at];
-    let (w, state) = &states[i];
-    match state {
-        Seen::Partly(_) => {
-            let position = w.as_ref().map_or(0.0, |w| w.position);
-            let duration = episodes[i].duration as f64;
-            if vod::start_from(position, duration) > 0.0 {
-                let left = if duration > position { (duration - position) as u32 } else { 0 };
-                Some(UpNext::Continue { index: i, left_s: left })
-            } else {
-                Some(UpNext::Start(i))
-            }
+    let resume = |i: usize| {
+        let position = states[i].0.as_ref().map_or(0.0, |w| w.position);
+        let duration = episodes[i].duration as f64;
+        if vod::start_from(position, duration) > 0.0 {
+            let left = if duration > position { (duration - position) as u32 } else { 0 };
+            UpNext::Continue { index: i, left_s: left }
+        } else {
+            UpNext::Start(i)
         }
-        _ => match order[at + 1..].iter().find(|&&j| states[j].1 != Seen::Done) {
-            Some(&j) => Some(UpNext::Next(j)),
-            None => Some(UpNext::Done(first)),
-        },
+    };
+    let i = order[at];
+    if let Seen::Partly(_) = states[i].1 {
+        return Some(resume(i));
+    }
+    // Finished: the next one not finished after it; none after it (only the last ones watched, or a newest-first
+    // list without numbers): a part-watched one, else the first not finished. Done only when every one is.
+    if let Some(&j) = order[at + 1..].iter().find(|&&j| states[j].1 != Seen::Done) {
+        return Some(UpNext::Next(j));
+    }
+    if let Some(&j) = order.iter().find(|&&j| matches!(states[j].1, Seen::Partly(_))) {
+        return Some(resume(j));
+    }
+    match order.iter().find(|&&j| states[j].1 != Seen::Done) {
+        Some(&j) => Some(UpNext::Next(j)),
+        None => Some(UpNext::Done(first)),
     }
 }
 
@@ -463,11 +470,43 @@ mod tests {
     #[test]
     fn a_finished_season_is_done() {
         let eps = season();
-        let m: HashMap<&str, Watched> = [("e8", w(1800.0, true))].into();
-        let plan = up_next(&eps, lookup(&m), None).unwrap();
+        let m: HashMap<String, Watched> = (1..=8).map(|n| (format!("e{n}"), w(1800.0, true))).collect();
+        let plan = up_next(&eps, |id| m.get(id).cloned(), None).unwrap();
         assert_eq!(plan, UpNext::Done(0));
         assert_eq!(play_label(&plan, &eps), "Se afsnit 1 igen");
         assert_eq!(plan.badge(), "");
+    }
+
+    #[test]
+    fn only_the_last_episode_finished_is_not_a_finished_season() {
+        let eps = season();
+        let m: HashMap<&str, Watched> = [("e8", w(1800.0, true))].into();
+        // Episodes 1-7 unwatched: 1 is next, the season is not done
+        let plan = up_next(&eps, lookup(&m), None).unwrap();
+        assert_eq!(plan, UpNext::Next(0));
+        assert_eq!(play_label(&plan, &eps), "Afspil afsnit 1");
+        // 1-3 and 8 finished: 4
+        let m: HashMap<&str, Watched> = [("e1", w(0.0, true)), ("e2", w(0.0, true)), ("e3", w(0.0, true)), ("e8", w(0.0, true))].into();
+        assert_eq!(up_next(&eps, lookup(&m), None), Some(UpNext::Next(3)));
+        // A part-watched one earlier in the season wins: continue it
+        let m: HashMap<&str, Watched> = [("e3", w(600.0, false)), ("e8", w(1800.0, true))].into();
+        assert_eq!(up_next(&eps, lookup(&m), Some("e8")), Some(UpNext::Continue { index: 2, left_s: 1200 }));
+        // All but one finished, the remembered one last: the missing one
+        let m: HashMap<String, Watched> = [1, 2, 3, 4, 6, 7, 8].iter().map(|n| (format!("e{n}"), w(1800.0, true))).collect();
+        assert_eq!(up_next(&eps, |id| m.get(id).cloned(), Some("e8")), Some(UpNext::Next(4)));
+    }
+
+    #[test]
+    fn newest_first_without_numbers_is_not_done_after_the_oldest() {
+        // DR's list newest first, no episode numbers: story order is DR's, so the oldest (watched) comes last
+        let eps = vec![ep("c", 0, 1800), ep("b", 0, 1800), ep("a", 0, 1800)];
+        let m: HashMap<&str, Watched> = [("a", w(1800.0, true))].into();
+        let plan = up_next(&eps, lookup(&m), None).unwrap();
+        assert!(!matches!(plan, UpNext::Done(_)), "{plan:?}");
+        assert_eq!(plan, UpNext::Next(0));
+        // All three finished: done
+        let m: HashMap<&str, Watched> = [("a", w(1800.0, true)), ("b", w(0.0, true)), ("c", w(0.0, true))].into();
+        assert_eq!(up_next(&eps, lookup(&m), None), Some(UpNext::Done(0)));
     }
 
     #[test]

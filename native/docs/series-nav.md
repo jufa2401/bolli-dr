@@ -58,7 +58,8 @@ leaving. It costs one page fetch per episode started (DR's page cache keeps it) 
 - **Story order** is by episode number when every episode has one (DR lists some seasons newest first), else DR's.
 - **Where you are**: the episode last started in this series (remembered locally, store key `seriesAt`) if it is in
   the season shown, else the furthest one in story order that has been touched. Part way (past 30 s, not in the last
-  minute): continue it. Finished: the next one in story order not finished. All finished: the season is done (the
+  minute): continue it. Finished: the next one in story order not finished; none after it (only the last ones
+  watched): a part-watched one, else the first not finished. All finished, every episode: the season is done (the
   page moves to the next season; with none, `Se afsnit 1 igen`). Nothing touched: episode 1, no badge.
 - The player's line: `Serie · Sæson 2 · Afsnit 3 af 8` (season only when the series has more than one, `af N` only
   when the number fits the list).
