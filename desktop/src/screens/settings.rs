@@ -15,6 +15,11 @@ use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::Ui;
 
+/// The Om text with this app's own version (core's crate has another one)
+pub fn about() -> (String, Vec<&'static str>) {
+    settings::about(env!("CARGO_PKG_VERSION"))
+}
+
 /// The rows the desktop shows, in the page's order
 pub fn shown_settings() -> Vec<&'static settings::Setting> {
     settings::SETTINGS.iter().filter(|s| !matches!(s.id, SettingId::Remote | SettingId::ColourKeys)).collect()
@@ -171,7 +176,7 @@ impl Screen for SettingsScreen {
         let mut list = div().id("settings").size_full().overflow_y_scroll().restrict_scroll_to_axis().track_scroll(&self.scroll).flex().flex_col().gap(px(26.0)).px(theme::PAD).pt(px(24.0)).pb(px(48.0));
         for (r, row) in rows().into_iter().enumerate() {
             if row.is_about() {
-                let (title, paras) = settings::about();
+                let (title, paras) = about();
                 list = list.child(
                     div()
                         .flex()
@@ -229,13 +234,20 @@ impl Screen for SettingsScreen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Row, rows, shown_settings};
+    use super::{Row, about, rows, shown_settings};
     use justin_dr_core::settings::SettingId;
 
     #[test]
     fn the_tv_remotes_rows_are_left_out_and_ok_pa_et_afsnit_is_shown() {
         let ids: Vec<SettingId> = shown_settings().iter().map(|s| s.id).collect();
         assert_eq!(ids, vec![SettingId::LivePage, SettingId::Subtitles, SettingId::Access, SettingId::Quality, SettingId::OkOnEpisode, SettingId::Theme, SettingId::About]);
+    }
+
+    #[test]
+    fn om_is_justins_dr_with_the_desktop_apps_version_and_credits_bolli_dr() {
+        let (title, paras) = about();
+        assert_eq!(title, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
+        assert!(paras[0].contains("aktiwers"), "{}", paras[0]);
     }
 
     #[test]

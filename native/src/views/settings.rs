@@ -9,6 +9,14 @@ use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::draw_check;
 use std::time::Duration;
 
+/// This app's own version (core's is another crate's, and what the Om pane once showed)
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// What a row shows next to its label: the current choice, and for Om this app's version
+fn row_value(settings: &Settings, id: SettingId) -> String {
+    if id == SettingId::About { APP_VERSION.to_string() } else { settings.value_label(id) }
+}
+
 // The web app's layout (bolli.css .bd-settings-*) x 1.5
 const TITLE_Y: i32 = 60;
 const TITLE_LINE: i32 = 72;
@@ -125,7 +133,7 @@ impl SettingsView {
         ctx.gfx.text_in(F_PANE, &setting.label.to_uppercase(), x, LIST_Y, PANE_TITLE_H, white(0.55));
         let mut y = LIST_Y + PANE_TITLE_H + CHOICES_GAP;
         if setting.id == SettingId::About {
-            let (title, paragraphs) = about();
+            let (title, paragraphs) = about(APP_VERSION);
             ctx.gfx.text_in(F_INFO_TITLE, &title, x, y, 48, white(1.0));
             y += 48;
             for p in paragraphs {
@@ -189,7 +197,7 @@ impl View for SettingsView {
             }
             let c = if selected { white(1.0) } else { white(0.75) };
             ctx.gfx.text_in(F_ROW_LABEL, s.label, LIST_X + ROW_PAD, y, ROW_H, c);
-            let value = self.settings.value_label(s.id);
+            let value = row_value(&self.settings, s.id);
             let value = ctx.gfx.fit(F_ROW_VALUE, &value, LIST_W / 2);
             let w = ctx.gfx.measure(F_ROW_VALUE, &value);
             ctx.gfx.text_in(F_ROW_VALUE, &value, LIST_X + LIST_W - ROW_PAD - w, y, ROW_H, white(0.55));
@@ -278,6 +286,14 @@ mod tests {
         assert_eq!(nav.choice, Some(2));
         assert_eq!(press(&s, &mut nav, Key::Back), Out::Used);
         assert_eq!(nav.choice, None);
+    }
+
+    #[test]
+    fn om_shows_this_apps_version_in_the_row_and_the_pane() {
+        let (s, _) = rig();
+        assert_eq!(row_value(&s, SettingId::About), env!("CARGO_PKG_VERSION"));
+        assert_eq!(row_value(&s, SettingId::Quality), "Automatisk");
+        assert_eq!(about(APP_VERSION).0, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

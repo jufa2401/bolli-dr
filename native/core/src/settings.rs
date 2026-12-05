@@ -9,9 +9,6 @@ use std::sync::Arc;
 
 use crate::api::store::{Store, keys};
 
-/// appinfo.json's version (Cargo.toml's, in the native app)
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 // ---- the values (the web app's strings)
 
 /// What the Live tab and key 5 show
@@ -290,12 +287,13 @@ pub const SUBTITLE_HEADING: &str = "Undertekster";
 pub const ACCESS_HEADING: &str = "Tilgængelighed";
 pub const TITLE: &str = "Indstillinger";
 
-/// The "Om" pane: title and paragraphs (not Android: LG webOS text)
-pub fn about() -> (String, Vec<&'static str>) {
+/// The "Om" pane: title and paragraphs. `app_version` is the version of the app that shows it (its own crate's
+/// `env!("CARGO_PKG_VERSION")`: the TV app and the desktop app are versioned apart from this crate)
+pub fn about(app_version: &str) -> (String, Vec<&'static str>) {
     (
-        format!("Justin's DR {VERSION}"),
+        format!("Justin's DR {app_version}"),
         vec![
-            "En hurtig app til DR's live-kanaler og programmer, til LG webOS og Mac. Bygget på Bolli DR (github.com/aktiwers/bolli-dr).",
+            "En uofficiel afspiller til DR's live-kanaler og programmer, til LG webOS og Mac, skrevet i Rust. Bygget på Bolli DR af aktiwers (github.com/aktiwers/bolli-dr), som er forlægget for udseende og funktioner. GPL-3.0.",
             "Programmer, billeder, navne og logoer er DR's. Justin's DR er ikke en officiel DR-app; log ind med din egen DR-konto.",
             "Tak til Kodi-tilføjelsen for DR TV, yt-dlp, webOS Homebrew og Glasshouse for deres arbejde med DR's og LG's tjenester.",
         ],
@@ -398,7 +396,7 @@ impl Settings {
         SETTINGS.iter().filter(|s| self.is_shown(s.id)).collect()
     }
 
-    /// The row's current value as one of its choices' `value`s ("on"/"off" for Farveknapper; the version for Om)
+    /// The row's current value as one of its choices' `value`s ("on"/"off" for Farveknapper; empty for Om, whose text is `about`)
     pub fn get(&self, id: SettingId) -> String {
         match id {
             SettingId::LivePage => self.live_page().as_str().to_string(),
@@ -409,7 +407,7 @@ impl Settings {
             SettingId::Quality => self.wished_quality().as_str().to_string(),
             SettingId::OkOnEpisode => self.ok_on_episode().as_str().to_string(),
             SettingId::Theme => self.theme_id(),
-            SettingId::About => VERSION.to_string(),
+            SettingId::About => String::new(),
         }
     }
 
@@ -508,7 +506,7 @@ mod tests {
         assert_eq!(store.load::<String>("livePage").as_deref(), Some("guide"));
         assert_eq!(s.value_label(SettingId::Quality), "720p");
         assert_eq!(s.value_label(SettingId::ColourKeys), "Fra");
-        assert_eq!(s.value_label(SettingId::About), VERSION);
+        assert_eq!(s.value_label(SettingId::About), "");
     }
 
     #[test]
@@ -604,8 +602,10 @@ mod tests {
 
     #[test]
     fn about_text() {
-        let (title, paras) = about();
-        assert_eq!(title, format!("Justin's DR {VERSION}"));
+        let (title, paras) = about("9.8.7");
+        assert_eq!(title, "Justin's DR 9.8.7");
         assert_eq!(paras.len(), 3);
+        assert!(paras[0].contains("Bolli DR") && paras[0].contains("aktiwers") && paras[0].contains("github.com/aktiwers/bolli-dr"), "{}", paras[0]);
+        assert!(paras[1].contains("ikke en officiel DR-app"));
     }
 }
