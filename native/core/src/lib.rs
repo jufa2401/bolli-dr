@@ -11,6 +11,9 @@ pub mod aes128;
 pub mod api;
 pub mod danish_time;
 pub mod fmp4;
+/// The scrub preview's H.264 decoder, picked at build time (`h264-source`, `h264-cisco` or none)
+#[cfg(feature = "thumbs")]
+pub mod h264;
 pub mod hls;
 #[cfg(feature = "hlsproxy")]
 pub mod hlsproxy;

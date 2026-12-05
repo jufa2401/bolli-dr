@@ -1,7 +1,10 @@
 //! The scrub preview: the keyframe at the scrub target, from the title's HLS I-frame playlist (`iframes`), cut out
 //! of its fMP4 (`fmp4`), decrypted for DR's AES-128 titles (`aes128`, the key the player's own playlists use) and
-//! decoded to RGBA with OpenH264 (Cisco's software H.264 decoder, compiled from source by `openh264-sys2`, decoder only;
-//! a 640x360 keyframe takes ~1.5 ms on an M1 and an estimated 15-40 ms on the TV's ARM cores). Shared by both apps.
+//! decoded to RGBA with OpenH264 (Cisco's software H.264 decoder; a 640x360 keyframe takes ~1.5 ms on an M1 and an
+//! estimated 15-40 ms on the TV's ARM cores). Shared by both apps. Which OpenH264, if any, is chosen when the app is
+//! built (`h264`): compiled in from source, Cisco's own library loaded at run time, or none. Without a decoder (or
+//! before Cisco's library is switched on) the preview is `Absent` and nothing is fetched: the scrub still works and
+//! its card shows the time only.
 //!
 //! `Preview` is the UI thread's side: `open` names the title's HLS master (nothing is fetched yet), each scrub
 //! press calls `want` with the target and where the next presses would go, `update` (every frame) collects what
@@ -9,7 +12,8 @@
 //! least `MIN_WIDTH` wide, its init section: three small requests). One keyframe is fetched at a time, always the
 //! newest wish, so a held key never queues work; when the wish is shown the next ones in the scrub's direction are
 //! fetched ahead. The last `CACHE_FRAMES` decoded frames are kept (0.9 MB each at 640x360). A title without
-//! I-frame playlists (or with DRM on them) scrubs without a picture: `state()` says `Absent`. A load or keyframe that
+//! I-frame playlists (or with DRM on them), like a build without a decoder, scrubs without a picture: `state()` says
+//! `Absent`. A load or keyframe that
 //! failed (a network blip) is tried again after `RETRY_S` (`TRIES` in all) before it is given up for the title.
 
 use crate::fmp4::{self, AvcConfig};
@@ -76,82 +80,8 @@ impl Frame {
     }
 }
 
-/// One H.264 keyframe (Annex B, led by its SPS/PPS) to RGBA: (width, height, pixels). OpenH264's decoder is
-/// called directly (`openh264-sys2`): the `openh264` crate's API table also links the encoder, ~330 KB on armv7.
-pub fn decode(annex_b: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
-    use openh264_sys2 as sys;
-    use std::os::raw::{c_int, c_void};
-    use std::ptr::null_mut;
-
-    struct Dec(*mut sys::ISVCDecoder);
-    impl Drop for Dec {
-        fn drop(&mut self) {
-            // SAFETY: created by WelsCreateDecoder and not freed elsewhere; Uninitialize is valid after a failed
-            // Initialize too (OpenH264's own wrapper does the same)
-            unsafe {
-                if let Some(un) = (**self.0).Uninitialize {
-                    un(self.0);
-                }
-                sys::source::APILoader::WelsDestroyDecoder(self.0);
-            }
-        }
-    }
-    let len = c_int::try_from(annex_b.len()).map_err(|_| "keyframe too big")?;
-    if len == 0 {
-        return Err("empty keyframe".into());
-    }
-    let mut raw: *mut sys::ISVCDecoder = null_mut();
-    // SAFETY: the out pointer is valid; a non-zero result or null leaves nothing to free
-    if unsafe { sys::source::APILoader::WelsCreateDecoder(&mut raw) } != 0 || raw.is_null() {
-        return Err("decoder: not created".into());
-    }
-    let dec = Dec(raw);
-    // SAFETY: `dec.0` points at the decoder's vtable pointer for as long as `dec` lives; every buffer passed below
-    // outlives its call, and the picture's planes are read before the decoder is dropped
-    unsafe {
-        let vt = &**dec.0;
-        let params = sys::SDecodingParam {
-            pFileNameRestructed: null_mut(),
-            uiCpuLoad: 0,
-            uiTargetDqLayer: 0,
-            eEcActiveIdc: 0,
-            bParseOnly: false,
-            sVideoProperty: sys::SVideoProperty { size: 0, eVideoBsType: 0 },
-        };
-        if let Some(set) = vt.SetOption {
-            let mut quiet: c_int = sys::WELS_LOG_QUIET as c_int;
-            set(dec.0, sys::DECODER_OPTION_TRACE_LEVEL, (&raw mut quiet).cast::<c_void>());
-        }
-        if (vt.Initialize.ok_or("no Initialize")?)(dec.0, &params) != 0 {
-            return Err("decoder: not initialised".into());
-        }
-        let mut dst = [null_mut::<u8>(); 3];
-        let mut info: sys::SBufferInfo = std::mem::zeroed();
-        let state = (vt.DecodeFrameNoDelay.ok_or("no DecodeFrameNoDelay")?)(dec.0, annex_b.as_ptr(), len, dst.as_mut_ptr(), &mut info);
-        if state != 0 {
-            return Err(format!("decode: state {state:#x}"));
-        }
-        // A decoder that holds the picture back gives it on flush
-        if info.iBufferStatus != 1 {
-            if let Some(flush) = vt.FlushFrame {
-                flush(dec.0, dst.as_mut_ptr(), &mut info);
-            }
-        }
-        if info.iBufferStatus != 1 || dst.iter().any(|p| p.is_null()) {
-            return Err("no picture".into());
-        }
-        let b = info.UsrData.sSystemBuffer;
-        let (w, h) = (b.iWidth.max(0) as usize, b.iHeight.max(0) as usize);
-        let (ys, uvs) = (b.iStride[0].max(0) as usize, b.iStride[1].max(0) as usize);
-        if w == 0 || h == 0 || ys < w || uvs < w.div_ceil(2) {
-            return Err(format!("odd picture {w}x{h}"));
-        }
-        let y = std::slice::from_raw_parts(dst[0], ys * h);
-        let u = std::slice::from_raw_parts(dst[1], uvs * h.div_ceil(2));
-        let v = std::slice::from_raw_parts(dst[2], uvs * h.div_ceil(2));
-        Ok((w as u32, h as u32, i420_to_rgba(y, u, v, w, h, ys, uvs)))
-    }
-}
+/// One H.264 keyframe (Annex B, led by its SPS/PPS) to RGBA with the build's decoder (`h264`)
+pub use crate::h264::decode;
 
 /// 4:2:0 planes (limited range, BT.709: DR's HD ladder) to RGBA, integer maths
 pub fn i420_to_rgba(y: &[u8], u: &[u8], v: &[u8], w: usize, h: usize, ys: usize, uvs: usize) -> Vec<u8> {
@@ -272,6 +202,8 @@ pub struct Preview {
     /// The load that failed (tried again when due)
     load_failed: Option<Failed>,
     failed: HashMap<usize, Failed>,
+    /// Tests: behave as a build without a decoder
+    no_decoder: bool,
 }
 
 impl Preview {
@@ -282,17 +214,24 @@ impl Preview {
     /// The title's HLS master (its upstream address, not a proxy's). The same address again keeps what is loaded.
     pub fn open(&mut self, master_url: &str) {
         if self.master.as_deref() != Some(master_url) {
-            *self = Preview { master: Some(master_url.to_string()), ..Preview::default() };
+            *self = Preview { master: Some(master_url.to_string()), no_decoder: self.no_decoder, ..Preview::default() };
         }
+    }
+
+    /// Whether keyframes can be decoded now (`h264::available`; a test can take the decoder away)
+    fn decoder(&self) -> bool {
+        !self.no_decoder && crate::h264::available()
     }
 
     /// No title (an MP4, the end): nothing to show
     pub fn close(&mut self) {
-        *self = Preview::default();
+        *self = Preview { no_decoder: self.no_decoder, ..Preview::default() };
     }
 
+    /// `Absent` also while there is no decoder (none built in, or Cisco's library not switched on or not loaded yet:
+    /// once it is, the next wish loads the title's keyframes)
     pub fn state(&self) -> State {
-        if self.absent || (self.master.is_none() && self.load.is_none()) {
+        if self.absent || (self.master.is_none() && self.load.is_none()) || !self.decoder() {
             State::Absent
         } else if self.source.is_some() {
             State::Ready
@@ -307,7 +246,7 @@ impl Preview {
     }
 
     fn want_at(&mut self, jobs: &Jobs, seconds: f64, ahead: &[f64], now: Instant) {
-        if self.absent || self.master.is_none() {
+        if self.absent || self.master.is_none() || !self.decoder() {
             return;
         }
         self.start_load(jobs, now);
@@ -343,7 +282,7 @@ impl Preview {
 
     /// The frame to show while scrubbing: the wanted one, or the nearest that arrived until it is in
     pub fn frame(&self) -> Option<&Arc<Frame>> {
-        self.shown.as_ref()
+        self.shown.as_ref().filter(|_| self.decoder())
     }
 
     /// Every frame: collects finished work and starts the next. True when the frame to show changed.
@@ -354,7 +293,7 @@ impl Preview {
     fn update_at(&mut self, jobs: &Jobs, now: Instant) -> bool {
         let mut changed = false;
         // A failed load whose retry is due, while a wish waits for it
-        if self.wish.is_some() && !self.absent {
+        if self.wish.is_some() && !self.absent && self.decoder() {
             self.start_load(jobs, now);
         }
         if let Some(r) = self.load.as_mut().and_then(|p| p.poll()) {
@@ -435,10 +374,11 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fmp4::tests::{TESTSRC, split};
 
+    #[cfg(feature = "h264-source")]
     #[test]
     fn the_fixture_keyframe_decodes_to_its_picture() {
+        use crate::fmp4::tests::{TESTSRC, split};
         let (init, frag) = split(TESTSRC);
         let cfg = fmp4::avc_config(init).unwrap();
         let (w, h, px) = decode(&fmp4::annex_b(&cfg, fmp4::first_sample(frag).unwrap())).unwrap();
@@ -580,5 +520,58 @@ mod tests {
         // Another title starts over
         p.open("https://x/other.m3u8");
         assert!(p.failed.is_empty() && p.load_failed.is_none());
+    }
+
+    #[test]
+    fn without_a_decoder_a_title_is_absent_and_nothing_is_fetched() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut p = Preview { no_decoder: true, ..Preview::new() };
+        p.open("https://example.invalid/master.m3u8");
+        assert_eq!(p.state(), State::Absent, "the card shows the time only");
+        p.want(&jobs, 10.0, &[20.0]);
+        assert!(p.load.is_none() && p.busy.is_none() && p.wish.is_none());
+        assert!(!p.update(&jobs));
+        assert!(p.frame().is_none());
+        // Another title, closed and opened again: still without
+        p.open("https://example.invalid/other.m3u8");
+        p.close();
+        p.open("https://example.invalid/master.m3u8");
+        p.want(&jobs, 10.0, &[]);
+        assert!(p.load.is_none() && p.state() == State::Absent);
+        // A frame decoded before the decoder went away (Cisco's switched off) is not shown
+        let index = iframes::parse_index(include_str!("../tests/fixtures/iframes_clear.m3u8"), "https://x/i.m3u8").unwrap();
+        let avc = AvcConfig { nal_len: 4, sps: vec![vec![0x67]], pps: vec![vec![0x68]] };
+        p.source = Some(Arc::new(Source { index, avc, keys: Mutex::new(HashMap::new()) }));
+        p.shown = Some(Arc::new(Frame { index: 0, start: 0.0, width: 1, height: 1, rgba: vec![0; 4] }));
+        assert!(p.frame().is_none() && p.state() == State::Absent);
+    }
+
+    #[test]
+    fn without_a_decoder_the_scrub_still_commits_its_seek() {
+        // The TV's and the desktop's scrub drive the shared Scrubber and the Preview side by side
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut p = Preview { no_decoder: true, ..Preview::new() };
+        p.open("https://example.invalid/master.m3u8");
+        let mut keys = crate::scrub::Scrubber::default();
+        let target = keys.press(0, 1, 600.0, 3600.0, true);
+        p.want(&jobs, target, &keys.ahead(AHEAD));
+        let target = keys.press(100, 1, 600.0, 3600.0, true);
+        p.want(&jobs, target, &keys.ahead(AHEAD));
+        assert!(target > 600.0);
+        assert_eq!(p.state(), State::Absent);
+        let end = keys.commit().expect("a scrub that moved commits one seek");
+        assert_eq!(end.at, target);
+        p.stop();
+        assert!(p.frame().is_none() && p.load.is_none());
+    }
+
+    #[test]
+    fn whether_previews_show_follows_the_build_s_decoder() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut p = Preview::new();
+        p.open("https://example.invalid/master.m3u8");
+        p.want(&jobs, 10.0, &[]);
+        assert_eq!(p.load.is_some(), crate::h264::available());
+        assert_eq!(p.state() == State::Loading, crate::h264::available());
     }
 }
