@@ -1,5 +1,8 @@
 # Hide/unhide, relaunch and the remote's keys on LG's SDL (research for the gaps branch)
 
+Since 0.10 the app runs on SDL3 (LG's SDL2 is the fallback): its key and window events are translated to the SDL2 numbers
+below, see `docs/sdl3.md`.
+
 No TV was touched. Everything below is from published sources; each claim a TV test must still confirm has a log line.
 
 ## Hidden, shown, relaunched
@@ -10,7 +13,7 @@ No TV was touched. Everything below is from published sources; each claim a TV t
   `docs/measurements/pr84-wayland-lifecycle-2026-09-11.md`, device-measured on webOS 4.10) acts on exactly those four, treats WILL and
   DID as the same edge ("a platform that sends only DID background is enough on its own"), and measured that the app keeps presenting
   up to 60 fps in the background unless it stops drawing, and that the webOS 4 Home ribbon does *not* background the app.
-  `lifecycle.rs` does the same: `edge_of` maps the four events (and the window events HIDDEN 2 / SHOWN 1 / MINIMIZED 9 / RESTORED 10,
+  `lifecycle.rs` does the same: `edge_of` maps the four events (and the window events HIDDEN 2 / SHOWN 1 / MINIMIZED 7 / RESTORED 9 (stock SDL2; 9/10 before 0.10),
   sub-event byte at +12 as in stock SDL, unverified on LG's layout; focus lost/gained is deliberately not an edge), a repeated edge
   is nothing, and while hidden `app.rs` does not draw and sleeps.
 - **Relaunch while running.** The Application Manager (SAM) sends the parameters of a launch of a running app to the `registerApp`

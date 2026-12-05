@@ -32,6 +32,10 @@ writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   iconColor: "#0d0d12",
 }, null, 4) + "\n");
 
+// Which SDL the binary draws with (docs/sdl3.md): SDL3 linked in with the TV's SDL2 as fallback, or an SDL2-only rollback
+const sdl3 = readFileSync(bin).includes(Buffer.from("libwayland-webos-client.so.1")); // a string only SDL3's code has
+console.log(`backend: ${sdl3 ? "SDL3 (SDL2 fallback)" : "SDL2 only"}`);
+
 const installedKb = Math.ceil(statSync(bin).size / 1024) + 64;
 writeFileSync(join(stage, "control/control"), [
   `Package: ${id}`,
