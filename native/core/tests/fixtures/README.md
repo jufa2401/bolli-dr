@@ -22,22 +22,22 @@ parsers read or the app talks to DR with: field names and nesting, `type` / `tem
 
 ## Changing them
 
-Edit by hand, keeping the shape, then `INSTA_UPDATE=always cargo test -p justin-dr-core --test snapshots` and read the
+Edit by hand, keeping the shape, then `INSTA_UPDATE=always cargo test -p kanal-core --test snapshots` and read the
 snapshot diff (`cargo insta review`): it should show only what you changed. If DR changes its format, copy the new
 *structure* from a real answer and invent the content again; do not commit the real answer (programme text, subtitles
 and artwork addresses are DR's).
 
 The tests that need the real service (`tests/thumbs_live.rs` and
 `hlsproxy::tests::live_encrypted_dr_stream_decrypts_to_fmp4`, all `#[ignore]`) take the master URLs from
-`JDR_LIVE_CLEAR_MASTER` / `JDR_LIVE_ENCRYPTED_MASTER`; none is kept here.
+`KANAL_LIVE_CLEAR_MASTER` / `KANAL_LIVE_ENCRYPTED_MASTER`; none is kept here.
 
 ## AES-128 fixtures (made by openssl, not DR)
 
-Independent of the RustCrypto crates `aes128.rs` wraps, for `aes128::tests`. Key `JustinsDR-aes-12`; plain texts:
+Independent of the RustCrypto crates `aes128.rs` wraps, for `aes128::tests`. Key `Kanal-aes128-key`; plain texts:
 the first fragment (moof+mdat, bytes 772..4338) of `iframe_testsrc.mp4` (ffmpeg's `testsrc`, synthetic), and the text
 in the test.
 
-    openssl enc -aes-128-cbc -K 4a757374696e7344522d6165732d3132 -iv 00000000000000000000000000000007 \
+    openssl enc -aes-128-cbc -K 4b616e616c2d6165733132382d6b6579 -iv 00000000000000000000000000000007 \
         -in frag.bin -out iframe_testsrc_seq7.aes        # IV = media sequence 7, as DR's I-frame entries
-    openssl enc -aes-128-cbc -K 4a757374696e7344522d6165732d3132 -iv 0f1e2d3c4b5a69788796a5b4c3d2e1f0 \
+    openssl enc -aes-128-cbc -K 4b616e616c2d6165733132382d6b6579 -iv 0f1e2d3c4b5a69788796a5b4c3d2e1f0 \
         -in plain.txt -out aes128_text.aes               # an explicit IV attribute

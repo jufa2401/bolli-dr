@@ -1,6 +1,6 @@
 # Video in the desktop app
 
-GPUI has no video element. **Decision (Justin, 2026-12-04): each OS plays video with its own player**, behind one
+GPUI has no video element. **Decision (2026-12-04): each OS plays video with its own player**, behind one
 Rust trait (`src/player/mod.rs`, `trait Player`: load / play / pause / seek / position / duration / state /
 poll_events / set_video_rect / stats / stop). The mpv options (libmpv render API into a GPUI image, or an
 mpv-owned window) were dropped before they were prototyped, so there are no numbers for them here.
@@ -11,7 +11,7 @@ mpv-owned window) were dropped before they were prototyped, so there are no numb
 | Linux (Wayland) | GStreamer `playbin3` (hlsdemux2) + `waylandsink` (gstreamer-rs 0.25) — `src/player/gst.rs` | a `wl_subsurface` "holder" **below** GPUI's `wl_surface`; waylandsink draws in a subsurface of the holder |
 
 The scrub preview's keyframes are the one place where the app decodes video itself: DR's I-frame playlist entries are decoded
-by OpenH264 in `justin-dr-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
+by OpenH264 in `kanal-core` (`thumbs`, software, on a worker), the same on both OSes, while all playback stays with the
 OS player (`native/docs/scrubbing.md`).
 
 ## The overlay: video under a transparent GPUI window
@@ -33,7 +33,7 @@ frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
   position, a click or drag on the bar (on release), the skip buttons, Start forfra and a scrub's target (0.8.0: the
   arrow presses only move a target while the picture holds, `native/docs/scrubbing.md`; one exact seek when they rest).
   `Seek::Fast` (plain `seekToTime:`, the keyframe before; GStreamer `KEY_UNIT`) is no longer used by the keys. Before,
-  a resume at 1:47 started at 1:42; measured on the mini (626929): resume 108 s → playing at 108.05 s, clicks on the
+  a resume at 1:47 started at 1:42; measured on an M1 Mac mini (626929): resume 108 s → playing at 108.05 s, clicks on the
   bar 533.17 s → 533.2 s and 1000.85 s → 1000.8 s (paused, `--stats`).
 - Wayland: `waylandsink` embeds by creating a subsurface of the surface it is given, and Wayland stacks a new
   subsurface *above* its parent, which would cover the UI. So the app creates its own subsurface first, on
@@ -54,7 +54,7 @@ process, in % of **one** core (the M1 has 8, so 100 % = 1/8 of the machine). The
 Dropped frames and stalls come from `AVPlayerItem.accessLog` (summed over all events); the app prints them
 every 5 s with `--stats`.
 
-| Run | Variant played | justin-dr | VTDecoderXPCService | coreaudiod | WindowServer | Dropped frames | Stalls |
+| Run | Variant played | kanal | VTDecoderXPCService | coreaudiod | WindowServer | Dropped frames | Stalls |
 |---|---|---|---|---|---|---|---|
 | Idle desktop, app not running | – | – | – | 0.0 | 0.3 | – | – |
 | DR1, 1280x720 window | 1280x720p50, 6.1 Mbit/s (AVPlayer caps the variant to the layer size) | 5.9 (max 12.8) | 4.4 | 6.1 | 32.0 | 17, all at start (variant switch) | 0 |
@@ -77,24 +77,24 @@ every 5 s with `--stats`.
   proxy: 1920x1080 after 5 s, 0 dropped frames over 41 s (`screenshots-local/macos-encrypted-vod.jpg`). The TV's
   decrypting proxy (`native/src/hlsproxy.rs`) is **not needed on macOS**.
 
-Reproduce: `target/release/justin-dr --play DR1 --stats --quit-after 100 --size 1920x1080`,
+Reproduce: `target/release/kanal --play DR1 --stats --quit-after 100 --size 1920x1080`,
 and in another shell `top -l 31 -s 2 -stats pid,command,cpu -o cpu`.
 
-### On demand in the full app (step 2, justin-dr-core)
+### On demand in the full app (step 2, kanal-core)
 
-Same machine and method, 2026-12-04: the full app on justin-dr-core, title 626929 ("The Other Bennet Sister" episode
+Same machine and method, 2026-12-04: the full app on kanal-core, title 626929 ("The Other Bennet Sister" episode
 1, `/dk/encrypted/` fMP4 AES-128, 1080p25) played from DR's address by
-`target/release/justin-dr --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
+`target/release/kanal --play-path /episode/the-other-bennet-sister_626929 --size 1920x1080 --stats --quit-after 100`,
 `top` from 25 s after launch for 60 s (30 samples), subtitles (DR's WebVTT) on, the bar hidden.
 
 | Process | CPU avg (% of one core) | max |
 |---|---|---|
-| justin-dr | 5.2 | 11.2 |
+| kanal | 5.2 | 11.2 |
 | VTDecoderXPCService | 2.8 | 3.4 |
 | coreaudiod | 5.5 | 5.7 |
 | WindowServer | 21.9 | 24.0 |
 
-AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; justin-dr RSS 125 MB. The app
+AVPlayer played the 1920x1080 variant (6.5 Mbit/s), 0 dropped frames, 0 stalls; kanal RSS 125 MB. The app
 redraws only when what shows changes (the subtitle text, the second of the clock): a tick every 100 ms reads the
 position, a frame is drawn about once a second. Screenshots (local only, not in the repository): `screenshots-local/desktop-vod-*.jpg`.
 
@@ -105,10 +105,10 @@ Same machine and method (60 s of `top -l 31 -s 2` from 25 s after launch, first 
 space (`--fullscreen`, the window's green button / ⌃⌘F), the bar hidden. Live = DR1 1920x1080p50 8.6 Mbit/s;
 on demand = 626929 1920x1080p25 6.5 Mbit/s with DR's subtitles. Runs another agent's app overlapped (a second GPUI
 window on the same screen) were thrown away and run again; every kept run shows a frame rate in every `--stats`
-line (the video was on screen). Each run: `justin-dr … --fullscreen --stats --quit-after 100 --size 1920x1080`,
+line (the video was on screen). Each run: `kanal … --fullscreen --stats --quit-after 100 --size 1920x1080`,
 the mouse left still in the middle of the screen.
 
-| Run | justin-dr | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
+| Run | kanal | VTDecoderXPCService | coreaudiod | **WindowServer** (avg, max) |
 |---|---|---|---|---|
 | Live, 1920x1080 window | 5.7 | 4.0 | 5.9 | **38.9** (41.1) |
 | Live, full screen (3 runs) | 6.6 / 5.8 / 6.1 | 4.9 / 4.8 / 5.2 | 6.0 / 5.8 / 5.9 | **19.4 / 18.5 / 18.8** (max 22.7) |
@@ -124,14 +124,14 @@ the mouse left still in the middle of the screen.
   composite). Full screen live 1080p50 now costs about 36 % of one core in total (app 6, decoder 5, audio 6,
   WindowServer 19), against 57 % in a window.
 - **Hiding GPUI's layer while the bar is gone gave nothing measurable**, so it was **not kept**. The experiment
-  (`JDR_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
+  (`KANAL_VIDEO_ONLY`, removed again) did one of three things whenever the player was in full screen with nothing
   drawn over the picture (bar gone, no subtitle line, no toast): `setHidden:YES` on GPUIView's `CAMetalLayer` (the
   view stays, so it keeps the keys and the mouse moves that bring the bar back); that plus the window made opaque
   and black; or the video's view moved above GPUI's. Live: 18.9 % (off, mean of 3) vs 18.5 % (layer hidden, mean
   of 3), 18.7 % (opaque), 18.6 % (above), all inside the off runs' own spread (18.5–19.4). On demand: 9.5 % (off)
   vs 10.3 % (hidden). The gap to "zero" that a direct-to-display (independent flip) path would give did not open.
 - Why not, as far as can be told from here: WindowServer only scans a layer out directly when it can put it on a
-  hardware display plane. The mini's only "display" is a BetterDisplay **virtual** screen (`CGVirtualDisplay`, used
+  hardware display plane. The test Mac mini's only "display" is a BetterDisplay **virtual** screen (`CGVirtualDisplay`, used
   for Sunshine streaming), whose frames WindowServer renders into a buffer anyway; and macOS put a persistent
   notification banner ("Steam is running in the background") over the full-screen space in every run, which also
   forces compositing. Both are worth a re-run on a real HDMI/DisplayPort display before ruling the idea out for
@@ -148,7 +148,7 @@ not "ready for display" in PiP, which the state check allows for), and the windo
 (⌘H). The delegate's `restoreUserInterfaceForPictureInPictureStop` unhides the app, deminiaturises the window and
 brings it forward before the video comes back, so PiP's "back to the app" button returns to the player.
 
-Checked on the mini (`docs/screenshots-local/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
+Checked on an M1 Mac mini (`docs/screenshots-local/macos-pip-live.jpg`): live DR1 with `--pip` (PiP 0.6 s after Playing),
 P twice (on, back), on demand 626929 through the Vindue menu (CGEvent clicks), then Vindue › Minimer (the window left
 the screen, playback went on in PiP: `--stats` position advancing), then PiP's back button (top right of the PiP
 window, shown after a click in it): log `Pip(Restored)` then `Pip(Stopped)` and the window back on screen at its
@@ -171,7 +171,7 @@ The rate comes from AVPlayer's measured `currentVideoFrameRate`, which wanders (
 for DR1, lower while playback starts): the median of 20 samples, snapped to 23.976/24/25/29.97/30/50/59.94, and
 only once that has held for 10 more samples (without that, 626929's first window snapped to 23.976).
 
-On the mini it cannot switch: every mode the virtual display lists is 60 Hz. The app logs, once per run,
+On the test Mac mini it cannot switch: every mode the virtual display lists is 60 Hz. The app logs, once per run,
 `display 4: 50.00 fps video at 60 Hz: no mode at this size fits (rates at 1920x1080: 60)` for DR1 and the same at
 25.00 fps for 626929. **The switch and the restore are therefore untested on hardware**; the mode choice is covered
 by tests (`display::tests`: 50 Hz before 100 Hz, never 25 Hz, same size only, HiDPI stays HiDPI, 60 Hz kept for
@@ -180,13 +180,13 @@ switches, as with any mode change.
 
 ## Linux (Wayland)
 
-**Runs on justin-aorus** (2026-12-05: CachyOS, GNOME Shell 51.2 Wayland, NVIDIA 580xx, GStreamer 1.28.9, Arch
+**Runs on a Linux PC** (2026-12-05: CachyOS, GNOME Shell 51.2 Wayland, NVIDIA 580xx, GStreamer 1.28.9, Arch
 rust 1.100.1), built natively with `cargo build --release --locked` (~3 min on 12 cores,
-`CARGO_TARGET_DIR=/mnt/games/.cargo-target/justin-dr`), Wayland only (`x11rb` not in the graph, no libX11/libxcb
+`CARGO_TARGET_DIR=/mnt/games/.cargo-target/kanal`), Wayland only (`x11rb` not in the graph, no libX11/libxcb
 in `ldd`). Measured in his GNOME session over SSH (`WAYLAND_DISPLAY=wayland-0`), 10 `top` samples × 2 s from 15 s
 after launch, % of one core:
 
-| Run | Video | justin-dr | gnome-shell | NVDEC | Dropped |
+| Run | Video | kanal | gnome-shell | NVDEC | Dropped |
 |---|---|---|---|---|---|
 | DR1, 1280x720 window | 1920x1080p50, `nvh264dec` | 4.5 (max 5.5) | 4.0 | 7.6–8 % | 0 |
 | DR1, full screen 2560x1440 | 1920x1080p50, `nvh264dec` | 4.3 (max 5.0) | 4.0 | 7.6 % | 0 |
@@ -194,7 +194,7 @@ after launch, % of one core:
 
 RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
 
-- Decoders: `playbin3` autoplugs by rank. Unless `JDR_HWDEC=0`, `GstPlayer::new` raises the rank of the hardware
+- Decoders: `playbin3` autoplugs by rank. Unless `KANAL_HWDEC=0`, `GstPlayer::new` raises the rank of the hardware
   decoders that are present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback.
   On the PC `nvh264dec` is picked (the `--stats` line says `decoder=nvh264dec`). There is no VA-API there
   (no nvidia-vaapi-driver), so no `vah264dec`.
@@ -216,9 +216,9 @@ RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of 
   `wl_subsurface.place_below(<GPUI's surface>)`, waylandsink's subsurfaces parented to the holder.
 - Scrub previews (core `thumbs`, OpenH264): `cargo test --release --test thumbs_live -- --ignored encrypted` with
   626929's master passed on the PC (index 178 keyframes in 80 ms, fetch+decrypt+decode 16–24 ms per keyframe).
-- Headless tests have no audio server: set `JDR_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
+- Headless tests have no audio server: set `KANAL_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
 - Stats come from waylandsink's `stats` property (`rendered`, `dropped`), the decoder from the pipeline's
   `Decoder/Video` element.
-- Keys into the window over SSH: `ydotoold` (Justin is in `input`) + `ydotool key 106:1 106:0`, only while
+- Keys into the window over SSH: `ydotoold` (the user must be in the `input` group) + `ydotool key 106:1 106:0`, only while
   `WAYLAND_DEBUG` shows the app's `wl_keyboard.enter` last (else they land in another app). GNOME refuses
-  D-Bus screenshots, so what the picture looks like needs Justin's eyes.
+  D-Bus screenshots, so what the picture looks like needs a person's eyes.

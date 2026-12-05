@@ -1,6 +1,6 @@
-# Justin's DR TV app: road to feature parity with Bolli DR's web app
+# Kanal TV app: road to feature parity with Bolli DR's web app
 
-The web app (`src/`, ~11.9k lines TypeScript, runs in WebAppMgr/Chrome 68) is the spec. The native app
+The web app (Bolli DR's `src/`, ~11.9k lines TypeScript, runs in WebAppMgr/Chrome 68; not in this repo: its paths below (`src/…`, `*.ts`, `apps/bolli-dr/…`) are in [aktiwers/bolli-dr at efcdf04](https://github.com/aktiwers/bolli-dr/tree/efcdf04991e726bfd9cf241499e9430f65e43193)) is the spec. The native app
 (`native/`, Rust, armv7 glibc 2.28, webosbrew's SDL3 linked in, the TV's SDL2 as fallback) must do everything it does.
 Tick items off here as they land on the TV, with the commit that did it.
 
@@ -21,11 +21,11 @@ Tick items off here as they land on the TV, with the commit that did it.
 
 ## What has run on the TV
 
-The "pending TV test" tags below date from phases built without TV access (0.4.0 to 0.10.0). Justin has since used the
+The "pending TV test" tags below date from phases built without TV access (0.4.0 to 0.10.0). The maintainer has since used the
 app on the CX (0.10.x); only what that evidence shows is marked verified, everything else keeps its tag until a recorded
 test (`docs/tv-test.md`) confirms it:
 
-- **Verified (0.10.x, Justin's use and the app's log):** the SDL3 build starts on the GPU renderer (`sdl3: renderer opengles2,
+- **Verified (0.10.x, the maintainer's use and the app's log):** the SDL3 build starts on the GPU renderer (`sdl3: renderer opengles2,
   output 1920x1080, vsync true, panel 3840x2160, refresh 120 Hz`); a title starts and plays through the media server
   (`start: ... ok->picture 1376 ms`; on-demand playback needs the login, so the login on a real DR account worked too); the series features (where am I, badges, episodes shelf, next episode); scrubbing with
   the preview card (log: 159 keyframes of 640x360 loaded, seek and play ok).
@@ -114,7 +114,7 @@ Phase B, 0.5.0, built and unit-tested on the host only (the TV was off limits): 
   I-frame playlist decoded with OpenH264, AES-128 titles too; `core/src/thumbs.rs`, `views/scrub.rs`), ONE seek when the presses
   rest 1 s or on OK/▶ and then it plays (also from pause), ⏸ seeks and stays paused, Back undoes; OK pause/play otherwise; the
   position between the media server's reports is carried on by the clock. Host-tested (decoder on real DR keyframes on the
-  mini); worked on the TV in 0.10.x (159 keyframes of 640x360 loaded, seek and play ok); still a pending TV test: the decode
+  M1 Mac mini); worked on the TV in 0.10.x (159 keyframes of 640x360 loaded, seek and play ok); still a pending TV test: the decode
   time on the TV's CPU, the media server's seek while paused then Resume
 - [x] Player menu: Undertekster, Tilgængelighed (where DR has versions), Start forfra, Næste afsnit, Gå til programsiden
   (`ui/pmenu.rs`; pending TV test). No quality group: the web app has quality in Indstillinger only
@@ -170,7 +170,7 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 - [x] Min liste: a plus/check "Min liste" button next to Afspil on the detail page (0.8.1, below), and LIST on a tile (detail, page, grid), 0 twice on a
   "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
   LIST's SDL scancode is unmeasured (candidate 1056 in the table, see Core; `keys.conf` binds the real one)
-- [x] Persistence at start: `session::init()` opens the store (`$JUSTIN_DR_DATA_DIR`, else `/media/developer/org.justin.dr.native-data` on the TV,
+- [x] Persistence at start: `session::init()` opens the store (`$KANAL_DATA_DIR`, else `/media/developer/dk.kanal.tv-data` on the TV,
   `src/datadir.rs`; the app runs as a jailed user that cannot write `$HOME`, so until 0.10.1 the data was in `/tmp` and lost at a
   reboot; persistence across a TV reboot of the new dir is unverified, see `docs/account.md`), wishes and resume positions are store-backed (3b3edaa)
 
@@ -221,7 +221,7 @@ timing, network-back retry, LIST/GUIDE key table. What is left:
 
 ## UI API (how a phase plugs in a screen)
 
-Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `core/` (the `justin-dr-core` crate shared with the desktop app: `api/` DR's API, `live/`, `misc/` models, settings, session, store, hlsproxy; see `core/README.md`).
+Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/` (screens), `core/` (the `kanal-core` crate shared with the desktop app: `api/` DR's API, `live/`, `misc/` models, settings, session, store, hlsproxy; see `core/README.md`).
 
 - **A screen** implements `ui::view::View` (= `core/view.ts`): `draw(ctx)` every frame it is in front,
   `key(ctx, Key) -> bool` (true = used; unused keys go to the shell: Up at the top of a section goes to the menu,
@@ -281,14 +281,14 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
 ## Working on it
 
 - Build: `cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28` (PATH needs zig, see
-  `~/workspace/bolli-dr-harness/bolli_helpers.py` (serves IPKs from that dir on :8977)), package `bun scripts/package.ts`, install via HBC.
-  Helpers: `build_native()`, `install_native()` in that file.
-- TV: `~/bin/tv` (install, launch, close, keys, shot, run, sh). Log: `/tmp/justin-dr-tv.log` on the TV.
+  the README's build section), package `bun scripts/package.ts` (`native/dist/dk.kanal.tv_<version>_arm.ipk`), install via HBC.
+  Serve the IPK over HTTP and install it with the Homebrew Channel or webOS Dev Manager (README: Install).
+- TV: a `tv` CLI of your own (`TV_BIN`; install, launch, close, keys, shot, run, sh; it knows the TV's address). Log: `/tmp/kanal-tv.log` on the TV.
   Screenshots don't show the video plane.
 - Don't leave the TV in a different state: note the foreground app first, restore it after.
-- One-command TV smoke test (only when Justin asks for a TV test): `bun scripts/tv-smoke.ts` (`--dry-run` first); which items it
+- One-command TV smoke test (only when a TV test is wanted): `bun scripts/tv-smoke.ts` (`--dry-run` first); which items it
   covers and what needs eyes: `docs/tv-test.md`. Unit tests with a fake `tv`: `bun test scripts`.
-- Unit-test pure logic (`cargo test --release`), commit per feature on `jf/native`, push.
+- Unit-test pure logic (`cargo test --release`), commit per feature, push.
 - Crates instead of hand-rolled code (`jf/native-crates`): `jiff` (Danish time/DST and ISO parsing; only Europe/Copenhagen
   is compiled in, `jiff::tz::get!` with feature `static`, no tzdb on the TV needed; the whole bundle, feature
   `tzdb-bundle-always`, cost ~40 KB more), `m3u8-rs` (HLS parse + the proxy's playlist rewrite; it forgets whether EXT-X-KEY or

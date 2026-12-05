@@ -1,6 +1,6 @@
 # Where am I in this series? (design note, TV 0.8.0 / desktop 0.7.0)
 
-Brief (Justin): in the TV app, and the desktop app, it must be easier to see how far you have got in a season, and
+Brief: in the TV app, and the desktop app, it must be easier to see how far you have got in a season, and
 to get around the series you are watching, also from the player once the next episode has started.
 
 ## Surface

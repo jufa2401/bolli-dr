@@ -1,27 +1,40 @@
-# Justin's DR
+# Kanal
 
-*Uofficiel DR-afspiller i Rust: live-kanaler, programmer, guide og din egen DR-konto, til en rootet LG-tv (webOS) og til Mac.*
+*Uofficiel DR-afspiller i Rust: live-kanaler, programmer, guide og din egen DR-konto, til en rootet LG-tv (webOS), macOS og Linux.*
 
-Justin's DR is an unofficial player for [DR](https://www.dr.dk)'s live channels and on-demand programmes. It is two native
-Rust apps on one shared core:
+Kanal is an unofficial player for [DR](https://www.dr.dk)'s live channels and on-demand programmes: two native Rust
+apps on one shared core. It is a Rust port and re-imagining of **[Bolli DR](https://github.com/aktiwers/bolli-dr) by
+aktiwers**, a web app for LG webOS and Android TV, whose source was the model the screens were ported from
+([Credits](#credits)).
+
+Kanal is not an official DR app and is not affiliated with or endorsed by DR. You log in with your own DR account (the
+app shows a code and a QR code for dr.dk/aktiver).
+
+There are no screenshots here: every screen shows DR's programme artwork, channel logos and subtitles, which are DR's.
+
+## Status
 
 | | App | For | Status |
 |---|---|---|---|
-| [`native/`](native) | **Justin's DR TV** (`justin-dr-tv`, version 0.10.3) | LG webOS TVs with root access | Developed on and used on one LG CX (webOS 5.6.2); no other model or webOS version tried. Runs on webosbrew's SDL3 (GPU renderer, vsync) |
-| [`desktop/`](desktop) | **Justin's DR** (`justin-dr`, version 0.8.2) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in use; the Linux build is written and configured but has not been run on real hardware |
-| [`native/core/`](native/core) | `justin-dr-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
+| [`native/`](native) | **Kanal** for TV (`kanal-tv` 0.11.0, app id `dk.kanal.tv`) | LG webOS TVs with root (Homebrew Channel) | In daily use on one LG CX (webOS 5.6.2); webosbrew's SDL3 on the GPU, the TV's SDL2 as fallback |
+| [`desktop/`](desktop) | **Kanal** (`kanal` 0.9.0, bundle id `dk.kanal.desktop`) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in daily use; Linux builds and installs (see Tested on) |
+| [`native/core/`](native/core) | `kanal-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
 
-It is a rewrite in Rust of **[Bolli DR](https://github.com/aktiwers/bolli-dr) by aktiwers**, a web app for LG webOS and
-Android TV that this repository was forked from. Bolli DR is the reference the native apps were ported from, screen by
-screen (see [Acknowledgements](#acknowledgements)).
+What is done, what was tested where and what is still open: [native/PARITY.md](native/PARITY.md) (TV) and
+[desktop/README.md](desktop/README.md).
 
-Justin's DR is not an official DR app. Programmes, images, names and logos belong to DR. You log in with your own DR
-account (the app shows a code and a QR code for dr.dk/aktiver).
+## Tested on
 
-There are no screenshots here: every screen of the app shows DR's programme artwork, channel logos and subtitles, which are
-DR's, not ours. Run the app to see it.
+| Device | System | App | What ran |
+|---|---|---|---|
+| LG OLED65CX6LA (2020, board O20_DVB_EU) | webOS TV 5.6.2, firmware 04.64.00, rooted with Homebrew Channel 0.8.0 | TV app | Daily use: live channels, on-demand playback, series navigation, scrub previews, DR login; SDL3 on the GPU (OpenGL ES 2, vsync; 1920x1080 UI on the 3840x2160 120 Hz panel) |
+| MacBook Pro 16" 2021 (MacBookPro18,2), Apple M1 Max, 64 GB | macOS 27.2.1 | desktop app | Daily use incl. DR login, live and on-demand, PiP, media keys |
+| Mac mini (Macmini9,1), Apple M1, 8 GB | macOS 27.2.1 | desktop app | Build/test host, screenshots, scrubbing and memory checks (logged out) |
+| Wayland Linux | — | desktop app | Not tested yet (builds untested on real hardware) |
 
-## What it does
+Other webOS versions/models: untested (the app needs root/Homebrew Channel; SDL3 falls back to the TV's SDL2 if it can't start).
+
+## Features
 
 The user interface is in Danish, like DR's.
 
@@ -29,44 +42,54 @@ The user interface is in Danish, like DR's.
 - **Forside, Kategorier, Børn and Søg:** browse and search DR's catalogue.
 - **Konto:** log in with your DR account. **Se videre** and **Min liste** are your own, kept in sync with DR.
 - **Series:** Fortsæt on the programme page, episodes checked off as you watch them, an episode shelf in the player and the next episode after the current one.
-- **Min liste:** a plus/check button on the programme page shows whether the title is on your list and adds or removes it; **Markér som set / ikke set** on episodes and titles (held OK on the TV, right-click or `i` on the desktop).
+- **Min liste:** a plus/check button on the programme page adds or removes the title; **Markér som set / ikke set** on episodes and titles (held OK on the TV, right-click or `i` on the desktop).
 - **Playback:** resume where you stopped, subtitles and DR's accessibility versions, quality choice. **Scrubbing** moves a target marker in growing steps with a picture of the scene over it (decoded from DR's keyframe playlist), then makes one seek.
-- **TV:** made for the LG remote (arrows, OK, colour keys, GUIDE, CH +/–); with the Google TV remote setting a held OK opens the info panel. Om (Indstillinger) names the version and the commit the app was built from.
-- **Desktop:** media keys, AirPods and Now Playing in macOS, picture in picture, matching the display's refresh rate to the video, and the login sealed with a key in the macOS Keychain.
-
-What is done, what was tested where and what is still open is tracked in [native/PARITY.md](native/PARITY.md).
+- **TV:** made for the LG remote (arrows, OK, colour keys, GUIDE, CH +/–); with the Google TV remote setting a held OK opens the info panel.
+- **Desktop:** media keys and Now Playing (macOS; MPRIS on Linux), picture in picture (macOS), matching the display's refresh rate to the video, and the login sealed with a key in the macOS Keychain or the Secret Service.
+- **Om (Indstillinger):** version, the commit the app was built from, credits.
 
 ## Install
 
-There are no published downloads yet: build the app you want (next section).
+There are no published downloads yet: build the app you want ([Build from source](#build-from-source)).
 
 ### LG webOS TV (rooted)
 
 The TV app is a native ARM binary, so the TV must be rooted with the [webOS Homebrew project](https://www.webosbrew.org)
 (Homebrew Channel). It was written for webOS 5.6.2 on an LG CX; other models and versions may or may not work.
 
-1. Build the IPK (below): `native/dist/org.justin.dr.native_<version>_arm.ipk`.
-2. Install it on the TV like any Homebrew IPK, for example with [Dev Manager Desktop](https://github.com/webosbrew/dev-manager-desktop)
-   from the webOS Homebrew project, or `ares-install` from LG's webOS CLI.
-3. Open **Justin's DR** from the launcher. Log in under **Konto**.
+1. Build the IPK: `native/dist/dk.kanal.tv_<version>_arm.ipk`.
+2. Install it like any Homebrew IPK: with [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) from the webOS
+   Homebrew project, `ares-install` from LG's webOS CLI, or the Homebrew Channel's install service with a URL and sha256.
+3. Open **Kanal** from the launcher. Log in under **Konto**.
 
-The app id is `org.justin.dr.native`. Its data (login, settings, resume positions) stays on the TV, in
-`/media/developer/org.justin.dr.native-data/` (the app runs as a jailed user that cannot write `$HOME`); on the first
-start it copies the data of an earlier build (Bolli DR native, or Justin's DR before 0.10.1 when it landed in `/tmp`), if
-there is one. Its log is `/tmp/justin-dr-tv.log`.
+Its data (login, settings, resume positions) stays on the TV in `/media/developer/dk.kanal.tv-data/` (the app runs as a
+jailed user that cannot write `$HOME`). Its log is `/tmp/kanal-tv.log`.
+
+**Coming from an earlier build:** Kanal installs beside the app it replaces (the TV app's earlier id, or Bolli DR's
+native app). At its first start it copies that app's data, login included, from the newest place it finds (the earlier
+id's `/media/developer/<id>-data`, then its older `/tmp` dir, then Bolli DR's) and renames the stored keys; the old dir
+is left as it was. Remove the old app once Kanal has kept your login.
 
 ### macOS
 
-1. Build and package it (below): `desktop/dist/Justins-DR-macos.zip`.
-2. Unzip it and move **Justin's DR.app** to Applications.
-3. The app is signed with a personal Apple Development certificate and is not notarised. On the first start, right-click
-   › Open, or run `xattr -dr com.apple.quarantine "Justin's DR.app"`.
+1. Build and package it: `desktop/dist/Kanal-macos.zip`.
+2. Unzip it and move **Kanal.app** to Applications.
+3. The app is not notarised (and signed ad hoc unless you sign it with your own identity). On the first start,
+   right-click › Open, or run `xattr -dr com.apple.quarantine "Kanal.app"`.
 
-### Linux (Wayland), untested
+Data: `~/Library/Application Support/dk.kanal.desktop`; log: `~/Library/Logs/Kanal/kanal.log`. An earlier build's data
+dir (the previous bundle id, or Bolli DR's `org.bolli.dr.desktop`) is copied at the first start, without the login: that
+was sealed with a key in the other app's Keychain item, which Kanal never reads (macOS would ask for your password), so
+you log in once more.
 
-Build it from source (below). `cargo packager --release --formats deb,appimage` is configured in
-[desktop/Cargo.toml](desktop/Cargo.toml) but has never been run. Needs Wayland, Vulkan and GStreamer 1.x with the
-base, good, bad (waylandsink) and libav plugins.
+### Linux (Wayland)
+
+Build it on the machine (below), then `desktop/scripts/install-linux.sh` installs it for the current user:
+`~/.local/bin/kanal`, a launcher `~/.local/share/applications/dk.kanal.desktop.desktop` and the icons. Needs Wayland,
+Vulkan and GStreamer 1.x with the base, good, bad (waylandsink) and libav plugins. Data: `~/.local/share/dk.kanal.desktop`
+(an earlier build's dir is copied at the first start, the login included); log: `~/.local/state/dk.kanal.desktop/kanal.log`
+when started from the launcher. `cargo packager --release --formats deb,appimage` is configured in
+[desktop/Cargo.toml](desktop/Cargo.toml) but has never been run.
 
 ## Build from source
 
@@ -81,18 +104,19 @@ network connection the first time: `build.rs` runs `scripts/fetch-sdl3.ts`, whic
 rustup target add armv7-unknown-linux-gnueabi
 cd native
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28   # the LG CX has glibc 2.28
-bun scripts/package.ts                                               # -> dist/org.justin.dr.native_<version>_arm.ipk
-# a build to hand to others: no H.264 decoder (see "Three builds" below)
+bun scripts/package.ts                                               # -> dist/dk.kanal.tv_<version>_arm.ipk
+# a build to hand to others: no H.264 decoder (see "Which H.264 decoder" below)
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28 --no-default-features --features sdl3 --target-dir target/dist
-bun scripts/package.ts --dist                                        # -> dist/org.justin.dr.native_<version>_arm-dist.ipk
+bun scripts/package.ts --dist                                        # -> dist/dk.kanal.tv_<version>_arm-dist.ipk
 cargo test --release --workspace                                     # host tests of core and the TV app, no TV needed
 bun test scripts                                                     # the packaging scripts' and the notices' tests
+scripts/h264-variants.sh                                             # compile checks of the decoder variants
 ```
 
-Use rustup's toolchain, not a package manager's `rustc` (it has no armv7 standard library). The host tests link the
-Mac's SDL3 (`brew install sdl3`) and compile OpenH264 (C++) with the system compiler. The TV's own SDL2, SDL2_ttf,
-SDL2_image and libwebp are loaded at run time (the SDL2 fallback and the artwork), so they are not shipped; the IPK holds
-the binary, the icons, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt`.
+Use rustup's toolchain, not a package manager's `rustc` (it has no armv7 standard library). The host tests compile
+OpenH264 (C++) with the system compiler. The TV's own SDL2, SDL2_ttf, SDL2_image and libwebp are loaded at run time (the
+SDL2 fallback and the artwork), so they are not shipped; the IPK holds the binary, the icons, `LICENSE`,
+`THIRD-PARTY-NOTICES.txt` and `SOURCE.txt`.
 
 `scripts/package.ts` stops when `THIRD-PARTY-NOTICES-tv.txt` (`-tv-dist.txt` with `--dist`) no longer matches
 `Cargo.lock`: regenerate them with `bun scripts/licenses.ts all --write` (see [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md)).
@@ -101,22 +125,24 @@ the binary, the icons, `LICENSE`, `THIRD-PARTY-NOTICES.txt` and `SOURCE.txt`.
 
 ```sh
 cd desktop
-cargo build --release          # target/release/justin-dr
+cargo build --release          # target/release/kanal
 cargo test --release
-scripts/bundle.sh              # macOS: dist/Justin's DR.app and dist/Justins-DR-macos.zip (needs cargo-packager, Bun)
-# a build to hand to others: Cisco's OpenH264, downloaded by the user (see "Three builds" below)
+scripts/bundle.sh              # macOS: dist/Kanal.app and dist/Kanal-macos.zip (needs cargo-packager, Bun)
+scripts/install-linux.sh       # Linux: install the release build for this user
+# a build to hand to others: Cisco's OpenH264, downloaded by the user (see "Which H.264 decoder" below)
 cargo build --release --no-default-features --features h264-cisco
-scripts/bundle.sh --dist       # -> dist/Justins-DR-macos-dist.zip
+scripts/bundle.sh --dist       # -> dist/Kanal-macos-dist.zip
 ```
 
-It is its own Cargo workspace. GPUI is heavy to compile (it needs several GB of free memory), and OpenH264 (scrub
-previews) needs a C++ compiler (Xcode's command line tools on macOS). `scripts/bundle.sh` checks that
-`THIRD-PARTY-NOTICES-desktop.txt` is current and puts `LICENSE`, the notices and `SOURCE.txt` in the bundle. Linux needs the
-development packages for Wayland, xkbcommon, Vulkan, fontconfig, freetype and GStreamer. `scripts/bundle.sh` signs with
-the author's own certificate (see [desktop/README.md](desktop/README.md)): for your own copy, run the binary or sign with
-your own identity. `scripts/remote-build.sh` is a personal helper that builds on another Mac over ssh; you do not need it.
+It is its own Cargo workspace. GPUI is heavy to compile (several GB of free memory), and OpenH264 (scrub previews) needs
+a C++ compiler (Xcode's command line tools on macOS). Linux needs the development packages for Wayland, xkbcommon,
+Vulkan, fontconfig, freetype and GStreamer. `scripts/bundle.sh` checks that the licence notices are current, puts
+`LICENSE`, the notices and `SOURCE.txt` in the bundle and signs it: with `KANAL_SIGNING_IDENTITY` (and
+`KANAL_SIGNING_KEYCHAIN`) if set, else ad hoc. `scripts/remote-build.sh` is an optional helper that builds on another
+machine over ssh (`KANAL_BUILD_HOST`). Personal settings like these can live in a `kanal-local.env` next to the checkout
+(the scripts source it if present; never committed).
 
-### Three builds: which H.264 decoder for the scrub preview
+### Which H.264 decoder for the scrub preview
 
 The scrub preview decodes keyframes with OpenH264, and H.264 is patented: Cisco's royalty-free patent licence covers
 only the OpenH264 binaries Cisco builds itself. So each app builds in one of these variants
@@ -135,50 +161,49 @@ only the OpenH264 binaries Cisco builds itself. So each app builds in one of the
 
 | Path | What |
 |---|---|
-| `native/` | The TV app (SDL3 UI with the TV's SDL2 as fallback, the TV's media server, a local decrypting HLS proxy), [PARITY.md](native/PARITY.md) and [docs/](native/docs); `native/scripts/` has packaging, the SDL3 download and the licence tooling |
-| `native/core/` | `justin-dr-core`, shared by both apps ([README](native/core/README.md)) |
+| `native/` | The TV app (SDL3 UI with the TV's SDL2 as fallback, the TV's media server, a local decrypting HLS proxy), [PARITY.md](native/PARITY.md) and [docs/](native/docs); `native/scripts/` has packaging, the SDL3 download, the TV smoke test and the licence tooling |
+| `native/core/` | `kanal-core`, shared by both apps ([README](native/core/README.md)) |
 | `desktop/` | The GPUI desktop app ([README](desktop/README.md), [video notes](desktop/docs/video.md), [app icon](desktop/docs/icon.md)) |
-| `src/`, `apps/`, `android/`, `build.mjs`, `package.json`, `assets/` | The original **Bolli DR** web app by aktiwers (TypeScript, ES5). The native apps follow its behaviour; it is no longer built or released from here |
 
-## The original web app
+## Licence and source
 
-`src/`, `apps/`, `android/`, `assets/` and the build scripts at the top level are Bolli DR as aktiwers made it: a web app
-for webOS 3+ (Chrome 38) and Google TV / Android TV, and the specification Justin's DR was ported from. It keeps its own
-name. Its releases (APK and IPK), its Downloader code and its Homebrew Channel repository
-(`https://aktiwers.github.io/bolli-homebrew/apps.json`) install **that** app, not this one; they are described at
-[github.com/aktiwers/bolli-dr](https://github.com/aktiwers/bolli-dr). To build it from this checkout: `npm install`, then
-`npm run build` (output in `apps/bolli-dr`).
-
-## Acknowledgements
-
-Justin's DR would not exist without **[Bolli DR](https://github.com/aktiwers/bolli-dr) by [aktiwers](https://github.com/aktiwers)**.
-Its design, screens, key handling, settings, the way it talks to DR's services and its subtitle and accessibility
-choices are what the native apps reproduce, and its TypeScript source is the specification they were checked against.
-This repository is a fork of it and keeps its history. Thank you.
-
-Bolli DR in turn thanks the Kodi add-on for DR TV, yt-dlp, webOS Homebrew and Glasshouse for their work with DR's and LG's
-services; those thanks carry over. The libraries, fonts and icons the apps use are listed in
-[ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md), among them [GPUI](https://github.com/zed-industries/zed) (Zed Industries) with
-[GPUI Kit](https://github.com/longbridge/gpui-kit) (Longbridge), [SDL3](https://libsdl.org) as built for webOS by the
-[webOS Homebrew](https://www.webosbrew.org) project, [OpenH264](https://github.com/cisco/openh264) (Cisco),
-[GStreamer](https://gstreamer.freedesktop.org), and the projects the TV code learned the remote and the Luna bus from,
-plx-native and ytnative.
-
-## Disclaimer
-
-Justin's DR is an independent hobby project. It is not made, endorsed or supported by DR, LG or Apple. It plays what DR
-offers to anyone with a DR account, through the web services DR's own web player uses; it cannot play anything your
-account cannot. DR's programmes, images, names and logos belong to DR. Use it at your own risk.
-
-## Licence
-
-[GPL-3.0-only](LICENSE), like the original. The web app is © aktiwers and contributors; the native apps (`native/`,
-`desktop/`) are © 2026 Justin Fabricius. Details and third-party licences: [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md);
-the notices of every compiled-in library are in [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt) and
+[GPL-3.0-only](LICENSE), like Bolli DR. Kanal is © 2026 jufa2401; the parts derived from Bolli DR are Bolli DR © aktiwers
+and contributors. Details and third-party licences: [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md); the notices of every
+compiled-in library are in [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt) and
 [THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt) (the distribution builds':
 [-tv-dist](THIRD-PARTY-NOTICES-tv-dist.txt), [-desktop-dist](THIRD-PARTY-NOTICES-desktop-dist.txt)).
 
 **Source for binaries (GPL-3.0 §6):** the IPK and the macOS app carry `LICENSE`, the notices and a `SOURCE.txt`; the
 corresponding source is this repository at the commit named there and in Om. The local builds use OpenH264 built from
 source, so Cisco's patent licence for its own binaries does not cover them: they are for personal use. Builds for others
-are the distribution variants (above), which contain no OpenH264.
+are the distribution variants (above), which contain no OpenH264 of their own.
+
+## Credits
+
+Kanal would not exist without **[Bolli DR](https://github.com/aktiwers/bolli-dr) by [aktiwers](https://github.com/aktiwers)**
+(GPL-3.0). Its design, screens, key handling, settings, the way it talks to DR's services and its subtitle and
+accessibility choices are what Kanal reproduces, and its TypeScript source was the model the parity work was checked
+against ([native/PARITY.md](native/PARITY.md) cites it at
+[commit efcdf04](https://github.com/aktiwers/bolli-dr/tree/efcdf04991e726bfd9cf241499e9430f65e43193)). The web app
+itself is not part of this repository; its releases and its Homebrew Channel repository install **that** app. Thank you.
+
+Also, with thanks:
+
+- **[plx-native / plyn](https://github.com/plyn-tv/plyn)**: the LG remote's private scancodes, LG's SDL key event and
+  the app lifecycle events;
+- **[ytnative](https://github.com/danzig666/ytnative)**: calling Luna services from a native app and handing a stream to
+  the TV's media server;
+- **[moonlight-tv](https://github.com/mariotaku/moonlight-tv)** by mariotaku: proof that webosbrew's SDL runs on the CX;
+- **[webOS Homebrew](https://www.webosbrew.org)**: the Homebrew Channel and root, [SDL-webOS](https://github.com/webosbrew/SDL-webOS),
+  [Dev Manager](https://github.com/webosbrew/dev-manager-desktop) and the other dev tools;
+- **[SDL](https://libsdl.org)**; **[Zed](https://github.com/zed-industries/zed)**'s GPUI with
+  **[gpui-kit](https://github.com/longbridge/gpui-kit)** by Longbridge; **[OpenH264](https://github.com/cisco/openh264)**
+  by Cisco; [GStreamer](https://gstreamer.freedesktop.org);
+- the Rust crates listed with their licences in the notices files, and, through Bolli DR, the Kodi add-on for DR TV,
+  yt-dlp and Glasshouse for their work with DR's and LG's services.
+
+## Disclaimer
+
+Kanal is an independent hobby project. It is not affiliated with, endorsed or supported by DR, LG or Apple. DR, its
+programmes, names and logos belong to DR. You need your own DR account; the app talks to DR's public API, the same web
+services DR's own web player uses, and cannot play anything your account cannot. Use it at your own risk.

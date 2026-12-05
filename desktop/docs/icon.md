@@ -10,7 +10,7 @@ drawing makes the macOS `AppIcon.icns`, the Linux PNGs in `icons/` (`scripts/mak
 The first icon was a red rounded square with a white play glyph and the letters "DR". Our own drawing, but too close to
 DR's look: DR's red, DR's letters. The rules for the new one:
 
-- no red, no "DR", no J or "JDR" monogram (the name is Kanal now), nothing of DR's wordmark shapes or typeface look
+- no red, no "DR", no monogram of an earlier working name (the name is Kanal now), nothing of DR's wordmark shapes or typeface look
 - reads as "a TV player" without a logo of any broadcaster
 - legible at 80 px on the TV's launcher bar and from 16 to 1024 px on macOS (Apple's grid: an 824 px tile with a corner
   of 185 on the 1024 canvas, a soft shadow under it)

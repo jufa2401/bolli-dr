@@ -98,14 +98,14 @@ so a RESTORED read as hidden. It is fixed for both backends.
   maintain, for Latin text that needs no shaping.
 - **fontdue** (pure Rust) reads LG's TTFs (`/usr/share/fonts/LG_Smart_UI-*.ttf`) at run time. It applies the `kern` table, like
   SDL2_ttf/FreeType, rasterises each glyph once per face, and composes a string into one RGBA texture, the same per-string
-  texture cache gfx.rs already had. Measured on the mini: 41 glyphs at 30 px in 0.034 ms. Metrics follow SDL2_ttf (line =
+  texture cache gfx.rs already had. Measured on an M1 Mac mini: 41 glyphs at 30 px in 0.034 ms. Metrics follow SDL2_ttf (line =
   ceil(ascent) + ceil(−descent)). Tests cover æøåÆØÅ ink, kerning and the baseline. A glyph atlas was considered and dropped:
   per-string textures keep one draw call per string and the existing cache.
 - The visible difference: fontdue does no hinting, so stems are a little softer than FreeType's hinted ones at small sizes.
 
 ## Images: Rust decoders + the TV's libwebp
 
-Measured on the mini (M-series, release build, real DR artwork):
+Measured on an M1 Mac mini (M-series, release build, real DR artwork):
 
 | | 384x216 tile | 1920x1080 hero |
 |---|---|---|
@@ -135,28 +135,28 @@ Measured on the mini (M-series, release build, real DR artwork):
 
 ## Preview (host only)
 
-`JUSTIN_DR_PREVIEW=<out.png>[,<seconds>[,<keys>]]` runs the real app on the Mac's SDL3 without a window
+`KANAL_PREVIEW=<out.png>[,<seconds>[,<keys>]]` runs the real app on the Mac's SDL3 without a window
 (`SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software`), presses the keys (`down+down+right+ok`), and saves the screen before the
 last present:
 
 ```sh
-SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software JUSTIN_DR_DATA_DIR=/tmp/jdr-data \
-JUSTIN_DR_FONT=/System/Library/Fonts/Supplemental/Arial.ttf JUSTIN_DR_FONT_BOLD="/System/Library/Fonts/Supplemental/Arial Bold.ttf" \
-JUSTIN_DR_PREVIEW=/tmp/tile.png,10,down+down+down+right target/release/justin-dr-tv
+SDL_VIDEO_DRIVER=dummy SDL_RENDER_DRIVER=software KANAL_DATA_DIR=/tmp/kanal-data \
+KANAL_FONT=/System/Library/Fonts/Supplemental/Arial.ttf KANAL_FONT_BOLD="/System/Library/Fonts/Supplemental/Arial Bold.ttf" \
+KANAL_PREVIEW=/tmp/tile.png,10,down+down+down+right target/release/kanal-tv
 ```
 
 The software renderer interpolates vertex colours like the GPU does. The front page, a focused tile and a detail page (with
 the shape-drawn Min liste icon) were checked this way for 0.10.0.
 
-## TV test (one session, with Justin; install only, then he opens the app)
+## TV test (one session with a person at the TV; install only, then they open the app)
 
-Log: `/tmp/justin-dr-tv.log` (read-only: `tv run 'cat /tmp/justin-dr-tv.log'`). Rollback: reinstall the kept SDL2 0.9.0 IPK.
+Log: `/tmp/kanal-tv.log` (read-only: `tv run 'cat /tmp/kanal-tv.log'`). Rollback: reinstall the kept SDL2 0.9.0 IPK.
 
 1. **Start.** Open the app from the launcher.
    - SDL3 started: `sdl: starting SDL3 ...`, then `sdl3: renderer opengles2, output 1920x1080, vsync true, panel 3840x2160, refresh 120 Hz` (as read from the CX's log), then `sdl: SDL3 ... up`.
    - Fell back: `sdl: SDL3 did not start (...)` followed by `sdl: starting SDL2`. Note the reason (`libwayland-egl.so`?). The app should work as 0.9 did.
    - `drawing 1920x1080 stretched to WxH` means the window was not 1920x1080. Check that the UI fills the screen and isn't blurry.
-   - Login kept: the data dir is `/media/developer/org.justin.dr.native-data` since 0.10.1 (`store: .../store.json`; the app runs as a jailed user that cannot write `$HOME`), Konto shows him logged in.
+   - Login kept: the data dir is `/media/developer/dk.kanal.tv-data` since 0.10.1 (`store: .../store.json`; the app runs as a jailed user that cannot write `$HOME`), Konto shows him logged in.
 2. **Look.** Front page: tile corners round and clean against the background, the focus ring even, text sharp with æøå
    correct. Move Right/Left along a row: the scroll and the lift should look smoother than 0.9. Open a programme: the hero
    fade has no bands, and the Min liste button and icon draw.
@@ -180,7 +180,7 @@ Log: `/tmp/justin-dr-tv.log` (read-only: `tv run 'cat /tmp/justin-dr-tv.log'`). 
 
 ### What the first session on the CX showed (0.10.x)
 
-Read from the app's log and from Justin's use; everything else in the list above has not been confirmed or reported on:
+Read from the app's log and from the maintainer's use; everything else in the list above has not been confirmed or reported on:
 
 - Step 1 (start): SDL3 started on the GPU renderer, `sdl3: renderer opengles2, output 1920x1080, vsync true, panel 3840x2160,
   refresh 120 Hz`; no fallback; the UI is 1920x1080 (no stretch line).

@@ -2,22 +2,22 @@
 
 ## The original: Bolli DR by aktiwers
 
-Justin's DR is a fork and a native rewrite of **[Bolli DR](https://github.com/aktiwers/bolli-dr)**, the web app by
+Kanal is a Rust port and re-imagining of **[Bolli DR](https://github.com/aktiwers/bolli-dr)**, the web app by
 **aktiwers** (GPL-3.0-only), and would not exist without it. The native apps reproduce its screens, key handling,
-settings, subtitle and accessibility choices and the way it talks to DR's services; its TypeScript source (`src/`) is
-the specification they were ported from and checked against ([native/PARITY.md](native/PARITY.md)). The web app's
-files stay in this repository as they were made, under its name and licence: `src/`, `apps/`, `android/`, `assets/`,
-`build.mjs`, `package.json`, `tsconfig.json`.
+settings, subtitle and accessibility choices and the way it talks to DR's services; its TypeScript source was the model
+the parity work used and was checked against ([native/PARITY.md](native/PARITY.md), which cites Bolli DR's files at
+[commit efcdf04](https://github.com/aktiwers/bolli-dr/tree/efcdf04991e726bfd9cf241499e9430f65e43193)). The web app
+itself is not part of this repository: it lives, under its own name, in aktiwers' repository.
 
 Bolli DR in turn thanks the Kodi add-on for DR TV, yt-dlp, the webOS Homebrew project and Glasshouse for their work with
-DR's and LG's services. The Om (About) page of both native apps repeats that thanks.
+DR's and LG's services. The Om (About) page of both apps repeats that thanks.
 
-## Projects the native apps learned from
+## Projects Kanal learned from
 
 The TV app talks to an LG TV's private interfaces, which LG does not document. These open-source projects measured or
 published how, and the comments and docs that rely on them name them. Their code is not part of this repository: what
 was taken is facts (key scancodes, event numbers, call sequences), written up in this project's own words and code.
-Both are GPL-3.0 like this project, so that would be allowed anyway.
+They are GPL-3.0 like this project, so that would be allowed anyway.
 
 | Project | What it gave | Licence |
 |---|---|---|
@@ -25,40 +25,39 @@ Both are GPL-3.0 like this project, so that would be allowed anyway.
 | **[ytnative](https://github.com/danzig666/ytnative)** (SmartTube for webOS, native Rust) | The recipe for calling Luna services from a native app without a window (anonymous registration, one GLib context per thread) and for handing a stream to the TV's media server (`native/src/luna.rs`, `native/src/media.rs`) | GPL-3.0 |
 | **[moonlight-tv](https://github.com/mariotaku/moonlight-tv)** (mariotaku) | Evidence that webosbrew's SDL port runs on the LG CX (the reason SDL3 for webOS was tried), see [native/docs/sdl3.md](native/docs/sdl3.md) | GPL-3.0 |
 
-Thanks to **mariotaku** and the **[webOS Homebrew](https://www.webosbrew.org) project** (Homebrew Channel, root, dev-manager-desktop,
+Thanks to **mariotaku** and the **[webOS Homebrew](https://www.webosbrew.org) project** (Homebrew Channel, root,
+[Dev Manager](https://github.com/webosbrew/dev-manager-desktop) and the other dev tools,
 [SDL-webOS](https://github.com/webosbrew/SDL-webOS)): without them there is no native app on the TV at all.
 
 ## Copyright and licence
 
 Everything in this repository is under the **GNU General Public License, version 3 only** ([LICENSE](LICENSE), the
-unmodified FSF text; `license = "GPL-3.0-only"` in each Cargo.toml and in package.json). GPL-3.0 allows the derivative
-work and requires it to stay GPL-3.0, which is why the native apps are GPL-3.0 too.
+unmodified FSF text; `license = "GPL-3.0-only"` in each Cargo.toml). GPL-3.0 allows the derivative work and requires it
+to stay GPL-3.0, which is why Kanal is GPL-3.0 too.
 
 | Part | Copyright |
 |---|---|
-| The Bolli DR web app (`src/`, `apps/`, `android/`, `assets/`, build files) | aktiwers and contributors |
-| The native apps and the shared core (`native/`, `desktop/`) | Copyright (C) 2026 Justin Fabricius |
+| Kanal (`native/`, `desktop/`) | Copyright (C) 2026 jufa2401 |
+| The parts derived from Bolli DR (its screens, texts, settings and behaviour as ported) | Bolli DR © aktiwers and contributors |
 
 `LICENSE` is deliberately left as the plain GPL text: it holds no copyright line, and the FSF text may not be changed.
-The copyright of the native apps is stated here, in the Cargo.toml `authors` and in the macOS bundle's
-`NSHumanReadableCopyright`; the TV app's package description credits Bolli DR. The git history records who wrote what.
+The copyright is stated here, in the Cargo.toml `authors`, in the notices files and in the macOS bundle's
+`NSHumanReadableCopyright`; the Om page of both apps credits Bolli DR.
 
 ## Not affiliated with DR
 
-Justin's DR is an independent project. DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos, programmes,
-images and subtitles belong to DR (Danmarks Radio). LG, webOS, Apple, macOS and the other product names belong to their
-owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift), the
-reasoning in [desktop/docs/icon.md](desktop/docs/icon.md)): a K on a small TV screen on a petrol tile, with no letters,
-colours or shapes of DR's marks.
+Kanal is an independent project, not affiliated with or endorsed by DR. DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the
+other names, logos, programmes, images and subtitles belong to DR (Danmarks Radio); users need their own DR account, and
+the apps talk to DR's public API. LG, webOS, Apple, macOS and the other product names belong to their owners. The app
+icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift), the reasoning in
+[desktop/docs/icon.md](desktop/docs/icon.md)): a K on a small TV screen on a petrol tile, with no letters, colours or
+shapes of DR's marks.
 
 This repository holds no DR material: no screenshots (they would show DR's programme artwork, channel logos and subtitles,
 so they are kept out of the tree), and the test fixtures in `native/core/tests/fixtures/` are synthetic: made-up titles,
 ids, text, image and CDN addresses in the shape of DR's API answers. Channel names (DR1, DR2, DR Ramasjang, ...), API paths
 and field names stay because the apps need them to talk to DR. The apps themselves contain no DR artwork, logo, text or
-video. The one exception is the original web app's own files, which are aktiwers' and left as they were: its launcher
-icons and logo (`apps/bolli-dr/icon-bolli-80.png`, `icon-bolli-130.png`, `logo.png`, `logo.webp`; the Android icon and
-banner in `android/app/src/main/res/`) and its README pictures (`assets/webos.png`, `assets/android.png`) carry DR's logo,
-and `assets/home.png` is a screenshot of DR's programme artwork. None of it is used by the native apps.
+video.
 
 ## Fonts, icons and other bundled assets
 
@@ -69,16 +68,13 @@ and `assets/home.png` is a screenshot of DR's programme artwork. None of it is u
 - **Desktop app:** bundles no fonts. Its icons (`desktop/icons/`) are our own drawing. The UI's symbols come from
   [Lucide](https://lucide.dev) (ISC licence, Copyright (c) 2026 Lucide Icons and Contributors), embedded through the
   `gpui-kit-assets` crate.
-- **Web app (`apps/bolli-dr/`):** [Inter](https://github.com/rsms/inter) (SIL Open Font License 1.1, Copyright (c) 2016 The
-  Inter Project Authors; [licence](apps/bolli-dr/themes/fonts/Inter-LICENSE.txt)) and Kazuhiko Arase's QR Code Generator for
-  JavaScript (MIT; [licence](apps/bolli-dr/vendor/qrcode-LICENSE.txt)).
 
-## Software the native apps are built on
+## Software Kanal is built on
 
 Every dependency is open source under its own licence; the exact versions are in `native/Cargo.lock` and
-`desktop/Cargo.lock`. The inventory is generated (`cd native && bun scripts/licenses.ts tv|desktop --list`): **91 crates
-in the TV binary, 513 in the desktop app** (macOS and Linux targets together), each with its declared licence and the
-licence text its authors ship. All are compatible with GPL-3.0:
+`desktop/Cargo.lock`. The inventory is generated (`cd native && bun scripts/licenses.ts tv|desktop --list`): about 90
+crates in the TV binary and over 500 in the desktop app (macOS and Linux targets together), each with its declared
+licence and the licence text its authors ship. All are compatible with GPL-3.0:
 
 - permissive: MIT, Apache-2.0 (GPL-3.0-compatible, not GPL-2.0), BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0,
   0BSD, BSL-1.0 and `Apache-2.0 WITH LLVM-exception`;
@@ -119,21 +115,20 @@ licence stops the build. Notably:
   `souvlaki` (MPRIS), `keepawake`, `dirs`, and, in the tests, `insta` and `proptest`.
 - **[Bun](https://bun.sh)**, **[Zig](https://ziglang.org)** and **cargo-zigbuild** build the TV app's IPK;
   **cargo-packager** packs the desktop app. They are tools: nothing of Bun or cargo-packager is in the apps.
-- The icon set **[Lucide](https://lucide.dev)** (above) and, in the web app only, Inter and the QR Code Generator for
-  JavaScript.
+- The icon set **[Lucide](https://lucide.dev)** (above).
 
 ## Third-party notices and the source
 
-The licence notices of everything compiled in are generated, one file per app, and ship with it:
+The licence notices of everything compiled in are generated, one file per app and build variant, and ship with it:
 
-- [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt): in the IPK next to the binary (`THIRD-PARTY-NOTICES.txt`);
-- [THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt): in the macOS app (`Contents/Resources/THIRD-PARTY-NOTICES.txt`).
+- [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt) (`-tv-dist.txt`): in the IPK next to the binary (`THIRD-PARTY-NOTICES.txt`);
+- [THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt) (`-desktop-dist.txt`): in the macOS app (`Contents/Resources/THIRD-PARTY-NOTICES.txt`).
 
 Each has the components that are not Rust crates (OpenH264, SDL3 and what is inside it, the C++ runtime, Lucide), the
 list of crates with their licences and every licence text with the crates that use it. `cd native && bun scripts/licenses.ts
-<tv|desktop> --write` regenerates them, `--check` fails when they are stale (`scripts/package.ts` and
-`desktop/scripts/bundle.sh` run it), `bun scripts/sdl3-notices.ts` refreshes SDL3's part when its pinned tag changes, and
-`bun scripts/licenses.ts fetch-missing` fetches the licence text of a crate whose package ships none
+<tv|tv-dist|desktop|desktop-dist|all> --write` regenerates them, `--check` fails when they are stale (`scripts/package.ts`
+and `desktop/scripts/bundle.sh` run it), `bun scripts/sdl3-notices.ts` refreshes SDL3's part when its pinned tag changes,
+and `bun scripts/licenses.ts fetch-missing` fetches the licence text of a crate whose package ships none
 (`native/licenses/upstream/`). Hand-written parts: `native/licenses/`.
 
 The GPL-3.0 text ships as `LICENSE` in both packages, with a `SOURCE.txt` that names where the corresponding source is

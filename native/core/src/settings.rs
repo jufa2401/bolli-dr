@@ -263,7 +263,7 @@ const THEME_CHOICES: &[Choice] = &[plain("standard", "Standard")];
 pub struct Setting {
     pub id: SettingId,
     pub label: &'static str,
-    /// The store key (src/core/store.ts's `justindr.v1.<key>`), '' for Om
+    /// The store key (src/core/store.ts's `kanal.v1.<key>`), '' for Om
     pub key: &'static str,
     pub default: &'static str,
     pub choices: &'static [Choice],
@@ -279,7 +279,7 @@ pub const SETTINGS: &[Setting] = &[
     Setting { id: SettingId::Quality, label: "Kvalitet", key: keys::QUALITY, default: "auto", choices: QUALITY_CHOICES, effect: Effect::None },
     Setting { id: SettingId::OkOnEpisode, label: "OK på et afsnit", key: keys::OK_ON_EPISODE, default: "play", choices: OK_ON_EPISODE_CHOICES, effect: Effect::None },
     Setting { id: SettingId::Theme, label: "Tema", key: keys::THEME, default: "standard", choices: THEME_CHOICES, effect: Effect::Reload },
-    Setting { id: SettingId::About, label: "Om Justin's DR", key: "", default: "", choices: &[], effect: Effect::None },
+    Setting { id: SettingId::About, label: "Om Kanal", key: "", default: "", choices: &[], effect: Effect::None },
 ];
 
 /// The player menus' group headings (choices.ts)
@@ -289,18 +289,18 @@ pub const TITLE: &str = "Indstillinger";
 
 /// The "Om" pane: title and paragraphs. `app_version` is the version of the app that shows it (its own crate's
 /// `env!("CARGO_PKG_VERSION")`: the TV app and the desktop app are versioned apart from this crate); `commit` is the
-/// git commit the app was built from (`JDR_COMMIT` at build time), named as the GPL-3.0 source the binary corresponds to
+/// git commit the app was built from (`KANAL_COMMIT` at build time), named as the GPL-3.0 source the binary corresponds to
 pub fn about(app_version: &str, commit: Option<&str>) -> (String, Vec<String>) {
     let source = match commit {
-        Some(c) if !c.is_empty() => format!("GPL-3.0, kildekode: github.com/jufa2401/bolli-dr (bygget fra {c})."),
-        _ => "GPL-3.0, kildekode: github.com/jufa2401/bolli-dr.".to_string(),
+        Some(c) if !c.is_empty() => format!("GPL-3.0, kildekode: github.com/jufa2401/kanal (bygget fra {c})."),
+        _ => "GPL-3.0, kildekode: github.com/jufa2401/kanal.".to_string(),
     };
     (
-        format!("Justin's DR {app_version}"),
+        format!("Kanal {app_version}"),
         vec![
-            format!("En uofficiel afspiller til DR's live-kanaler og programmer, til LG webOS og Mac, skrevet i Rust. Bygget på Bolli DR af aktiwers (github.com/aktiwers/bolli-dr), som er forlægget for udseende og funktioner. {source}"),
-            "Programmer, billeder, navne og logoer er DR's. Justin's DR er ikke en officiel DR-app; log ind med din egen DR-konto.".to_string(),
-            "Tak til Kodi-tilføjelsen for DR TV, yt-dlp, webOS Homebrew og Glasshouse for deres arbejde med DR's og LG's tjenester.".to_string(),
+            format!("En uofficiel afspiller til DR's live-kanaler og programmer, til LG webOS-tv, macOS og Linux, skrevet i Rust. Bygget på Bolli DR af aktiwers (github.com/aktiwers/bolli-dr), forlægget for udseende og funktioner. {source}"),
+            "© 2026 jufa2401. Programmer, billeder, navne og logoer er DR's. Kanal er ikke en officiel DR-app og er hverken tilknyttet eller godkendt af DR; log ind med din egen DR-konto.".to_string(),
+            "Tak til plx-native, ytnative, moonlight-tv, webOS Homebrew (Homebrew Channel, SDL-webOS), SDL, Zed (GPUI), Longbridge (gpui-kit), OpenH264, Kodi-tilføjelsen for DR TV, yt-dlp og Glasshouse.".to_string(),
         ],
     )
 }
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn rows_in_the_web_apps_order_with_danish_labels() {
         let labels: Vec<_> = SETTINGS.iter().map(|s| s.label).collect();
-        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Justin's DR"]);
+        assert_eq!(labels, ["Live-siden", "Fjernbetjening", "Farveknapper", "Undertekster", "Tilgængelighed", "Kvalitet", "OK på et afsnit", "Tema", "Om Kanal"]);
         let keys: Vec<_> = SETTINGS.iter().map(|s| s.key).collect();
         assert_eq!(keys, ["livePage", "remote", "colourKeys", "subtitles", "access", "quality", "okOnEpisode", "theme", ""]);
     }
@@ -608,13 +608,17 @@ mod tests {
     #[test]
     fn about_text() {
         let (title, paras) = about("9.8.7", None);
-        assert_eq!(title, "Justin's DR 9.8.7");
+        assert_eq!(title, "Kanal 9.8.7");
         assert_eq!(paras.len(), 3);
-        assert!(paras[0].ends_with("github.com/jufa2401/bolli-dr."), "{}", paras[0]);
+        assert!(paras[0].ends_with("github.com/jufa2401/kanal."), "{}", paras[0]);
         let (_, with) = about("9.8.7", Some("0123456789ab"));
-        assert!(with[0].ends_with("github.com/jufa2401/bolli-dr (bygget fra 0123456789ab)."), "{}", with[0]);
+        assert!(with[0].ends_with("github.com/jufa2401/kanal (bygget fra 0123456789ab)."), "{}", with[0]);
         assert_eq!(about("9.8.7", Some("")).1, paras);
         assert!(paras[0].contains("Bolli DR") && paras[0].contains("aktiwers") && paras[0].contains("github.com/aktiwers/bolli-dr"), "{}", paras[0]);
         assert!(paras[1].contains("ikke en officiel DR-app"));
+        assert!(paras[1].starts_with("© 2026 jufa2401."));
+        for credit in ["plx-native", "ytnative", "moonlight-tv", "webOS Homebrew", "SDL", "GPUI", "OpenH264"] {
+            assert!(paras[2].contains(credit), "{credit}");
+        }
     }
 }

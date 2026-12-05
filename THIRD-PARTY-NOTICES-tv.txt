@@ -1,14 +1,15 @@
-Justin's DR, TV app for LG webOS: third-party notices
+Kanal, TV app for LG webOS: third-party notices
 ==============================================================================
 
-Justin's DR is free software under the GNU General Public License, version 3 only (the file LICENSE is in the app's directory, next to this one).
-Copyright (C) 2026 Justin Fabricius. Based on Bolli DR by aktiwers (GPL-3.0-only), https://github.com/aktiwers/bolli-dr.
+Kanal is free software under the GNU General Public License, version 3 only (the file LICENSE is in the app's directory, next to this one).
+Copyright (C) 2026 jufa2401. A Rust port of Bolli DR by aktiwers (GPL-3.0-only), https://github.com/aktiwers/bolli-dr;
+the parts derived from it: Bolli DR (C) aktiwers and contributors.
 
-Corresponding source (GPL-3.0 section 6): https://github.com/jufa2401/bolli-dr, build instructions in README.md. The
-exact commit a build was made from is named in the app's Om page (Settings > Om Justin's DR), in SOURCE.txt next to
+Corresponding source (GPL-3.0 section 6): https://github.com/jufa2401/kanal, build instructions in README.md. The
+exact commit a build was made from is named in the app's Om page (Settings > Om Kanal), in SOURCE.txt next to
 this file and in the package's control file (Source:).
 
-Justin's DR is not affiliated with DR (Danmarks Radio). DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos,
+Kanal is not affiliated with or endorsed by DR (Danmarks Radio). DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos,
 programmes, images and subtitles belong to DR and are shown only as the user's own DR account is entitled to them.
 
 This file lists every third-party component that is compiled into the TV app for LG webOS, with the licence notices their licences

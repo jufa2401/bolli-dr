@@ -1,7 +1,7 @@
 # TV smoke test (`native/scripts/tv-smoke.ts`)
 
 One command that walks the native app on the LG CX through the PARITY.md "pending TV test" items it can check by itself,
-and leaves a report with screenshots for the rest. **Run it only when Justin has asked for a TV test**: it launches, drives
+and leaves a report with screenshots for the rest. **Run it only when a TV test has been asked for**: it launches, drives
 and screenshots the TV. `--dry-run` touches nothing.
 
 ```
@@ -11,14 +11,14 @@ bun native/scripts/tv-smoke.ts --out /tmp/x --max-titles 12
 bun test native/scripts                           # unit tests with a fake tv CLI (no TV)
 ```
 
-Env: `TV_BIN` (default `~/bin/tv`), `TV_SMOKE_HOLD_OK` (a shell command for the TV that holds OK; without it the held-OK step is
-skipped, see below). Output: `native/target/tv-smoke/<date>_<time>/` with `NN-<step>-<label>.png`, `justin-dr-tv.log` (the
+Env: `TV_BIN` (your own `tv` CLI, default `tv` on PATH; it holds the TV's address, e.g. from `KANAL_TV_HOST`, and has the subcommands `fg`, `launch`, `close`, `keys`, `shot`, `run` (a shell command on the TV), `luna`), `TV_SMOKE_HOLD_OK` (a shell command for the TV that holds OK; without it the held-OK step is
+skipped, see below). Output: `native/target/tv-smoke/<date>_<time>/` with `NN-<step>-<label>.png`, `kanal-tv.log` (the
 app's whole log), `report.md`.
 
 ## What it does
 
 1. `tv fg`: records the foreground app.
-2. Closes (if running) and launches `org.justin.dr.native` (a fresh `/tmp/justin-dr-tv.log`).
+2. Closes (if running) and launches `dk.kanal.tv` (a fresh `/tmp/kanal-tv.log`).
 3. Each step: note the log's line count, send keys with `tv keys` (SSAP buttons, 700 ms apart), wait until the expected log
    lines are there (or the step's timeout), take a screenshot, compare. Every key a step sends must show up as `key <Name> (<scancode>)`
    in the log (missing: fail; a different scancode than measured on the physical remote: warning). A few lines fail any step
@@ -123,7 +123,7 @@ is a warning. `report.md` ends with a **Start timing** table of every start the 
 `cold`: the point of preparing is that `fetch` (key press to the load command) shrinks by the playback info's round trip and the
 playlist checks. One run is a handful of samples, not a measurement: DR's CDN varies by as much as the difference.
 
-## Checklist for Justin's eyes and hands
+## Checklist for a person at the TV
 
 Open `report.md`, then go through the screenshots listed under "Look at". Then, on the TV:
 

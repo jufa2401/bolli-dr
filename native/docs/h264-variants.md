@@ -5,7 +5,7 @@ OpenH264. H.264 is covered by patents, and Cisco's royalty-free patent licence f
 Cisco builds and distributes itself**, under the conditions of its
 [binary licence](https://www.openh264.org/BINARY_LICENSE.txt) (and the [FAQ](https://www.openh264.org/faq.html)). A
 build that compiles OpenH264 from source is not covered. So the decoder is picked when the app is built, with a cargo
-feature of `justin-dr-core` (at most one; both at once stop the build with a `compile_error!` in `core/src/h264.rs`):
+feature of `kanal-core` (at most one; both at once stop the build with a `compile_error!` in `core/src/h264.rs`):
 
 | Variant | Cargo feature | Decoder | Use it for |
 |---|---|---|---|
@@ -13,29 +13,29 @@ feature of `justin-dr-core` (at most one; both at once stop the build with a `co
 | **desktop distribution** | `h264-cisco` | Cisco's own prebuilt library, downloaded from Cisco by the app when the user switches the preview on, checked against a pinned sha256, loaded at run time; nothing of OpenH264 in the binary | macOS builds handed to others |
 | **TV distribution** | none | No decoder: the preview is off and the scrub card shows the time only (as for a title without I-frame playlists); scrubbing and its seek work as always | IPKs handed to others |
 
-The binary says which it is: each app logs `h264::banner()` at start, and its tag `[jdr-h264=source|cisco|none]` is in
+The binary says which it is: each app logs `h264::banner()` at start, and its tag `[kanal-h264=source|cisco|none]` is in
 the binary, which `scripts/package.ts` and `desktop/scripts/bundle.sh` check before packing.
 
 ## Building each
 
 ```sh
-# TV app, local (what Justin installs)
+# TV app, local (a personal build)
 cd native
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28
-bun scripts/package.ts                 # -> dist/org.justin.dr.native_<version>_arm.ipk
+bun scripts/package.ts                 # -> dist/dk.kanal.tv_<version>_arm.ipk
 
 # TV app, distribution: no decoder (its own target dir, so the two binaries do not overwrite each other)
 cargo zigbuild --release --target armv7-unknown-linux-gnueabi.2.28 --no-default-features --features sdl3 --target-dir target/dist
-bun scripts/package.ts --dist          # -> dist/org.justin.dr.native_<version>_arm-dist.ipk
+bun scripts/package.ts --dist          # -> dist/dk.kanal.tv_<version>_arm-dist.ipk
 
 # Desktop app, local
 cd desktop
 cargo build --release                  # (or scripts/remote-build.sh)
-scripts/bundle.sh                      # -> dist/Justins-DR-macos.zip
+scripts/bundle.sh                      # -> dist/Kanal-macos.zip
 
 # Desktop app, distribution: Cisco's OpenH264
 cargo build --release --no-default-features --features h264-cisco   # (or scripts/remote-build.sh --dist)
-scripts/bundle.sh --dist               # -> dist/Justins-DR-macos-dist.zip
+scripts/bundle.sh --dist               # -> dist/Kanal-macos-dist.zip
 
 # Every variant compiles (cargo check, host only), and both decoders at once fail as they should
 native/scripts/h264-variants.sh
@@ -56,7 +56,7 @@ From [BINARY_LICENSE.txt](https://www.openh264.org/BINARY_LICENSE.txt) (v1.0) an
 1. *The Cisco-provided binary is separately downloaded to the end user's device, not integrated into or combined with
    third-party software before.* The app ships without it; it downloads `libopenh264-2.7.0-mac-arm64.dylib.bz2` (or the
    platform's file, `h264::cisco::BLOBS`) from `https://ciscobinary.openh264.org/` itself, on the user's machine, only
-   after the user said yes. It is kept in `~/Library/Application Support/org.justin.dr.desktop/openh264/`.
+   after the user said yes. It is kept in `~/Library/Application Support/dk.kanal.desktop/openh264/`.
 2. *The end user can enable, disable and re-enable its use.* The first scrub asks (Ja, hent / Nej tak), and
    Indstillinger has **Forhåndsvisning ved spoling (OpenH264 fra Cisco)**: Til / Fra. Off takes effect at once and the
    library is not loaded at the next start; on again loads the kept file (or downloads it again).

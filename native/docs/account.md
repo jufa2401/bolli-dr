@@ -25,21 +25,22 @@ auth.on_login_ended(move || { /* runs on a worker thread: send a message to the 
 ## store.rs
 `Store::load::<T>(key) -> Option<T>`, `save(key, &T)`, `remove(key)`; never panics/fails (corrupt file ->
 empty store, old file kept as `store.json.corrupt`; write errors only in `last_write_error()`). Keys are the web
-app's, stored as `justindr.v1.<key>` in one JSON file, written atomically (temp + fsync + rename). Key names in
+app's, stored as `kanal.v1.<key>` in one JSON file, written atomically (temp + fsync + rename). Key names in
 `store::keys` (`session`, `livePage`, `remote`, `colourKeys`, `subtitles`, `access`, `choiceLatest`, `quality`,
 `theme`, `live`, `forside`). Every `save` rewrites the whole file: keep large caches (`live`, page keeps) to
 save-on-change.
 
-Data dir (TV, `src/datadir.rs`): `$JUSTIN_DR_DATA_DIR`, else `/media/developer/org.justin.dr.native-data` (the TV's persistent
-partition, where other homebrew apps keep their `<appid>-data`), else `$HOME/.local/share/justin-dr-native`, else the temp
+Data dir (TV, `src/datadir.rs`): `$KANAL_DATA_DIR`, else `/media/developer/dk.kanal.tv-data` (the TV's persistent
+partition, where other homebrew apps keep their `<appid>-data`), else `$HOME/.local/share/kanal-tv`, else the temp
 dir. The TV app runs as a jailed user (uid 6069) that cannot write `$HOME` (`/home/root` is not its home), so before 0.10.1
 everything landed in `/tmp` (a tmpfs) and the login and resume positions were lost at every reboot. Core takes the directory
-as an argument (`session::init`); the desktop app uses `dirs::data_dir()/org.justin.dr.desktop`.
-The app was Bolli DR (`org.bolli.dr.native`) before: when the new dir has no `store.json`, the first of `/tmp/justin-dr-native`,
-`$HOME/.local/share/justin-dr-native` and `$HOME/.local/share/bolli-dr-native` that has one is copied over (old dirs left in
-place; `store::adopt_legacy_dir`), and the store's `bolli.v1.*` keys are renamed `justindr.v1.*` when it opens. The TV's login is
-plain JSON in that file, so it comes along: no new login after the rename.
-**Unverified on the TV:** that `/media/developer/org.justin.dr.native-data` persists across a TV reboot (it is the partition
+as an argument (`session::init`); the desktop app uses `dirs::data_dir()/dk.kanal.desktop`.
+The app had earlier names (`store::legacy`: the 0.10 builds' app id, and Bolli DR's `org.bolli.dr.native` before
+that): when the new dir has no `store.json`, the first of the 0.10 builds' `/media/developer/<id>-data`, their temp dir,
+their `$HOME/.local/share` dir and `$HOME/.local/share/bolli-dr-native` that has one is copied over (old dirs left in
+place; `store::adopt_legacy_dir`), and the store's old keys (`legacy::PREFIX`, `bolli.v1.*`) are renamed `kanal.v1.*`
+when it opens. The TV's login is plain JSON in that file, so it comes along: no new login after the rename.
+**Unverified on the TV:** that `/media/developer/dk.kanal.tv-data` persists across a TV reboot (it is the partition
 other apps rely on; the move is from 0.10.1). Do not use the app's install dir.
 
 ## auth.rs (login, DR device flow)

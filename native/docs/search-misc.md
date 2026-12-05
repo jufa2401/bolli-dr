@@ -24,7 +24,7 @@ its key table (`sdlkeys.rs`).
   tile/poster/wallpaper, show_id, event). Same reduction as the web app's `toItem` (`LinkItem`-style placeholder
   descriptions dropped, link subtitles dropped, `showId`, live `event` with epoch-ms start/end).
   `SearchItem::listable()`, `list_id()`, `opens_detail()` mirror `listable`/`listId`/`opensDetail`.
-- `Searcher::new()` (session id `justindr-<time>-<random>`), `.search(...)`, `.is_kept(term, logged_in)` (answer cached:
+- `Searcher::new()` (session id `kanal-<time>-<random>`), `.search(...)`, `.is_kept(term, logged_in)` (answer cached:
   5 min, max 200 entries, keyed by URL), `.clear()` (call on login/logout).
 - `SearchItem` is deliberately its own type so this module has no dependency on Phase A's `api/catalog.rs`; when `Item`
   lands, add a `From<SearchItem> for catalog::Item` (the fields line up with `toItem`) or swap the type.

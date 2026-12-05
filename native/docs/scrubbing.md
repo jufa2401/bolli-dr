@@ -1,6 +1,6 @@
 # Scrubbing in an on-demand title (TV 0.9.0, desktop 0.8.0)
 
-Justin's ask: "scrolling in an opened video feels like an excessive click to play, and it would be nice to see the scene
+The ask: "scrolling in an opened video feels like an excessive click to play, and it would be nice to see the scene
 you are scrubbing to before playing". Before: every Left/Right press sent a seek to the TV's media server (a new seek and
 rebuffer per press, ±10 s / ±30 s on quick presses), a paused title stayed paused after seeking (one more OK to play),
 and nothing showed where a press would land.
@@ -54,7 +54,7 @@ Not handled (L5 of the 2026-12-05 review): an I-frame entry with both `EXT-X-BYT
 a CBC stream of its own with the sequence IV, but RFC 8216 encrypts the whole segment, so such a title would fail padding
 and show no picture; DR's Akamai titles encrypt each entry on its own, so only a change in DR's packaging would hit it.
 
-Measured on the mini (M1, `core/tests/thumbs_live.rs`, real DR titles): decode of a 640x360 keyframe to RGBA 1.8 ms
+Measured on an M1 Mac mini (M1, `core/tests/thumbs_live.rs`, real DR titles): decode of a 640x360 keyframe to RGBA 1.8 ms
 median; fetch + decode 10-15 ms (clear), 40-70 ms (encrypted, the key is fetched once). The TV's cores (32-bit ARM,
 NEON on) are expected to take 10-20x the M1's decode time: ~20-40 ms, well under the 100 ms budget. **On the CX (0.10.x)** the
 preview works: the log shows the I-frame playlist's 159 keyframes of 640x360 loaded for a title, and seek and play ok. The decode

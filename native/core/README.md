@@ -1,15 +1,15 @@
-# justin-dr-core
+# kanal-core
 
-The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL3 with the TV's SDL2 as fallback, in `native/`) and the
-desktop app (`justin-dr`, GPUI, in `desktop/`). Justin's DR is a Rust rewrite of [Bolli DR](https://github.com/aktiwers/bolli-dr)
+The platform-independent core of Kanal, shared by the webOS TV app (`kanal-tv`, SDL3 with the TV's SDL2 as fallback, in `native/`) and the
+desktop app (`kanal`, GPUI, in `desktop/`). Kanal is a Rust rewrite of [Bolli DR](https://github.com/aktiwers/bolli-dr)
 by aktiwers, whose TypeScript source (`src/` at the repository root) this core is a port of; see the [root README](../../README.md)
 and [ACKNOWLEDGEMENTS.md](../../ACKNOWLEDGEMENTS.md). GPL-3.0-only. Everything that is not a screen toolkit, a TV service (Luna) or the TV's media server: DR's API, the models
-behind the screens, the HLS proxy, the JSON store, the clock in Danish time. Lib name `justin_dr_core`, edition 2024, no
-SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo test -p justin-dr-core`); only std and
+behind the screens, the HLS proxy, the JSON store, the clock in Danish time. Lib name `kanal_core`, edition 2024, no
+SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo test -p kanal-core`); only std and
 portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
 
     [dependencies]
-    justin-dr-core = { path = "../native/core", default-features = false }   # desktop crate: no HLS proxy
+    kanal-core = { path = "../native/core", default-features = false }   # desktop crate: no HLS proxy
     # add features = ["test-util"] under dev-dependencies for test helpers
 
 Features: `hlsproxy` (default, the TV app uses it) builds the local decrypting HLS proxy and its `tiny_http` / `aes` /
@@ -25,8 +25,8 @@ under a key from the OS keychain (`api::safe_storage`). `test-util` exposes test
 
 | What | Call | Notes |
 |---|---|---|
-| Data directory | `session::init(&data_dir)` | Opens `<data_dir>/store.json` (login tokens, settings, resume positions, kept Forside) and loads the saved login. The desktop app passes `dirs::data_dir()/org.justin.dr.desktop`. The dir is created on the first write. First call wins; later calls return the same `&'static Services`. |
-| Log sink | `justin_dr_core::set_log_hook(fn(&str))` | One line per call, no newline. Without a hook log lines are dropped. |
+| Data directory | `session::init(&data_dir)` | Opens `<data_dir>/store.json` (login tokens, settings, resume positions, kept Forside) and loads the saved login. The desktop app passes `dirs::data_dir()/dk.kanal.desktop`. The dir is created on the first write. First call wins; later calls return the same `&'static Services`. |
+| Log sink | `kanal_core::set_log_hook(fn(&str))` | One line per call, no newline. Without a hook log lines are dropped. |
 | Repaint wake-up (optional) | `jobs::set_wake_hook(\|\| ...)` | Runs on a worker thread when a job finished (after `jobs::WOKE` is set). A GPUI app calls its `cx.notify()` / window-refresh channel from here; `jobs::take_wake()` reads and clears the flag for a loop that polls. |
 
 `session::init` before anything else; before it (host tests) there is no login and settings/store live in memory.
@@ -36,8 +36,8 @@ under a key from the OS keychain (`api::safe_storage`). `test-util` exposes test
 Blocking calls (HTTP, disk) never belong on the UI thread. Pattern:
 
 ```rust
-let net = justin_dr_core::net::Net::new();                    // cheap to clone, shares the connection pool
-let jobs = justin_dr_core::jobs::Jobs::new(net, 4);          // 4 worker threads
+let net = kanal_core::net::Net::new();                    // cheap to clone, shares the connection pool
+let jobs = kanal_core::jobs::Jobs::new(net, 4);          // 4 worker threads
 let mut page = jobs.run(|net| catalog::get_page(net, "/"));   // -> Pending<Page>
 // each frame, on the UI thread:
 if let Some(result) = page.poll() { /* Result<Page, String> */ }
@@ -99,5 +99,5 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 
 ## Tests
 
-`cargo test -p justin-dr-core` (525 unit tests, 22 property tests, 20 snapshot tests; 5 ignored live-network checks). Feature `test-util` exposes
+`cargo test -p kanal-core` (525 unit tests, 22 property tests, 20 snapshot tests; 5 ignored live-network checks). Feature `test-util` exposes
 `api::schedules::tests` (sample channels, a fake `Fetch`) and `api::store::testutil::tempdir` to a host crate's tests.
