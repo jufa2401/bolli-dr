@@ -202,8 +202,8 @@ pub struct Preview {
     /// The load that failed (tried again when due)
     load_failed: Option<Failed>,
     failed: HashMap<usize, Failed>,
-    /// Tests: behave as a build without a decoder
-    no_decoder: bool,
+    /// Tests: with or without a decoder, whatever the build has (None: the build's)
+    test_decoder: Option<bool>,
 }
 
 impl Preview {
@@ -214,18 +214,18 @@ impl Preview {
     /// The title's HLS master (its upstream address, not a proxy's). The same address again keeps what is loaded.
     pub fn open(&mut self, master_url: &str) {
         if self.master.as_deref() != Some(master_url) {
-            *self = Preview { master: Some(master_url.to_string()), no_decoder: self.no_decoder, ..Preview::default() };
+            *self = Preview { master: Some(master_url.to_string()), test_decoder: self.test_decoder, ..Preview::default() };
         }
     }
 
-    /// Whether keyframes can be decoded now (`h264::available`; a test can take the decoder away)
+    /// Whether keyframes can be decoded now (`h264::available`; a test may say)
     fn decoder(&self) -> bool {
-        !self.no_decoder && crate::h264::available()
+        self.test_decoder.unwrap_or_else(crate::h264::available)
     }
 
     /// No title (an MP4, the end): nothing to show
     pub fn close(&mut self) {
-        *self = Preview { no_decoder: self.no_decoder, ..Preview::default() };
+        *self = Preview { test_decoder: self.test_decoder, ..Preview::default() };
     }
 
     /// `Absent` also while there is no decoder (none built in, or Cisco's library not switched on or not loaded yet:
@@ -375,6 +375,11 @@ impl Preview {
 mod tests {
     use super::*;
 
+    /// A preview whose decoder is there whatever the build has (the state machine's tests)
+    fn with_decoder() -> Preview {
+        Preview { test_decoder: Some(true), ..Preview::new() }
+    }
+
     #[cfg(feature = "h264-source")]
     #[test]
     fn the_fixture_keyframe_decodes_to_its_picture() {
@@ -419,7 +424,7 @@ mod tests {
     #[test]
     fn a_preview_without_a_title_is_absent_and_asks_nothing() {
         let jobs = Jobs::new(Net::new(), 0);
-        let mut p = Preview::new();
+        let mut p = with_decoder();
         assert_eq!(p.state(), State::Absent);
         p.want(&jobs, 10.0, &[20.0]);
         assert!(p.load.is_none() && p.frame().is_none());
@@ -439,7 +444,7 @@ mod tests {
     #[test]
     fn a_cached_wish_shows_at_once_and_nothing_is_fetched() {
         let jobs = Jobs::new(Net::new(), 0);
-        let mut p = Preview::new();
+        let mut p = with_decoder();
         let index = iframes::parse_index(include_str!("../tests/fixtures/iframes_clear.m3u8"), "https://x/i.m3u8").unwrap();
         let avc = AvcConfig { nal_len: 4, sps: vec![vec![0x67]], pps: vec![vec![0x68]] };
         p.master = Some("https://x/m.m3u8".into());
@@ -466,7 +471,7 @@ mod tests {
     fn a_failed_load_does_not_turn_previews_off() {
         // No workers: every job is lost at once, like a network failure
         let jobs = Jobs::new(Net::new(), 0);
-        let mut p = Preview::new();
+        let mut p = with_decoder();
         p.open("https://example.invalid/master.m3u8");
         p.want(&jobs, 10.0, &[]);
         p.update(&jobs);
@@ -478,7 +483,7 @@ mod tests {
         let jobs = Jobs::new(Net::new(), 0);
         let t0 = Instant::now();
         let s = Duration::from_secs;
-        let mut p = Preview::new();
+        let mut p = with_decoder();
         p.open("https://example.invalid/master.m3u8");
         p.want_at(&jobs, 10.0, &[], t0);
         p.update_at(&jobs, t0);
@@ -498,7 +503,7 @@ mod tests {
         assert!(p.load.is_none());
 
         // A keyframe that failed is fetched again once due, and given up after the same tries
-        let mut p = Preview::new();
+        let mut p = with_decoder();
         let index = iframes::parse_index(include_str!("../tests/fixtures/iframes_clear.m3u8"), "https://x/i.m3u8").unwrap();
         let avc = AvcConfig { nal_len: 4, sps: vec![vec![0x67]], pps: vec![vec![0x68]] };
         p.master = Some("https://x/m.m3u8".into());
@@ -525,7 +530,7 @@ mod tests {
     #[test]
     fn without_a_decoder_a_title_is_absent_and_nothing_is_fetched() {
         let jobs = Jobs::new(Net::new(), 0);
-        let mut p = Preview { no_decoder: true, ..Preview::new() };
+        let mut p = Preview { test_decoder: Some(false), ..Preview::new() };
         p.open("https://example.invalid/master.m3u8");
         assert_eq!(p.state(), State::Absent, "the card shows the time only");
         p.want(&jobs, 10.0, &[20.0]);
@@ -550,7 +555,7 @@ mod tests {
     fn without_a_decoder_the_scrub_still_commits_its_seek() {
         // The TV's and the desktop's scrub drive the shared Scrubber and the Preview side by side
         let jobs = Jobs::new(Net::new(), 0);
-        let mut p = Preview { no_decoder: true, ..Preview::new() };
+        let mut p = Preview { test_decoder: Some(false), ..Preview::new() };
         p.open("https://example.invalid/master.m3u8");
         let mut keys = crate::scrub::Scrubber::default();
         let target = keys.press(0, 1, 600.0, 3600.0, true);

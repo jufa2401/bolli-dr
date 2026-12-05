@@ -48,7 +48,7 @@ impl Blob {
 /// others are pinned from openh264-sys2's list of well-known hashes and have not been run.
 pub const BLOBS: &[(&str, &str, Blob)] = &[
     ("macos", "aarch64", Blob { file: "libopenh264-2.7.0-mac-arm64.dylib", sha256: "2e1ae3cd10c08328ca03a1f304fd2a1a2a7e5658c6d5a8582101a963f7995ef0" }),
-    ("macos", "x86_64", Blob { file: "libopenh264-2.7.0-mac-x64.dylib", sha256: "31d38bcb9348e9b44ca38dd08fa1e2af79ffce6521276449ef05e3cd39136f4" }),
+    ("macos", "x86_64", Blob { file: "libopenh264-2.7.0-mac-x64.dylib", sha256: "31d38bcbe9348e9b44ca38dd08fa1e2af79ffce6521276449ef05e3cd39136f4" }),
     ("linux", "x86_64", Blob { file: "libopenh264-2.7.0-linux64.8.so", sha256: "1522f873a482923c5ec018a4415e1866898197528828c50f90fd300c94620df3" }),
     ("linux", "aarch64", Blob { file: "libopenh264-2.7.0-linux-arm64.8.so", sha256: "9ac664b0154fd0868491c2a904397b8a05779874c0603b8b1f16ad15de1ffd82" }),
 ];

@@ -36,10 +36,12 @@ mod tests {
         let (init, frag) = split(TESTSRC);
         let plain = decrypt(&KEY, &sequence_iv(7), enc.clone()).unwrap();
         assert_eq!(plain, frag);
-        // It is the picture: the decrypted fragment's sample decodes
+        // It is the picture: the decrypted fragment's sample decodes (with a decoder built in; else its SPS is there)
         let cfg = fmp4::avc_config(init).unwrap();
-        let (w, h, _) = crate::thumbs::decode(&fmp4::annex_b(&cfg, fmp4::first_sample(&plain).unwrap())).unwrap();
-        assert_eq!((w, h), (160, 90));
+        let sample = fmp4::annex_b(&cfg, fmp4::first_sample(&plain).unwrap());
+        #[cfg(feature = "h264-source")]
+        assert_eq!(crate::thumbs::decode(&sample).map(|(w, h, _)| (w, h)), Ok((160, 90)));
+        assert!(sample.starts_with(&[0, 0, 0, 1, 0x67]), "Annex B, led by its SPS");
         // The wrong sequence number or key does not give it back
         assert_ne!(decrypt(&KEY, &sequence_iv(8), enc.clone()).ok().as_deref(), Some(frag));
         let mut wrong = KEY;
