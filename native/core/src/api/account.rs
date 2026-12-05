@@ -323,6 +323,16 @@ fn user_error(e: &HttpError) -> String {
     format!("{e}")
 }
 
+fn user_error_text() -> String {
+    crate::misc::toasts::TOAST_MARK_NOT_SENT.to_string()
+}
+
+/// Whether DR's map of a list (id -> entry) has `id`
+fn is_marked(map: &Value, id: &str) -> bool {
+    let there = &map[id];
+    !there.is_null() && *there != false
+}
+
 impl Account {
     pub fn new(auth: Auth) -> Account {
         Account { inner: Arc::new(Inner { auth, cache: Mutex::new(Cache { entries: HashMap::new(), forgets: 0 }), listeners: Mutex::new(Vec::new()) }) }
@@ -488,14 +498,54 @@ impl Account {
     /// Put item on "Min liste"; false when it is there already
     pub fn add_to_list(&self, item: &Item) -> Result<bool, HttpError> {
         let id = list_id(item);
-        let marks = self.profile_map("bookmarks")?;
-        let there = &marks[id];
-        if !there.is_null() && *there != false {
+        if is_marked(&self.profile_map("bookmarks")?, id) {
             return Ok(false);
         }
         self.inner.auth.send_with_login(Method::Put, &format!("{API_LOGIN}/account/profile/bookmarks/{}?{SHORT_LOGIN}", url_encode(id)))?;
         self.forget("bookmarks");
         Ok(true)
+    }
+
+    /// Whether `item` is on "Min liste" (an episode: its series), by DR's whole map of the list, not only its first
+    /// page. Cached for a minute (`WATCHED_TTL_MS`) and forgotten when the list changes here.
+    pub fn on_list(&self, item: &Item) -> Result<bool, HttpError> {
+        Ok(is_marked(&self.profile_map("bookmarks")?, list_id(item)))
+    }
+
+    /// Take `item` off "Min liste" (an episode: its series, as `add_to_list` put it): Ok(toast) once DR has removed
+    /// it and the views are told, Err(toast)
+    pub fn remove_from_list(&self, item: &Item) -> Result<String, String> {
+        let listed = Item { id: list_id(item).to_string(), ..item.clone() };
+        self.remove_key(UserList::Bookmarks, &listed)
+    }
+
+    /// The held-OK panel's "Markér som set" / "ikke set": tells DR where each title stands (`items`: id and length in
+    /// seconds). Seen = the position is the end (DR then counts it as fully watched, as when the player reaches it);
+    /// not seen = position 0 and off "Se videre". Once DR has answered, every screen is told (`RefreshPersonal`).
+    /// A title of unknown length cannot be reported as seen. Err when DR refused one of them.
+    pub fn mark_watched(&self, items: &[(String, f64)], seen: bool) -> Result<(), String> {
+        let mut failed = false;
+        let mut sent = false;
+        for (id, duration) in items {
+            if seen && *duration < 1.0 {
+                continue;
+            }
+            match self.report_position(id, if seen { *duration } else { 0.0 }) {
+                Ok(()) => sent = true,
+                Err(_) => {
+                    failed = true;
+                    continue;
+                }
+            }
+            if !seen {
+                // DR keeps a part-watched title in "Se videre" until it is taken off (not there: nothing to take off)
+                let _ = self.remove_from_user_list(UserList::Continue, &Item { id: id.clone(), ..Item::default() });
+            }
+        }
+        if sent {
+            self.notify(PersonalEvent::RefreshPersonal);
+        }
+        if failed { Err(user_error_text()) } else { Ok(()) }
     }
 
     /// Take an item off "Se videre" or "Min liste" (the X on the tile there); the tile is the listed item itself
@@ -841,6 +891,73 @@ mod tests {
         http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks/list?page=1&page_size=24"), Ok(LIST));
         assert_eq!(acc.find_in_list("4002").unwrap().unwrap().1, 1);
         assert!(acc.find_in_list("nope").unwrap().is_none());
+    }
+
+    #[test]
+    fn on_list_asks_for_the_whole_map_not_the_first_page() {
+        let (acc, http) = rig(true);
+        http.on(Method::Get, &format!("{API_LOGIN}/account/profile/bookmarks?"), Ok(r#"{"77": {"addedAt": "x"}, "5": null, "6": false}"#));
+        let mut ep = item("4001", "episode", "Deadline");
+        ep.show_id = Some("77".into());
+        // An episode is on the list as its series
+        assert!(acc.on_list(&ep).unwrap());
+        assert!(!acc.on_list(&item("4001", "episode", "Deadline")).unwrap());
+        assert!(!acc.on_list(&item("5", "show", "x")).unwrap(), "null: not there");
+        assert!(!acc.on_list(&item("6", "show", "x")).unwrap(), "false: not there");
+        assert_eq!(http.count(Method::Get, API_LOGIN), 1, "one cached answer");
+        // Changing the list asks DR again
+        acc.forget("bookmarks");
+        acc.on_list(&ep).unwrap();
+        assert_eq!(http.count(Method::Get, API_LOGIN), 2);
+        let (acc, http) = rig(true);
+        http.on(Method::Get, API_LOGIN, Err(err(504, "")));
+        assert!(acc.on_list(&ep).is_err());
+    }
+
+    #[test]
+    fn remove_from_list_takes_the_series_off_and_tells_the_views() {
+        let (acc, http) = rig(true);
+        let events = acc.subscribe();
+        http.on(Method::Delete, API_LOGIN, Ok(""));
+        let mut ep = item("4001", "episode", "Deadline");
+        ep.show_id = Some("77".into());
+        assert_eq!(acc.remove_from_list(&ep).unwrap(), "\"Deadline\" er fjernet fra Min liste");
+        assert_eq!(http.requests()[0].url, format!("{API_LOGIN}/account/profile/bookmarks/77?{SHORT_LOGIN}"));
+        let PersonalEvent::ListChanged(c) = events.try_recv().unwrap() else { panic!() };
+        assert_eq!((c.list, c.index, c.item.id.as_str()), (UserList::Bookmarks, -1, "77"));
+        let (acc, http) = rig(true);
+        http.on(Method::Delete, API_LOGIN, Err(err(500, "")));
+        assert_eq!(acc.remove_from_list(&ep).unwrap_err(), "Kunne ikke fjerne den lige nu. Prøv igen.");
+    }
+
+    #[test]
+    fn marking_seen_reports_the_end_and_marking_unseen_zero_and_leaves_se_videre() {
+        let watched_put = |id: &str, pos: u64| format!("{API_LOGIN}/account/profile/watched/{id}?position={pos}&segments=drtv%2Coptedin&lang=da&device=web_browser&sub=Registered");
+        let (acc, http) = rig(true);
+        let events = acc.subscribe();
+        http.on(Method::Put, API_LOGIN, Ok(""));
+        // A title of unknown length is skipped (nothing to report as the end)
+        acc.mark_watched(&[("4001".into(), 2750.5), ("9".into(), 0.0)], true).unwrap();
+        let puts: Vec<String> = http.requests().into_iter().filter(|r| r.method == Method::Put).map(|r| r.url).collect();
+        assert_eq!(puts, [watched_put("4001", 2750)]);
+        assert_eq!(http.count(Method::Delete, API_LOGIN), 0);
+        assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
+        // Not seen: position 0, then off Se videre (a refusal there, the title was not in it, changes nothing)
+        let (acc, http) = rig(true);
+        let events = acc.subscribe();
+        http.on(Method::Put, API_LOGIN, Ok(""));
+        http.on(Method::Delete, API_LOGIN, Err(err(404, "")));
+        acc.mark_watched(&[("4001".into(), 2750.0)], false).unwrap();
+        let sent: Vec<(Method, String)> = http.requests().into_iter().map(|r| (r.method, r.url)).collect();
+        assert_eq!(sent, [(Method::Put, watched_put("4001", 0)), (Method::Delete, format!("{API_LOGIN}/account/profile/continue-watching/4001?{SHORT_LOGIN}"))]);
+        assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
+        // DR refuses the report: an error, and nothing to refresh
+        let (acc, http) = rig(true);
+        let events = acc.subscribe();
+        http.on(Method::Put, API_LOGIN, Err(err(500, "")));
+        assert_eq!(acc.mark_watched(&[("4001".into(), 100.0)], true).unwrap_err(), crate::misc::toasts::TOAST_MARK_NOT_SENT);
+        assert_eq!(http.count(Method::Delete, API_LOGIN), 0);
+        assert!(events.try_recv().is_err());
     }
 
     #[test]

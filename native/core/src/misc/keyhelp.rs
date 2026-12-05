@@ -157,7 +157,7 @@ pub const ALL_PLACES: [HelpPlace; 12] = [
 /// Google TV's remote has no GUIDE key: its help opens from Indstillinger, so it lists the whole remote
 pub const GTV_HELP: [Line; 4] = [
     ("Pilene og OK", "flyt og vælg"),
-    ("Hold OK nede", "mere om det, du står på: beskrivelse, programsiden, Min liste, Se videre"),
+    ("Hold OK nede", "mere om det, du står på: beskrivelse, programsiden, Min liste, Se videre, markér som set"),
     ("↑ / ↓ i afspilleren", "infobjælken / menuen med undertekster"),
     ("Mikrofonen i Søg", "sig, hvad du søger efter"),
 ];

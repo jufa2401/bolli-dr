@@ -288,6 +288,21 @@ impl JustinDrApp {
                 self.list_job(job);
                 Vec::new()
             }
+            Action::Mark { items, mark, title } => {
+                // Kept at once (the page works out its checks, count, badge and Afspil from it); DR is told behind it
+                justin_dr_core::marking::apply(playstate::resume(), &items, mark);
+                self.show_toast(&justin_dr_core::marking::toast(title.as_deref(), mark));
+                if let Some(job) = lists::report_marks(&self.jobs, &items, mark) {
+                    self.list_jobs.push(job);
+                }
+                for s in self.roots.iter_mut().flatten() {
+                    s.watched_changed();
+                }
+                for s in &mut self.stack {
+                    s.watched_changed();
+                }
+                Vec::new()
+            }
             Action::Push(s) => self.push(s),
             Action::Back => self.back(window, cx),
             Action::PlayVod { item, playlist, from } => {
@@ -520,11 +535,12 @@ impl JustinDrApp {
                 match ev {
                     PersonalEvent::LoginChanged => actions.push(Action::LoginChanged),
                     PersonalEvent::RefreshPersonal | PersonalEvent::ListChanged(_) => {
-                        for s in self.roots.iter_mut().flatten() {
+                        let listed = if let PersonalEvent::ListChanged(c) = &ev { Some(justin_dr_core::session::list_change(c)) } else { None };
+                        for s in self.roots.iter_mut().flatten().chain(self.stack.iter_mut()) {
                             s.refresh_personal();
-                        }
-                        for s in &mut self.stack {
-                            s.refresh_personal();
+                            if let Some(c) = &listed {
+                                s.list_changed(c.list, &c.item.id, c.index);
+                            }
                         }
                     }
                 }

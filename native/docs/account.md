@@ -101,3 +101,17 @@ choice. `about()` gives the Om pane. Typed getters for the app/players: `live_pa
 - `app.rs`: polls `account.subscribe()` each frame (`ListChanged` and `RefreshPersonal` to every view through `View::list_changed` /
   `refresh_personal`, `LoginChanged` rebuilds Forside and clears the caches), `on_login_ended` toast, `keep_alive`.
 - Views: `views/account.rs` (Konto), `views/settings.rs` (Indstillinger), `views/personal.rs` (LIST and 0 keys), `RowView::{refresh, reset, remove, insert}`.
+
+## Min liste button and Markér som set (0.8.1)
+
+Both live in core and are shared with the desktop app. A screen owns a `mylist::ListButton` (state: `is_on`, `icon()`, `label()`) and
+calls `press(logged_in)`, which switches at once and says what to ask DR (`Press::Add` / `Remove`; `Login` logged out; `Wait` while the
+last press is unanswered). It runs `mylist::add_job` / `remove_job(account, item, title)` / `check_job` on a worker; their answer
+(`Toggled { on, toast }`) goes to `done`, which also turns a failed press back. `heard(list, item_id, index)` follows a `ListChange`.
+`Account::on_list` reads DR's whole bookmarks map (cached `WATCHED_TTL_MS`, forgotten on every change here), `Account::remove_from_list`
+takes the series of an episode off, `Account::mark_watched(&[(id, seconds)], seen)` reports a mark.
+
+`marking::offers(w, duration)` / `season_offers(count)` say which of Markér som set / ikke set a title or season offers,
+`marking::apply(store, items, mark)` keeps it in the resume store and `marking::report(account, items, mark)` tells DR (nothing logged out).
+`panel::marking_buttons` / `season_marking_buttons` build the panel buttons, which `panel::hold_content_with` puts between Tilføj til Min
+liste and Fjern fra (`HoldAction::Mark`, `HoldAction::MarkSeason`).

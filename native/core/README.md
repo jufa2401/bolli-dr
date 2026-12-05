@@ -60,7 +60,8 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 - `api::auth`: DR's device-code login. `session::init(..).auth.begin_login() -> LoginHandle` (read `events` with
   `try_recv`: `LoginEvent::Code(DeviceCode)` to show, `uri_complete` as a QR via `qr`, then `Finished`); `cancel()` or
   drop to stop; `keep_alive()` renews hourly; `logout()`; `on_login_ended(cb)` (called from the worker thread).
-- `api::account`: Min liste, Se videre, watched positions, recommendations (needs the login). `api::kept`: Forside kept
+- `mylist`: the programme page's Min liste button (plus/check state, toggle, follows `ListChanged`). `marking`: Markér som set / ikke set
+  (offers, the local mark, the report to DR). `api::account`: Min liste, Se videre, watched positions, recommendations (needs the login). `api::kept`: Forside kept
   between runs for an instant first paint. `api::store::Store`: the JSON store (atomic writes); `store::global()`.
 - `session`: `init`, `get()`, `logged_in()`, `settings()`, `store()`, and the `catalog::Item` / `account::Item` glue.
 - `settings`: `Settings` (quality, subtitles, access, live page, colour keys ...), saved in the store under the web

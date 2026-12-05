@@ -10,7 +10,7 @@
 
 // The platform-independent code is the `justin-dr-core` crate; these re-exports keep `crate::api::...` and friends
 // as the paths the TV app's modules use
-pub use justin_dr_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, net, osk, playstate, prefetch, qr, series, session, settings, starttiming, subtitles, vod};
+pub use justin_dr_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, marking, mylist, net, osk, playstate, prefetch, qr, series, session, settings, starttiming, subtitles, vod};
 
 mod app;
 mod datadir;

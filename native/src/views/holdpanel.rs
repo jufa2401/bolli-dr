@@ -5,12 +5,17 @@
 use crate::api::catalog::{Item, UserList};
 use crate::ui::view::{Action, Ctx};
 
-pub use justin_dr_core::panel::{HoldAction, OpenWith, hold_content, tile_open};
+pub use justin_dr_core::panel::{HoldAction, OpenWith, hold_content_with, marking_buttons, season_marking_buttons, tile_open};
 
 /// A held OK on `item`: the panel opens (true), or the key is not used (false: the shell acts as OK)
 pub fn hold_key(ctx: &mut Ctx, item: Option<&Item>, list: Option<UserList>, open: OpenWith) -> bool {
+    hold_key_with(ctx, item, list, open, Vec::new())
+}
+
+/// `hold_key` with the programme page's extra buttons (Markér som set / ikke set)
+pub fn hold_key_with(ctx: &mut Ctx, item: Option<&Item>, list: Option<UserList>, open: OpenWith, extra: Vec<(String, HoldAction)>) -> bool {
     let ok_plays = crate::session::settings().ok_plays();
-    match item.and_then(|it| hold_content(it, list, tile_open(open, it, list, ok_plays))) {
+    match item.and_then(|it| hold_content_with(it, list, tile_open(open, it, list, ok_plays), extra)) {
         Some(content) => {
             ctx.act(Action::Hold(content));
             true

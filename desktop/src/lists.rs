@@ -4,6 +4,7 @@
 use justin_dr_core::api::auth::text;
 use justin_dr_core::api::catalog::{Item, UserList};
 use justin_dr_core::jobs::{Jobs, Pending};
+use justin_dr_core::marking::{self, Mark};
 use justin_dr_core::session::{self, to_account, to_account_list};
 
 /// What asking for a list change comes to
@@ -28,6 +29,14 @@ pub fn remove(jobs: &Jobs, list: UserList, item: &Item) -> ListJob {
     ListJob::Run(jobs.run(move |_| Ok(account.remove_key(list, &item).unwrap_or_else(|e| e))))
 }
 
+/// Tells DR that `items` are seen / not seen (Markér ... in the panel): a worker whose answer is a toast, empty when DR
+/// took it. None when logged out: there is nobody to tell, the mark is kept here only.
+pub fn report_marks(jobs: &Jobs, items: &[Item], mark: Mark) -> Option<Pending<String>> {
+    let s = session::get().filter(|s| s.auth.is_logged_in())?;
+    let (account, items) = (s.account.clone(), items.to_vec());
+    Some(jobs.run(move |_| Ok(marking::report(&account, &items, mark).err().unwrap_or_default())))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -39,5 +48,7 @@ mod tests {
         let item = Item { id: "7".into(), kind: "episode".into(), title: "Deadline".into(), ..Default::default() };
         assert!(matches!(add(&jobs, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
         assert!(matches!(remove(&jobs, UserList::Bookmarks, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
+        // Marking seen logged out: nobody to tell
+        assert!(report_marks(&jobs, &[item], Mark::Seen).is_none());
     }
 }

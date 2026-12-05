@@ -17,7 +17,8 @@ use justin_dr_core::api::schedules::{self, Channel, GuideCache, Programme, Sched
 use justin_dr_core::jobs::{Jobs, Pending};
 use justin_dr_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
 use justin_dr_core::live::state::LiveState;
-use justin_dr_core::panel::{OpenWith, PanelContent, hold_content, tile_open};
+use justin_dr_core::marking::Mark;
+use justin_dr_core::panel::{HoldAction, OpenWith, PanelContent, hold_content_with, tile_open};
 use gpui_kit::AnyElement;
 
 use crate::media::{NowPlaying, Remote};
@@ -40,6 +41,9 @@ pub enum Action {
     /// "Tilføj til Min liste" and "Fjern fra …" (DR is asked on a worker, the answer is a toast)
     AddToList(Item),
     RemoveFromList(UserList, Item),
+    /// "Markér som set" / "ikke set" on `items` (`title`: a title's name for the toast, None for a season): kept here
+    /// at once, DR told on a worker when logged in
+    Mark { items: Vec<Item>, mark: Mark, title: Option<String> },
     Push(Box<dyn Screen>),
     Back,
     /// An on-demand title (logged out: the login first, as `playItem`). `playlist`: its season's episodes.
@@ -271,6 +275,11 @@ pub trait Screen {
     }
     /// The app's login changed or a title was watched: rows of the user's lists fetch again
     fn refresh_personal(&mut self) {}
+    /// One of the user's lists changed on some screen (`index` -1: removed): a screen that shows a title's place on
+    /// Min liste follows it
+    fn list_changed(&mut self, _list: UserList, _item_id: &str, _index: i64) {}
+    /// A title or a season was marked seen / not seen (the info panel): checks, counts and Afspil are worked out again
+    fn watched_changed(&mut self) {}
     /// A command from the system's media controls (media keys, AirPods, Control Center); false: not used
     fn remote(&mut self, _cmd: Remote, _env: &mut Env) -> bool {
         false
@@ -370,12 +379,22 @@ pub fn tile_route(item: &Item, list: Option<UserList>, ok_plays: bool) -> TileRo
 }
 
 /// The info panel of a tile as the app shows it (None: not a programme: a channel, a link, "Se alle")
+#[cfg(test)]
 pub fn tile_panel_content(item: &Item, list: Option<UserList>, open: OpenWith, ok_plays: bool) -> Option<PanelContent<PanelAct>> {
-    hold_content(item, list, tile_open(open, item, list, ok_plays)).map(panel::from_hold)
+    tile_panel_content_with(item, list, open, ok_plays, Vec::new())
+}
+
+/// `tile_panel_content` with the programme page's extra buttons (Markér som set / ikke set)
+pub fn tile_panel_content_with(item: &Item, list: Option<UserList>, open: OpenWith, ok_plays: bool, extra: Vec<(String, HoldAction)>) -> Option<PanelContent<PanelAct>> {
+    hold_content_with(item, list, tile_open(open, item, list, ok_plays), extra).map(panel::from_hold)
 }
 
 pub fn tile_panel(item: &Item, list: Option<UserList>, open: OpenWith) -> Option<Action> {
-    tile_panel_content(item, list, open, justin_dr_core::session::settings().ok_plays()).map(Action::Panel)
+    tile_panel_with(item, list, open, Vec::new())
+}
+
+pub fn tile_panel_with(item: &Item, list: Option<UserList>, open: OpenWith, extra: Vec<(String, HoldAction)>) -> Option<Action> {
+    tile_panel_content_with(item, list, open, justin_dr_core::session::settings().ok_plays(), extra).map(Action::Panel)
 }
 
 /// OK on a programme of channel `index` (the shelf, the guide): a coming one says when it airs, the others play

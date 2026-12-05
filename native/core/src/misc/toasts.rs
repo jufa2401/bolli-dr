@@ -66,6 +66,19 @@ pub fn toast_removed(title: &str, list: &str) -> String {
     format!("\"{title}\" er fjernet fra {list}")
 }
 
+/// The held-OK panel's "Markér som set" / "Markér som ikke set" (`seen`: which)
+pub fn toast_marked(title: &str, seen: bool) -> String {
+    format!("\"{title}\" er markeret som {}", if seen { "set" } else { "ikke set" })
+}
+
+/// "Markér sæsonen som set" / "... ikke set"
+pub fn toast_season_marked(seen: bool) -> String {
+    format!("Sæsonen er markeret som {}", if seen { "set" } else { "ikke set" })
+}
+
+/// The mark is kept here, but DR could not be told (it comes back as the local state at the next sync)
+pub const TOAST_MARK_NOT_SENT: &str = "Kunne ikke give DR besked lige nu. Det er kun markeret her.";
+
 /// `NAMES`: "continue" → "Se videre", "bookmarks" → "Min liste"
 pub fn list_name(list: &str) -> &str {
     match list {
@@ -251,6 +264,11 @@ mod tests {
         assert_eq!(toast_added("Matador"), "\"Matador\" er tilføjet til Min liste");
         assert_eq!(toast_removed("Matador", list_name("continue")), "\"Matador\" er fjernet fra Se videre");
         assert_eq!(list_name("bookmarks"), "Min liste");
+        assert_eq!(toast_removed("Matador", list_name("bookmarks")), "\"Matador\" er fjernet fra Min liste");
+        assert_eq!(toast_marked("Matador", true), "\"Matador\" er markeret som set");
+        assert_eq!(toast_marked("Matador", false), "\"Matador\" er markeret som ikke set");
+        assert_eq!(toast_season_marked(true), "Sæsonen er markeret som set");
+        assert_eq!(toast_season_marked(false), "Sæsonen er markeret som ikke set");
     }
 
     #[test]
