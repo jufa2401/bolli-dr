@@ -7,8 +7,8 @@ Rust apps on one shared core:
 
 | | App | For | Status |
 |---|---|---|---|
-| [`native/`](native) | **Justin's DR TV** (`justin-dr-tv`, version 0.10.2) | LG webOS TVs with root access | Developed on and used on one LG CX (webOS 5.6.2); no other model or webOS version tried. Runs on webosbrew's SDL3 (GPU renderer, vsync) |
-| [`desktop/`](desktop) | **Justin's DR** (`justin-dr`, version 0.8.1) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in use; the Linux build is written and configured but has not been run on real hardware |
+| [`native/`](native) | **Justin's DR TV** (`justin-dr-tv`, version 0.10.3) | LG webOS TVs with root access | Developed on and used on one LG CX (webOS 5.6.2); no other model or webOS version tried. Runs on webosbrew's SDL3 (GPU renderer, vsync) |
+| [`desktop/`](desktop) | **Justin's DR** (`justin-dr`, version 0.8.2) | macOS 12+ (AVPlayer); Wayland Linux (GStreamer) | macOS in use; the Linux build is written and configured but has not been run on real hardware |
 | [`native/core/`](native/core) | `justin-dr-core` | both apps | DR's API, HLS, subtitles, login, settings, programme progress, live guide, scrub previews |
 
 It is a rewrite in Rust of **[Bolli DR](https://github.com/aktiwers/bolli-dr) by aktiwers**, a web app for LG webOS and

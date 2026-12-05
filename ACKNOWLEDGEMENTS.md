@@ -47,14 +47,18 @@ The copyright of the native apps is stated here, in the Cargo.toml `authors` and
 
 Justin's DR is an independent project. DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos, programmes,
 images and subtitles belong to DR (Danmarks Radio). LG, webOS, Apple, macOS and the other product names belong to their
-owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift)): a red
-rounded square with a play glyph and the letters "DR" in our own lettering, not DR's logo and not DR's artwork.
+owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift), the
+reasoning in [desktop/docs/icon.md](desktop/docs/icon.md)): a K on a small TV screen on a petrol tile, with no letters,
+colours or shapes of DR's marks.
 
-DR's own material that is in this repository is documentation and test data, not part of the apps, and is not covered by
-the GPL: the **screenshots** in `desktop/docs/screenshots/` show DR's programme artwork, channel logos and subtitles as the
-app displays them for a logged-in account, and the **test fixtures** in `native/core/tests/fixtures/` are trimmed
-answers of DR's anonymous API (programme titles and descriptions, a few lines of WebVTT subtitles, channel names and
-logo addresses; no login, token or personal data). The apps themselves contain no DR artwork, logo, text or video.
+This repository holds no DR material: no screenshots (they would show DR's programme artwork, channel logos and subtitles,
+so they are kept out of the tree), and the test fixtures in `native/core/tests/fixtures/` are synthetic: made-up titles,
+ids, text, image and CDN addresses in the shape of DR's API answers. Channel names (DR1, DR2, DR Ramasjang, ...), API paths
+and field names stay because the apps need them to talk to DR. The apps themselves contain no DR artwork, logo, text or
+video. The one exception is the original web app's own files, which are aktiwers' and left as they were: its launcher
+icons and logo (`apps/bolli-dr/icon-bolli-80.png`, `icon-bolli-130.png`, `logo.png`, `logo.webp`; the Android icon and
+banner in `android/app/src/main/res/`) and its README pictures (`assets/webos.png`, `assets/android.png`) carry DR's logo,
+and `assets/home.png` is a screenshot of DR's programme artwork. None of it is used by the native apps.
 
 ## Fonts, icons and other bundled assets
 
