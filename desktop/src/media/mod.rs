@@ -153,8 +153,8 @@ impl MediaSession {
             return;
         }
         self.awake_wanted = wanted;
-        // TODO(linux): unverified (not built or run); check with `gnome-session-inhibit --list` or
-        // `busctl --user call org.freedesktop.ScreenSaver /org/freedesktop/ScreenSaver org.freedesktop.ScreenSaver GetActive`
+        // Linux: `gnome-session-inhibit --list` shows "org.justin.dr.desktop: Video afspilles (idle)" while playing,
+        // nothing once paused (checked on GNOME 51)
         #[cfg(target_os = "linux")]
         {
             self.awake = None;

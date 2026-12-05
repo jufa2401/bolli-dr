@@ -180,21 +180,45 @@ switches, as with any mode change.
 
 ## Linux (Wayland)
 
-**Status: type-checked only.** `cargo check --release --locked` passed (no errors, no warnings) in an aarch64
-Debian trixie container (GStreamer 1.26.2, Wayland-only gpui-kit: `x11rb` is not in the dependency graph). The
-release build, a headless-sway run and the measurements were stopped this round: the Mac mini doesn't have the
-memory for a container build next to its services, and jufalicious's disk is full. Next: build natively on
-justin-aorus (`CARGO_TARGET_DIR=/mnt/games/.cargo-target/justin-dr`) when it is online, then measure DR1
-1080p50 there (NVDEC). Design notes:
+**Runs on justin-aorus** (2026-12-05: CachyOS, GNOME Shell 51.2 Wayland, NVIDIA 580xx, GStreamer 1.28.9, Arch
+rust 1.100.1), built natively with `cargo build --release --locked` (~3 min on 12 cores,
+`CARGO_TARGET_DIR=/mnt/games/.cargo-target/justin-dr`), Wayland only (`x11rb` not in the graph, no libX11/libxcb
+in `ldd`). Measured in his GNOME session over SSH (`WAYLAND_DISPLAY=wayland-0`), 10 `top` samples × 2 s from 15 s
+after launch, % of one core:
 
-- Decoders: `playbin3` autoplugs by rank. Unless `JDR_HWDEC=0`, `GstPlayer::new` raises the rank of the
-  hardware H.264/H.265/AV1 decoders that are present (`nvh264dec`… NVDEC on Justin's NVIDIA PC, `vah264dec`…
-  VA-API), with `avdec_h264` (libav, software) as the fallback.
-- AES-128 HLS: hlsdemux2 decrypts `METHOD=AES-128` itself, so the proxy should not be needed here either.
-  This is unverified on Linux until it runs against 626929.
+| Run | Video | justin-dr | gnome-shell | NVDEC | Dropped |
+|---|---|---|---|---|---|
+| DR1, 1280x720 window | 1920x1080p50, `nvh264dec` | 4.5 (max 5.5) | 4.0 | 7.6–8 % | 0 |
+| DR1, full screen 2560x1440 | 1920x1080p50, `nvh264dec` | 4.3 (max 5.0) | 4.0 | 7.6 % | 0 |
+| 626929 (AES-128 fMP4) | 1920x1080p25, `nvh264dec` | ~3 | | 4–5 % | 0 |
+
+RSS is ~450 MB (macOS: ~130 MB; the NVIDIA Vulkan driver's mappings are most of the difference).
+
+- Decoders: `playbin3` autoplugs by rank. Unless `JDR_HWDEC=0`, `GstPlayer::new` raises the rank of the hardware
+  decoders that are present (`nvh264dec`… NVDEC, `vah264dec`… VA-API); `avdec_h264` (software) is the fallback.
+  On the PC `nvh264dec` is picked (the `--stats` line says `decoder=nvh264dec`). There is no VA-API there
+  (no nvidia-vaapi-driver), so no `vah264dec`.
+- Frames reach waylandsink as system-memory NV12 (NVDEC's output downloaded) and go to the compositor as shm:
+  waylandsink first tries udmabuf → linux-dmabuf and GNOME/NVIDIA refuses it (`can't create linux-dmabuf buffer`,
+  a dozen times at start, harmless). The copy is in the 4.5 % above; zero copy would need dmabuf from the decoder.
+- **AES-128 on demand goes through core's decrypting proxy (`hlsproxy`), as on the TV.** hlsdemux2 1.28.9
+  decrypts DR's *clear* init section (the `EXT-X-MAP` comes before the `EXT-X-KEY`, so by the spec it is clear)
+  with the segment key, rejects it ("Invalid PKCS7 padding") and stalls at Loading forever
+  (`gst-launch-1.0 playbin3 uri=<626929 master>` shows it without the app). `player::aes128_url` hands GStreamer
+  `http://127.0.0.1:PORT/p.m3u8?u=<master>` on Linux; AVPlayer keeps DR's address.
+- playbin3 runs without its `text` flag: the app draws DR's WebVTT itself, and with it playbin3 burnt the HLS
+  subtitle rendition into the picture as well (`subtitleoverlay`).
+- waylandsink needs its render rectangle before the first frame ("Window has no size set", the pipeline fails):
+  the sink gets the window's size until the screen gives the video rect (a `--play-path` title loads before it).
+- The holder subsurface (below GPUI's surface, black) covers the whole window, like macOS's black view; the
+  video is placed in it with the sink's render rectangle (the Live box: waylandsink's surface at
+  `set_position(712, 80)` in a 1280x720 window). Check the stacking with `WAYLAND_DEBUG=1`: the holder's
+  `wl_subsurface.place_below(<GPUI's surface>)`, waylandsink's subsurfaces parented to the holder.
+- Scrub previews (core `thumbs`, OpenH264): `cargo test --release --test thumbs_live -- --ignored encrypted` with
+  626929's master passed on the PC (index 178 keyframes in 80 ms, fetch+decrypt+decode 16–24 ms per keyframe).
 - Headless tests have no audio server: set `JDR_AUDIO_SINK="fakesink sync=true"`, which keeps the clock.
 - Stats come from waylandsink's `stats` property (`rendered`, `dropped`), the decoder from the pipeline's
   `Decoder/Video` element.
-- Open risk on NVIDIA: NVDEC output must reach waylandsink as dmabuf (or be copied to shm by `videoconvert`).
-  Measure on justin-aorus when it is back online. If that copy is too costly, the fallbacks are VA-API through
-  nvidia-vaapi-driver (dmabuf), or `gtk4paintablesink`-style GL upload into a GPUI surface.
+- Keys into the window over SSH: `ydotoold` (Justin is in `input`) + `ydotool key 106:1 106:0`, only while
+  `WAYLAND_DEBUG` shows the app's `wl_keyboard.enter` last (else they land in another app). GNOME refuses
+  D-Bus screenshots, so what the picture looks like needs Justin's eyes.

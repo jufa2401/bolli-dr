@@ -19,7 +19,8 @@ use serde_json::Value;
 
 /// The keychain the app uses on this OS (None: the login stays in store.json in plaintext)
 pub fn for_this_os(service: &str) -> Option<Arc<dyn SecretStore>> {
-    // TODO(linux): the Secret Service side has not run yet (no Linux machine to try it on)
+    // Linux: GNOME Keyring's login collection (checked on justin-aorus with `--check-login-store`). A locked
+    // collection makes the Secret Service ask for the password in a dialog
     if cfg!(any(target_os = "linux", target_os = "macos")) { Some(Arc::new(Keychain::new(service))) } else { None }
 }
 

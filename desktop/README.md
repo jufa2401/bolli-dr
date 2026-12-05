@@ -57,8 +57,9 @@ Log ud and a new login would break after every update. Starting up:
 Checked on the mini with two builds signed with the Apple Development identity (different cdhashes, A then B as an
 update), SecurityAgent polled the whole time and never seen: A made the key and sealed a dummy plaintext login
 (DR then ended it: the logout path), B opened A's sealed login, renewed it, logged out and logged in again
-(`--check-login-store`), and moved an old `session` item in (its delete refused as above, logged once). Linux:
-TODO(linux), the same code on the Secret Service, not run yet. Bundle id and Wayland app_id: `org.justin.dr.desktop`.
+(`--check-login-store`), and moved an old `session` item in (its delete refused as above, logged once). Linux: the
+same code on the Secret Service (GNOME Keyring's login collection), `--check-login-store` passed on justin-aorus.
+Bundle id and Wayland app_id: `org.justin.dr.desktop`.
 
 ## Status (step 2: the sections on justin-dr-core) — macOS
 
@@ -78,7 +79,7 @@ hovering the bar shows the keyframe at the pointer, a drag seeks on release; `do
 | Konto | DR's device login: code, countdown, QR code drawn by GPUI, "Ny kode", expiry/denied texts, a code reused within its minutes; logged in: name, Mit indhold, Min liste, Se videre (grids), Log ud (press twice); login renewed at start and hourly; logging in/out rebuilds the catalogue | Not tried with a real DR login on the desktop yet (needs Justin) |
 | Indstillinger | Live-siden (list or guide), Undertekster, Tilgængelighed, Kvalitet, Tilpas skærmens Hz (desktop only), Tema, Om; OK på et afsnit (one press plays or opens the page), saved at once in the store | The TV remote's rows (Fjernbetjening, Farveknapper) are left out |
 | Media keys, Now Playing (macOS) | `MPRemoteCommandCenter`: play, pause, play/pause, skip ±10 s, next and previous track (the next / previous episode of the season; on live the next / previous channel on air, in the Live list's and the guide's preview box too — they set Now Playing now), each logged as `remote command … (MPRemoteCommandCenter)`; `MPNowPlayingInfoCenter`: title, programme line, DR's picture, elapsed / duration (live: the live flag, no clock), playing / paused; cleared when nothing plays. Checked on the mini with media keys (`scripts/media-key.swift`) and the menu bar's Now Playing buttons (`docs/screenshots-local/macos-nowplaying-*.jpg`); next and previous track checked on the Live preview with the media keys (the log shows the channel changing and Now Playing following) | Previous track in the player and the guide is unit-tested, not pressed on a real key |
-| Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.justin_dr`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). **TODO(linux): not built or run** | Everything (no Linux machine to build on) |
+| Media keys, Now Playing (Linux) | MPRIS through `souvlaki` (`src/media/linux.rs`, `org.mpris.MediaPlayer2.justin_dr`): the same commands and Now Playing fields; the display kept awake while a video plays (`keepawake`, released on pause, stop or leaving). Checked on GNOME 51 with `busctl` (Seek, Pause, Play) and `gnome-session-inhibit --list` | Keys on a real keyboard and GNOME's media panel (needs Justin) |
 | App (macOS) | Bundle icon drawn by `scripts/make-icon.swift` (a K on a TV screen; [docs/icon.md](docs/icon.md)), "Justin's DR" in the menu bar with Tjenester / Skjul / Afslut (⌘Q) and Vindue › Minimer / Fuld skærm til/fra (⌃⌘F) / Billede i billede (`docs/screenshots-local/macos-{app-menu,window-menu,dock-icon}.jpg`) | No About panel |
 | Picture in picture, display Hz (macOS) | AVKit PiP on the player's layer (live and on demand; the window can be minimised or hidden, PiP's back button brings it and the player back: `docs/screenshots-local/macos-pip-live.jpg`); in full screen the display switches to 50/100 Hz for 25/50 fps video when it has such a mode, and back on leaving (Indstillinger › Tilpas skærmens Hz, `desktop-indstillinger-hz.jpg`). See [docs/video.md](docs/video.md) | No PiP button in macOS's Now Playing panel (none exists); the Hz switch is untested on hardware (the mini's display is 60 Hz only) |
 
@@ -93,11 +94,10 @@ CPU while playing on demand (AES-128 fMP4, 1080p25, 1920x1080 window, 60 s with 
 core, VideoToolbox 2.8 %, coreaudiod 5.5 %, WindowServer 21.9 %; RSS 125 MB. In macOS full screen WindowServer
 halves (live DR1 1080p50: 38.9 → 18.9 %, on demand 21.5 → 9.5 %). See [docs/video.md](docs/video.md).
 
-Linux: the GStreamer backend is unchanged and compiles by design (cfg-gated), but was not built or run this step;
-nor were the Linux sides of the keychain (Secret Service), MPRIS (`souvlaki`), `keepawake` and the .deb / AppImage
-config (all marked `TODO(linux)`).
-On Linux the video holder is only as large as the video rect, so the Live screen's transparent margins would show
-what is under the window there (macOS has a black view under the whole window).
+Linux (justin-aorus, GNOME 51 Wayland, NVIDIA): live and on demand play with NVDEC (`nvh264dec`), DR1 1080p50 at
+4.5 % of one core for the app and 4 % for gnome-shell, 0 dropped; AES-128 on demand goes through core's decrypting
+proxy (hlsdemux2 1.28 cannot play DR's shape), MPRIS, keep-awake and the Secret Service work. The .deb / AppImage
+config is still unbuilt; `scripts/install-linux.sh` installs for the user. See [docs/video.md](docs/video.md) "Linux".
 
 ## Layout of the code
 
@@ -149,13 +149,16 @@ what is under the window there (macOS has a black view under the whole window).
     "Apple Development: …" and certificate 1[…] /* exists */` for every build (`codesign -d -r- "dist/Justin's DR.app"`),
     and the Team ID lets an update *read* the Keychain item an earlier build made without a prompt (Login above).
     A second Mac (jufalicious) needs the same keychain file and its password to sign.
-  - **Linux** (TODO(linux): configured, never built): `cargo packager --release --formats deb,appimage` on a Linux
+  - **Linux**, for the user: `scripts/install-linux.sh` on the Linux machine after `cargo build --release` (binary
+    `~/.local/bin/justin-dr`, `~/.local/share/applications/<APP_ID>.desktop` with `StartupWMClass=<APP_ID>`, icons
+    in hicolor 16-512 as `<APP_ID>.png`; data `~/.local/share/<APP_ID>/`, log `~/.local/state/<APP_ID>/justin-dr.log`
+    when started from the launcher). Packages (TODO(linux): configured, never built): `cargo packager --release --formats deb,appimage` on a Linux
     machine after `cargo build --release`. The .deb (`justin-dr`) installs `justin-dr`, the icons in hicolor
     16-512 and `justin-dr.desktop` from `packaging/linux/` with `StartupWMClass=org.justin.dr.desktop` (the Wayland
     app_id); the AppImage takes GStreamer's plugins along with linuxdeploy's gstreamer plugin.
   - `scripts/make-icons.sh` redraws `icons/` (AppIcon.icns, PNGs) from `scripts/make-icon.swift`.
 - `justin-dr-core` is used with `default-features = false` plus `safe-storage` and `thumbs`: its decrypting HLS proxy (feature
-  `hlsproxy`, on for the TV) is not in desktop builds; the Safe Storage sealing is, and the scrub preview's decoder per the
+  `hlsproxy`, on for the TV) is in the Linux build only (GStreamer's hlsdemux2 stalls on DR's AES-128); the Safe Storage sealing is, and the scrub preview's decoder per the
   app's feature: `h264-source` (default: OpenH264 compiled in, so the build host needs a C++ compiler) or `h264-cisco`
   (distribution: Cisco's library at run time).
 - **Licences and source:** `bundle.sh` runs `bun scripts/licenses.ts desktop --check` (`desktop-dist` with `--dist`; in `native/`; it fails when

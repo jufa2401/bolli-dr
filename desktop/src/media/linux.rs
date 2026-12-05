@@ -2,8 +2,9 @@
 //! GNOME's and KDE's media controls, the keyboard's media keys and `playerctl` reach the app, and the desktop's
 //! media panel shows the title, the programme, DR's picture and the position.
 //!
-//! TODO(linux): unverified. Not built or run yet (no Linux machine or container to build on); check with
-//! `playerctl -p justin_dr metadata`, `playerctl -p justin_dr play-pause` and `busctl --user tree org.mpris.MediaPlayer2.justin_dr`.
+//! Checked on GNOME 51 (justin-aorus): the name registers, Metadata/PlaybackStatus follow the player, and Seek, Pause
+//! and Play from `busctl --user call org.mpris.MediaPlayer2.justin_dr /org/mpris/MediaPlayer2
+//! org.mpris.MediaPlayer2.Player Seek x 30000000` arrive as remote commands (`playerctl -p justin_dr …` the same).
 
 use std::time::Duration;
 
