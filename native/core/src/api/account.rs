@@ -323,10 +323,6 @@ fn user_error(e: &HttpError) -> String {
     format!("{e}")
 }
 
-fn user_error_text() -> String {
-    crate::misc::toasts::TOAST_MARK_NOT_SENT.to_string()
-}
-
 /// Whether DR's map of a list (id -> entry) has `id`
 fn is_marked(map: &Value, id: &str) -> bool {
     let there = &map[id];
@@ -522,18 +518,19 @@ impl Account {
     /// The held-OK panel's "Markér som set" / "ikke set": tells DR where each title stands (`items`: id and length in
     /// seconds). Seen = the position is the end (DR then counts it as fully watched, as when the player reaches it);
     /// not seen = position 0 and off "Se videre". Once DR has answered, every screen is told (`RefreshPersonal`).
-    /// A title of unknown length cannot be reported as seen. Err when DR refused one of them.
-    pub fn mark_watched(&self, items: &[(String, f64)], seen: bool) -> Result<(), String> {
-        let mut failed = false;
+    /// A title of unknown length cannot be reported as seen (it counts as refused). Err: the ids DR did not take.
+    pub fn mark_watched(&self, items: &[(String, f64)], seen: bool) -> Result<(), Vec<String>> {
+        let mut failed = Vec::new();
         let mut sent = false;
         for (id, duration) in items {
             if seen && *duration < 1.0 {
+                failed.push(id.clone());
                 continue;
             }
             match self.report_position(id, if seen { *duration } else { 0.0 }) {
                 Ok(()) => sent = true,
                 Err(_) => {
-                    failed = true;
+                    failed.push(id.clone());
                     continue;
                 }
             }
@@ -545,7 +542,7 @@ impl Account {
         if sent {
             self.notify(PersonalEvent::RefreshPersonal);
         }
-        if failed { Err(user_error_text()) } else { Ok(()) }
+        if failed.is_empty() { Ok(()) } else { Err(failed) }
     }
 
     /// Take an item off "Se videre" or "Min liste" (the X on the tile there); the tile is the listed item itself
@@ -936,8 +933,8 @@ mod tests {
         let (acc, http) = rig(true);
         let events = acc.subscribe();
         http.on(Method::Put, API_LOGIN, Ok(""));
-        // A title of unknown length is skipped (nothing to report as the end)
-        acc.mark_watched(&[("4001".into(), 2750.5), ("9".into(), 0.0)], true).unwrap();
+        // A title of unknown length is skipped (nothing to report as the end) and counts as not taken
+        assert_eq!(acc.mark_watched(&[("4001".into(), 2750.5), ("9".into(), 0.0)], true), Err(vec!["9".to_string()]));
         let puts: Vec<String> = http.requests().into_iter().filter(|r| r.method == Method::Put).map(|r| r.url).collect();
         assert_eq!(puts, [watched_put("4001", 2750)]);
         assert_eq!(http.count(Method::Delete, API_LOGIN), 0);
@@ -955,7 +952,7 @@ mod tests {
         let (acc, http) = rig(true);
         let events = acc.subscribe();
         http.on(Method::Put, API_LOGIN, Err(err(500, "")));
-        assert_eq!(acc.mark_watched(&[("4001".into(), 100.0)], true).unwrap_err(), crate::misc::toasts::TOAST_MARK_NOT_SENT);
+        assert_eq!(acc.mark_watched(&[("4001".into(), 100.0)], true).unwrap_err(), ["4001"]);
         assert_eq!(http.count(Method::Delete, API_LOGIN), 0);
         assert!(events.try_recv().is_err());
     }

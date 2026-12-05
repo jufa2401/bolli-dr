@@ -97,13 +97,13 @@ impl ListActions {
 
     /// The held-OK panel's Markér som set / ikke set on `items` (`title`: a title's name for the toast, None for a
     /// season). The mark is kept at once, so the page shows it now; DR is told on a worker when logged in, and a
-    /// failure there becomes a toast (the mark stays here).
+    /// refusal there is put back and becomes a toast.
     pub fn mark(&mut self, ctx: &mut Ctx, items: &[Item], mark: Mark, title: Option<&str>) {
-        marking::apply(playstate::resume(), items, mark);
+        let before = marking::apply(playstate::resume(), items, mark);
         ctx.toast(&marking::toast(title, mark));
         if let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) {
             let (account, items) = (s.account.clone(), items.to_vec());
-            self.marking.push(ctx.jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &items, mark, |i| marking::catalog_duration(net, i)))));
+            self.marking.push(ctx.jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &before, &items, mark, |i| marking::catalog_duration(net, i)))));
         }
     }
 

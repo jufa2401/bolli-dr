@@ -79,6 +79,15 @@ pub fn toast_season_marked(seen: bool) -> String {
 /// The mark is kept here, but DR could not be told (it comes back as the local state at the next sync)
 pub const TOAST_MARK_NOT_SENT: &str = "Kunne ikke give DR besked lige nu. Det er kun markeret her.";
 
+/// DR refused `failed` of `total` marks; those are put back as they were (not marked here either)
+pub fn toast_marks_failed(failed: usize, total: usize) -> String {
+    if total <= 1 {
+        "Kunne ikke give DR besked lige nu, så det er ikke markeret. Prøv igen.".to_string()
+    } else {
+        format!("DR fik ikke besked om {failed} af {total} afsnit, så det er ikke markeret. Prøv igen.")
+    }
+}
+
 /// `NAMES`: "continue" → "Se videre", "bookmarks" → "Min liste"
 pub fn list_name(list: &str) -> &str {
     match list {

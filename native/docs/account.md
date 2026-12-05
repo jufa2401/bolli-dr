@@ -112,6 +112,9 @@ last press is unanswered). It runs `mylist::add_job` / `remove_job(account, item
 takes the series of an episode off, `Account::mark_watched(&[(id, seconds)], seen)` reports a mark.
 
 `marking::offers(w, duration)` / `season_offers(count)` say which of Markér som set / ikke set a title or season offers,
-`marking::apply(store, items, mark)` keeps it in the resume store and `marking::report(account, items, mark)` tells DR (nothing logged out).
+`marking::apply(store, items, mark)` keeps it in the resume store (held against DR's older map until DR agrees or
+`playstate::MARK_HOLD`, 10 min) and returns what was there before; `marking::report(account, store, before, items, mark,
+duration_of)` tells DR (nothing logged out), takes a missing length from the catalog page (`catalog_duration`; still
+none: kept here only and the toast says so) and puts back what DR refused, with a toast counting them.
 `panel::marking_buttons` / `season_marking_buttons` build the panel buttons, which `panel::hold_content_with` puts between Tilføj til Min
 liste and Fjern fra (`HoldAction::Mark`, `HoldAction::MarkSeason`).

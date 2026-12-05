@@ -31,11 +31,12 @@ pub fn remove(jobs: &Jobs, list: UserList, item: &Item) -> ListJob {
 }
 
 /// Tells DR that `items` are seen / not seen (Markér ... in the panel): a worker whose answer is a toast, empty when DR
-/// took it. None when logged out: there is nobody to tell, the mark is kept here only.
-pub fn report_marks(jobs: &Jobs, items: &[Item], mark: Mark) -> Option<Pending<String>> {
+/// took it; what DR refused is put back as it was (`before`, from `marking::apply`). None when logged out: there is
+/// nobody to tell, the mark is kept here only.
+pub fn report_marks(jobs: &Jobs, before: marking::Before, items: &[Item], mark: Mark) -> Option<Pending<String>> {
     let s = session::get().filter(|s| s.auth.is_logged_in())?;
     let (account, items) = (s.account.clone(), items.to_vec());
-    Some(jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &items, mark, |i| marking::catalog_duration(net, i)).err().unwrap_or_default())))
+    Some(jobs.run(move |net| Ok(marking::report(&account, playstate::resume(), &before, &items, mark, |i| marking::catalog_duration(net, i)).err().unwrap_or_default())))
 }
 
 #[cfg(test)]
@@ -50,6 +51,6 @@ mod tests {
         assert!(matches!(add(&jobs, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
         assert!(matches!(remove(&jobs, UserList::Bookmarks, &item), ListJob::Toast(t) if t == text::LOGIN_FOR_LIST));
         // Marking seen logged out: nobody to tell
-        assert!(report_marks(&jobs, &[item], Mark::Seen).is_none());
+        assert!(report_marks(&jobs, marking::Before::default(), &[item], Mark::Seen).is_none());
     }
 }

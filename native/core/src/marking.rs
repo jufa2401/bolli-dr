@@ -10,9 +10,9 @@
 //!   `playstate::MARK_HOLD` has passed; a title DR can't be told (no length anywhere) is held for the run.
 //! - A season's panel (held on its Afspil button) offers the same for every episode shown.
 
-use crate::api::account::Account;
+use crate::api::account::{Account, PersonalEvent};
 use crate::api::catalog::{self, Item};
-use crate::misc::toasts::{TOAST_MARK_NOT_SENT, toast_marked, toast_season_marked};
+use crate::misc::toasts::{TOAST_MARK_NOT_SENT, toast_marked, toast_marks_failed, toast_season_marked};
 use crate::net::Net;
 use crate::playstate::ResumeStore;
 use crate::series::{self, Count, Seen};
@@ -103,8 +103,9 @@ pub fn toast(title: Option<&str>, mark: Mark) -> String {
 
 /// Tells DR (blocks: a worker). Logged out there is nobody to tell and it is Ok. Err: the toast saying DR could not be
 /// told. A title without a length (`duration` 0) is reported with `duration_of`'s (its catalog page, `catalog_duration`;
-/// 0: unknown); one still unknown can't be reported as seen, so its mark is kept here only, held for the run.
-pub fn report(account: &Account, store: &dyn ResumeStore, items: &[Item], mark: Mark, duration_of: impl Fn(&Item) -> u32) -> Result<(), String> {
+/// 0: unknown); one still unknown can't be reported as seen, so its mark is kept here only, held for the run. A title
+/// DR refused is put back as it was (`before`, what `apply` gave) and the toast counts them.
+pub fn report(account: &Account, store: &dyn ResumeStore, before: &Before, items: &[Item], mark: Mark, duration_of: impl Fn(&Item) -> u32) -> Result<(), String> {
     if !account.auth().is_logged_in() {
         return Ok(());
     }
@@ -119,8 +120,18 @@ pub fn report(account: &Account, store: &dyn ResumeStore, items: &[Item], mark: 
         }
         list.push((i.id.clone(), duration as f64));
     }
-    let sent = if list.is_empty() { Ok(()) } else { account.mark_watched(&list, mark.seen()) };
-    if local > 0 { Err(TOAST_MARK_NOT_SENT.to_string()) } else { sent }
+    let refused = if list.is_empty() { Vec::new() } else { account.mark_watched(&list, mark.seen()).err().unwrap_or_default() };
+    if !refused.is_empty() {
+        for id in &refused {
+            store.revert(id, before.0.iter().find(|(b, _)| b == id).and_then(|(_, w)| w.clone()));
+        }
+        if refused.len() == list.len() {
+            // DR took none, so it sent no refresh: the screens show the marks put back
+            account.notify(PersonalEvent::RefreshPersonal);
+        }
+        return Err(toast_marks_failed(refused.len(), list.len() + local));
+    }
+    if local > 0 { Err(TOAST_MARK_NOT_SENT.to_string()) } else { Ok(()) }
 }
 
 /// A title's length from its catalog page (0: unknown or not found)
@@ -135,7 +146,7 @@ pub fn catalog_duration(net: &Net, item: &Item) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::account::{API_LOGIN, PersonalEvent};
+    use crate::api::account::API_LOGIN;
     use crate::api::auth::{Auth, Session, Token};
     use crate::api::http::Method;
     use crate::api::http::mock::MockHttp;
@@ -237,12 +248,12 @@ mod tests {
     fn dr_is_told_when_logged_in_and_not_when_logged_out() {
         let (acc, http) = account(false);
         let store = StoreResume::new(Arc::new(Store::in_memory()));
-        assert_eq!(report(&acc, &store, &[ep("a", 1, 2700)], Mark::Seen, |_| 0), Ok(()));
+        assert_eq!(report(&acc, &store, &Before::default(), &[ep("a", 1, 2700)], Mark::Seen, |_| 0), Ok(()));
         assert!(http.requests().is_empty());
         let (acc, http) = account(true);
         let events = acc.subscribe();
         http.on(Method::Put, API_LOGIN, Ok(""));
-        assert_eq!(report(&acc, &store, &[ep("a", 1, 2700), ep("b", 2, 1800)], Mark::Seen, |_| 0), Ok(()));
+        assert_eq!(report(&acc, &store, &Before::default(), &[ep("a", 1, 2700), ep("b", 2, 1800)], Mark::Seen, |_| 0), Ok(()));
         let urls: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
         assert!(urls[0].contains("/watched/a?position=2700&") && urls[1].contains("/watched/b?position=1800&"), "{urls:?}");
         assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
@@ -256,7 +267,7 @@ mod tests {
         http.on(Method::Put, API_LOGIN, Ok(""));
         let store = StoreResume::new(Arc::new(Store::in_memory()));
         apply(&store, std::slice::from_ref(&film), Mark::Seen);
-        assert_eq!(report(&acc, &store, std::slice::from_ref(&film), Mark::Seen, |i| if i.path == "/program/f" { 5400 } else { 0 }), Ok(()));
+        assert_eq!(report(&acc, &store, &Before::default(), std::slice::from_ref(&film), Mark::Seen, |i| if i.path == "/program/f" { 5400 } else { 0 }), Ok(()));
         let urls: Vec<String> = http.requests().into_iter().map(|r| r.url).collect();
         assert!(urls.len() == 1 && urls[0].contains("/watched/f?position=5400&"), "{urls:?}");
         // Nobody knows it: nothing sent, the toast says it is kept here, and DR's older position can't undo it
@@ -264,9 +275,40 @@ mod tests {
         let store = StoreResume::new(Arc::new(Store::in_memory()));
         store.put("f", Watched { position: 600.0, is_fully_watched: false });
         apply(&store, std::slice::from_ref(&film), Mark::Seen);
-        assert_eq!(report(&acc, &store, std::slice::from_ref(&film), Mark::Seen, |_| 0), Err(crate::misc::toasts::TOAST_MARK_NOT_SENT.to_string()));
+        assert_eq!(report(&acc, &store, &Before::default(), std::slice::from_ref(&film), Mark::Seen, |_| 0), Err(crate::misc::toasts::TOAST_MARK_NOT_SENT.to_string()));
         assert!(http.requests().is_empty());
         store.merge_at(vec![("f".into(), Watched { position: 600.0, is_fully_watched: false })], std::time::Instant::now() + crate::playstate::MARK_HOLD * 2);
         assert_eq!(series::seen(store.get("f").as_ref(), 0.0), Seen::Done);
+    }
+
+    #[test]
+    fn what_dr_refused_of_a_season_is_put_back_and_counted() {
+        let (acc, http) = account(true);
+        let events = acc.subscribe();
+        http.on(Method::Put, &format!("{API_LOGIN}/account/profile/watched/b?"), Err(crate::api::http::mock::err(500, "")));
+        http.on(Method::Put, API_LOGIN, Ok(""));
+        let store = StoreResume::new(Arc::new(Store::in_memory()));
+        store.put("b", Watched { position: 900.0, is_fully_watched: false });
+        let eps = vec![ep("a", 1, 2700), ep("b", 2, 2700), ep("c", 3, 2700)];
+        let before = apply(&store, &eps, Mark::Seen);
+        assert_eq!(series::count(&eps, |id: &str| store.get(id)).seen, 3);
+        let r = report(&acc, &store, &before, &eps, Mark::Seen, |_| 0);
+        assert_eq!(r, Err(crate::misc::toasts::toast_marks_failed(1, 3)));
+        assert_eq!(r.unwrap_err(), "DR fik ikke besked om 1 af 3 afsnit, så det er ikke markeret. Prøv igen.");
+        // a and c are marked (DR took them), b is back where it stood
+        assert_eq!(series::seen(store.get("a").as_ref(), 2700.0), Seen::Done);
+        assert_eq!(series::seen(store.get("c").as_ref(), 2700.0), Seen::Done);
+        assert_eq!(store.get("b"), Some(Watched { position: 900.0, is_fully_watched: false }));
+        assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
+
+        // One title, DR refuses: no mark left, the screens are told, the toast says to try again
+        let (acc, http) = account(true);
+        let events = acc.subscribe();
+        http.on(Method::Put, API_LOGIN, Err(crate::api::http::mock::err(500, "")));
+        let store = StoreResume::new(Arc::new(Store::in_memory()));
+        let before = apply(&store, &eps[..1], Mark::Seen);
+        assert_eq!(report(&acc, &store, &before, &eps[..1], Mark::Seen, |_| 0), Err(crate::misc::toasts::toast_marks_failed(1, 1)));
+        assert_eq!(store.get("a"), None);
+        assert_eq!(events.try_recv().unwrap(), PersonalEvent::RefreshPersonal);
     }
 }

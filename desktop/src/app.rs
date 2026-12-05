@@ -290,9 +290,9 @@ impl JustinDrApp {
             }
             Action::Mark { items, mark, title } => {
                 // Kept at once (the page works out its checks, count, badge and Afspil from it); DR is told behind it
-                justin_dr_core::marking::apply(playstate::resume(), &items, mark);
+                let before = justin_dr_core::marking::apply(playstate::resume(), &items, mark);
                 self.show_toast(&justin_dr_core::marking::toast(title.as_deref(), mark));
-                if let Some(job) = lists::report_marks(&self.jobs, &items, mark) {
+                if let Some(job) = lists::report_marks(&self.jobs, before, &items, mark) {
                     self.list_jobs.push(job);
                 }
                 for s in self.roots.iter_mut().flatten() {
