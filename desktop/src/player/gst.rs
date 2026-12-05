@@ -7,9 +7,8 @@
 //! subtree then composites under the UI, and GPUI's transparent pixels show it. Frames go decoder -> compositor
 //! (dmabuf or shm) with no copy through the app.
 //!
-//! TODO(linux): unverified. It passed `cargo check --release` (aarch64 Debian trixie, GStreamer 1.26.2,
-//! Wayland-only) but has not been built, run or screenshotted yet. Build and measure it on justin-aorus
-//! (NVIDIA: nvh264dec -> waylandsink) when the PC is back online.
+//! Run on justin-aorus (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
+//! (through core's proxy: `super::aes128_url`) play with nvh264dec, 0 dropped frames (docs/video.md "Linux").
 
 use std::ffi::c_void;
 use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
@@ -153,6 +152,10 @@ pub struct GstPlayer {
     state: PlayState,
     error: Option<String>,
     rect: Option<VideoRect>,
+    /// The window's size when the player was made: the sink's render rectangle until the screen gives one
+    /// (waylandsink fails its first frame with "Window has no size set" without a rectangle, and a title can load
+    /// before the next render passes its video rect)
+    window_rect: VideoRect,
 }
 
 impl GstPlayer {
@@ -171,11 +174,16 @@ impl GstPlayer {
         let RawDisplayHandle::Wayland(d) = dh.as_raw() else { return Err("not a Wayland display".into()) };
         let display = d.display.as_ptr();
         let holder = Holder::new(display, w.surface.as_ptr())?;
-        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None })
+        let vs = window.viewport_size();
+        let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
+        Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect })
     }
 
     fn make_pipeline(&self, url: &str) -> Result<(gst::Element, gst::Element), String> {
         let playbin = gst::ElementFactory::make("playbin3").property("uri", url).build().map_err(|e| format!("playbin3: {e}"))?;
+        // No `text`: the app draws DR's WebVTT itself (GPUI, over the video); with it playbin3 links the HLS subtitle
+        // rendition into a subtitleoverlay and burns the same lines into the picture a second time
+        playbin.set_property_from_str("flags", "video+audio+soft-volume+deinterlace+soft-colorbalance");
         let sink = gst::ElementFactory::make("waylandsink").build().map_err(|e| format!("waylandsink: {e}"))?;
         // Share GPUI's wl_display, so the holder surface is valid for the sink
         let ctx: gst::Context = unsafe { glib::translate::from_glib_full(gst_wl_display_handle_context_new(self.display)) };
@@ -183,9 +191,8 @@ impl GstPlayer {
         let overlay = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>().ok_or("waylandsink is not a VideoOverlay")?;
         // SAFETY: the holder outlives the pipeline (stop() runs before the holder drops)
         unsafe { overlay.set_window_handle(self.holder.ptr()) };
-        if let Some(r) = self.rect {
-            let _ = overlay.set_render_rectangle(0, 0, r.w.round() as i32, r.h.round() as i32);
-        }
+        let r = self.rect.unwrap_or(self.window_rect);
+        let _ = overlay.set_render_rectangle(0, 0, r.w.round() as i32, r.h.round() as i32);
         playbin.set_property("video-sink", &sink);
         if let Ok(a) = std::env::var("JDR_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
