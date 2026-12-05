@@ -92,7 +92,9 @@ rm -rf "$app" "$zip"
 (cd "$desktop_dir" && cargo packager --release --formats app)
 if [[ $dist == 1 ]]; then
     # The distribution build's notices (Cisco's binary licence instead of the compiled-in OpenH264), and the signature
-    # again with the entitlement that lets the hardened runtime load Cisco's library (signed by Cisco, not by us)
+    # again with the entitlement that lets the hardened runtime load Cisco's library (signed by Cisco, not by us):
+    # packaging/macos/dist.entitlements = com.apple.security.cs.disable-library-validation (no XML comments in it:
+    # codesign's parser refuses them)
     cp "$desktop_dir/../THIRD-PARTY-NOTICES-desktop-dist.txt" "$app/Contents/Resources/THIRD-PARTY-NOTICES.txt"
     identity="$(sed -n 's/^signing-identity = "\(.*\)"/\1/p' "$desktop_dir/Cargo.toml" | head -1)"
     codesign --force -s "$identity" --options runtime --timestamp \
