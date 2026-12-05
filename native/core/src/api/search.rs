@@ -304,12 +304,12 @@ fn base36(mut n: u64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// `'justindr-' + time + '-' + random`, one per app run
+/// `'kanal-' + time + '-' + random`, one per app run
 fn new_session() -> String {
     use std::hash::{BuildHasher, Hasher};
     let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
     let random = std::hash::RandomState::new().build_hasher().finish() % 1_000_000_000;
-    format!("justindr-{}-{}", base36(ms), base36(random))
+    format!("kanal-{}-{}", base36(ms), base36(random))
 }
 
 /// The search client: a session id and the 5-minute answer cache. Share it between threads (`Arc<Searcher>`).
@@ -470,8 +470,8 @@ mod tests {
     #[test]
     fn search_url_shape() {
         assert_eq!(
-            search_url("testord", "justindr-x-y", false),
-            "https://production-cdn.dr-massive.com/api/v2/search?term=testord&sessionId=justindr-x-y\
+            search_url("testord", "kanal-x-y", false),
+            "https://production-cdn.dr-massive.com/api/v2/search?term=testord&sessionId=kanal-x-y\
              &include=tv%2Cmovies&group=true&max_results=24&device=web_browser&lang=da\
              &sub=Anonymous&segments=drtv%2Coptedout"
         );
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn session_ids_look_right() {
         let s = new_session();
-        assert!(s.starts_with("justindr-"));
+        assert!(s.starts_with("kanal-"));
         assert_eq!(s.matches('-').count(), 2);
         assert_eq!(base36(0), "0");
         assert_eq!(base36(35), "z");

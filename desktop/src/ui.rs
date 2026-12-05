@@ -7,11 +7,11 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use justin_dr_core::api::catalog::{self, Item, RowKind};
+use kanal_core::api::catalog::{self, Item, RowKind};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::JustinDrApp;
+use crate::app::KanalApp;
 use crate::player::PlayState;
 use crate::screens::Live;
 use crate::theme;
@@ -91,7 +91,7 @@ impl Images {
         let (tx, rx) = mpsc::channel::<String>();
         let rx = Arc::new(Mutex::new(rx));
         let done = Arc::new(Mutex::new(Vec::new()));
-        let net = justin_dr_core::net::Net::new();
+        let net = kanal_core::net::Net::new();
         for i in 0..workers {
             let (rx, done, net, wake) = (rx.clone(), done.clone(), net.clone(), wake.clone());
             let _ = std::thread::Builder::new().name(format!("img{i}")).spawn(move || {
@@ -150,7 +150,7 @@ impl Images {
                 Err(e) => {
                     let tries = self.failed.get(&url).map_or(0, |f| f.0) + 1;
                     let again = retry_after(tries).map(|d| Instant::now() + d);
-                    eprintln!("justin-dr: image {url}: {e} (try {tries}{})", if again.is_some() { ", again soon" } else { ", giving up" });
+                    eprintln!("kanal: image {url}: {e} (try {tries}{})", if again.is_some() { ", again soon" } else { ", giving up" });
                     self.failed.insert(url, (tries, again));
                 }
             }
@@ -182,7 +182,7 @@ impl Images {
 
 /// Everything a screen's `render` gets
 pub struct Ui<'a, 'b> {
-    pub cx: &'a mut Context<'b, JustinDrApp>,
+    pub cx: &'a mut Context<'b, KanalApp>,
     pub images: &'a mut Images,
     /// The window's size in logical pixels
     pub vw: f32,
@@ -280,8 +280,8 @@ pub fn button(ui: &mut Ui, id: impl Into<SharedString>, label: &str, focused: bo
 
 /// A button's icon, drawn as a shape (the plus) or the tiles' own check glyph ("✓", which the tiles show already), in
 /// a 16 px box
-fn icon_mark(icon: justin_dr_core::mylist::Icon, color: Hsla) -> AnyElement {
-    use justin_dr_core::mylist::Icon;
+fn icon_mark(icon: kanal_core::mylist::Icon, color: Hsla) -> AnyElement {
+    use kanal_core::mylist::Icon;
     let frame = div().relative().flex_none().size(px(16.0)).flex().items_center().justify_center();
     match icon {
         Icon::Plus => frame
@@ -295,7 +295,7 @@ fn icon_mark(icon: justin_dr_core::mylist::Icon, color: Hsla) -> AnyElement {
 /// A pill button with an icon before its text. `widest`: the longest text the button will have; it is laid out
 /// (unseen) under the real one, so the button keeps its width and the icon its place when the text changes.
 #[allow(clippy::too_many_arguments)]
-pub fn icon_button(ui: &mut Ui, id: impl Into<SharedString>, label: &str, icon: justin_dr_core::mylist::Icon, widest: &str, focused: bool, row: usize, col: usize) -> AnyElement {
+pub fn icon_button(ui: &mut Ui, id: impl Into<SharedString>, label: &str, icon: kanal_core::mylist::Icon, widest: &str, focused: bool, row: usize, col: usize) -> AnyElement {
     let lit = focused && ui.focused;
     let color = if lit { theme::black(1.0) } else { theme::white(0.9) };
     ui.hit(id, row, col)
@@ -469,7 +469,7 @@ impl Scrolls {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{art_url, sniff, tile_size};
-    use justin_dr_core::api::catalog::{Images as Art, Item, RowKind};
+    use kanal_core::api::catalog::{Images as Art, Item, RowKind};
     use gpui_kit::ImageFormat;
 
     #[test]

@@ -21,13 +21,13 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use justin_dr_core::api::catalog::{self, Item, Page};
-use justin_dr_core::api::playback::{self, Access, Encryption, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::playstate;
-use justin_dr_core::series;
-use justin_dr_core::subtitles::SubtitleTrack;
-use justin_dr_core::vod::{self, Reporter, Watched};
+use kanal_core::api::catalog::{self, Item, Page};
+use kanal_core::api::playback::{self, Access, Encryption, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for};
+use kanal_core::jobs::Pending;
+use kanal_core::playstate;
+use kanal_core::series;
+use kanal_core::subtitles::SubtitleTrack;
+use kanal_core::vod::{self, Reporter, Watched};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -377,9 +377,9 @@ impl VodScreen {
         self.pos = 0.0;
         self.dur = self.item.duration as f64;
         self.show_osd(env, false);
-        eprintln!("justin-dr: vod {}: {}", self.item.id, self.item.title);
+        eprintln!("kanal: vod {}: {}", self.item.id, self.item.title);
         let fetch_id = id.clone();
-        self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &justin_dr_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
+        self.fetch = env.jobs.run(move |net| playstate::playback_cache().get(net, &kanal_core::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = env.jobs.run(move |net| catalog::get_next(net, &id));
     }
 
@@ -467,7 +467,7 @@ impl VodScreen {
             return self.fail(env, playback::FAIL_PLAY, true);
         };
         let max = playstate::wishes().quality.max_height();
-        eprintln!("justin-dr: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
+        eprintln!("kanal: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
         // The scrub preview reads the master's I-frame playlist
         self.scrub.title((stream.kind == StreamKind::Hls).then_some(stream.url.as_str()));
         self.prepare = env.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
@@ -493,7 +493,7 @@ impl VodScreen {
     }
 
     fn fail(&mut self, env: &mut Env, message: &str, retryable: bool) {
-        eprintln!("justin-dr: vod {}: {message}", self.item.id);
+        eprintln!("kanal: vod {}: {message}", self.item.id);
         self.problem = message.to_string();
         self.retryable = retryable;
         self.countdown.stop();
@@ -865,7 +865,7 @@ impl VodScreen {
     }
 
     fn seek_to_s(&mut self, env: &mut Env, target: f64, how: Seek) {
-        eprintln!("justin-dr: vod {}: seek to {target:.2}s ({how:?})", self.item.id);
+        eprintln!("kanal: vod {}: seek to {target:.2}s ({how:?})", self.item.id);
         if self.sent {
             let ended = self.ended;
             if let Some(p) = env.video.p() {
@@ -1012,7 +1012,7 @@ impl Screen for VodScreen {
         match self.fetch.poll() {
             Some(Ok(pb)) => self.on_playback(env, pb),
             Some(Err(e)) => {
-                eprintln!("justin-dr: vod {}: videos: {e}", self.item.id);
+                eprintln!("kanal: vod {}: videos: {e}", self.item.id);
                 self.fail(env, playback::FAIL_FETCH, true);
             }
             None => {}
@@ -1021,7 +1021,7 @@ impl Screen for VodScreen {
             Some(Ok(Prepared::Play(url))) => self.send_play(env, url),
             Some(Ok(Prepared::Failed(f))) => self.next_stream_or_fail(env, f),
             Some(Err(e)) => {
-                eprintln!("justin-dr: vod {}: prepare: {e}", self.item.id);
+                eprintln!("kanal: vod {}: prepare: {e}", self.item.id);
                 self.next_stream_or_fail(env, Failure::play());
             }
             None => {}
@@ -1049,7 +1049,7 @@ impl Screen for VodScreen {
         }
         match self.season_pending.poll() {
             Some(Ok(page)) => self.on_season_page(page),
-            Some(Err(e)) => eprintln!("justin-dr: vod {}: its page: {e}", self.item.id),
+            Some(Err(e)) => eprintln!("kanal: vod {}: its page: {e}", self.item.id),
             None => {}
         }
         let shelf_changed = self.shelf.update(env.jobs, now);
@@ -1474,10 +1474,10 @@ mod tests {
     use crate::player::{PlayState, Player, PlayerEvent, Seek, Stats, VideoRect};
     use crate::screens::scrub::BarMouse;
     use crate::screens::{Env, Live, Screen, Video};
-    use justin_dr_core::api::catalog::Item;
-    use justin_dr_core::jobs::Jobs;
-    use justin_dr_core::net::Net;
-    use justin_dr_core::vod::Watched;
+    use kanal_core::api::catalog::Item;
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
+    use kanal_core::vod::Watched;
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -1592,7 +1592,7 @@ mod tests {
         assert_eq!(s.scrub.keys.target(), Some(1520.0));
         assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PAUSE]);
         // Resting: one exact seek at the target, then it plays
-        env.mono_ms += justin_dr_core::scrub::REST_MS;
+        env.mono_ms += kanal_core::scrub::REST_MS;
         s.update(&mut env);
         assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1520.0, Seek::Exact), PLAY]);
         assert!(!s.scrub.active());

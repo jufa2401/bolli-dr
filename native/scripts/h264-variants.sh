@@ -3,10 +3,10 @@
 #
 #   native/scripts/h264-variants.sh
 #
-# justin-dr-core with no decoder, with h264-source and with h264-cisco (with its tests each), the TV app with its
+# kanal-core with no decoder, with h264-source and with h264-cisco (with its tests each), the TV app with its
 # default (h264-source) and as its distribution build (no decoder), and both decoders at once, which must fail with
 # the compile_error! of core/src/h264.rs. The desktop app's variants build on the build Mac (scripts/remote-build.sh
-# [--dist]): GPUI does not compile on the mini.
+# [--dist]): GPUI is built separately (it needs more memory).
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -17,14 +17,14 @@ check() {
     cargo check -q "$@"
 }
 
-check -p justin-dr-core --tests --no-default-features --features hlsproxy,thumbs
-check -p justin-dr-core --tests --no-default-features --features hlsproxy,h264-source
-check -p justin-dr-core --tests --no-default-features --features h264-cisco
-check -p justin-dr-tv --tests
-check -p justin-dr-tv --tests --no-default-features --features sdl3
+check -p kanal-core --tests --no-default-features --features hlsproxy,thumbs
+check -p kanal-core --tests --no-default-features --features hlsproxy,h264-source
+check -p kanal-core --tests --no-default-features --features h264-cisco
+check -p kanal-tv --tests
+check -p kanal-tv --tests --no-default-features --features sdl3
 
 echo "h264-variants: both decoders must not build"
-if out="$(cargo check -q -p justin-dr-core --features h264-source,h264-cisco 2>&1)"; then
+if out="$(cargo check -q -p kanal-core --features h264-source,h264-cisco 2>&1)"; then
     echo "h264-variants: h264-source and h264-cisco built together" >&2
     exit 1
 fi

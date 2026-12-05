@@ -20,7 +20,7 @@
 //! Scancodes below ~290 are keyboard keys; binding one to a remote button is how a USB keyboard would start doing remote
 //! things, so the candidates stay out of that range.
 
-use justin_dr_core::misc::keymap::Key;
+use kanal_core::misc::keymap::Key;
 use std::collections::HashSet;
 use std::sync::OnceLock;
 

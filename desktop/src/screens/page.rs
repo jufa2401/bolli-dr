@@ -6,11 +6,11 @@
 //! the rows of stored tiles fetch their own again; other rows: the page is built again once nobody is looking, or at
 //! once when the user has not touched it yet).
 
-use justin_dr_core::api::catalog::{self, Item, Page, RowKind};
-use justin_dr_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::panel::OpenWith;
-use justin_dr_core::session;
+use kanal_core::api::catalog::{self, Item, Page, RowKind};
+use kanal_core::api::kept::{self, KEEP_MS, KEEP_ROWS, Kept};
+use kanal_core::jobs::Pending;
+use kanal_core::panel::OpenWith;
+use kanal_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -106,7 +106,7 @@ impl PageScreen {
     /// The page stored at the last start, drawn while DR's is not here yet
     fn draw_kept(&mut self) {
         if let Some(k) = self.last_start.take().filter(|_| self.page.is_none()) {
-            eprintln!("justin-dr: page {}: the page kept from the last start", self.path);
+            eprintln!("kanal: page {}: the page kept from the last start", self.path);
             self.render_page(k.page, Some(k.items));
         }
     }
@@ -168,7 +168,7 @@ impl PageScreen {
         let (Some(key), Some(k)) = (self.keep, self.snapshot(kept::who())) else { return };
         let stored = k.items.iter().flatten().map(|i| i.len()).sum::<usize>();
         session::store().save(key, &k.to_json());
-        eprintln!("justin-dr: page {}: kept for the next start ({} rows, {stored} tiles)", self.path, k.page.rows.len());
+        eprintln!("kanal: page {}: kept for the next start ({} rows, {stored} tiles)", self.path, k.page.rows.len());
     }
 
     fn scroll_to_focus(&mut self) {
@@ -216,7 +216,7 @@ impl Screen for PageScreen {
         let mut changed = false;
         match self.job.poll() {
             Some(Ok(mut page)) => {
-                eprintln!("justin-dr: page {}: {} rows", self.path, page.rows.len());
+                eprintln!("kanal: page {}: {} rows", self.path, page.rows.len());
                 if self.page.is_some() {
                     self.freshen(page);
                 } else {
@@ -226,7 +226,7 @@ impl Screen for PageScreen {
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("justin-dr: page {}: {e}", self.path);
+                eprintln!("kanal: page {}: {e}", self.path);
                 if self.page.is_none() {
                     if self.last_start.is_some() {
                         self.draw_kept();
@@ -374,8 +374,8 @@ mod tests {
     use super::PageScreen;
     use super::rows_near_view;
     use crate::screens::Screen;
-    use justin_dr_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
-    use justin_dr_core::api::kept::{KEEP_ROWS, Kept};
+    use kanal_core::api::catalog::{Item, Page, Row, RowKind, Source, UserList};
+    use kanal_core::api::kept::{KEEP_ROWS, Kept};
 
     fn item(id: &str) -> Item {
         Item { id: id.into(), kind: "episode".into(), title: format!("Titel {id}"), path: format!("/episode/x_{id}"), ..Default::default() }
@@ -434,8 +434,8 @@ mod tests {
         let mut rows: Vec<Row> = (0..10).map(|i| full_row(&format!("r{i}"), 2)).collect();
         rows[1].items.push(Item { kind: "more".into(), list: Some(Box::default()), ..Default::default() });
         s.render_page(page(rows), None);
-        let k = s.snapshot("Justin".into()).unwrap();
-        assert_eq!(k.who, "Justin");
+        let k = s.snapshot("Ada".into()).unwrap();
+        assert_eq!(k.who, "Ada");
         assert_eq!(k.items.len(), 10);
         assert!(k.items[..KEEP_ROWS].iter().all(|i| i.is_some()));
         assert!(k.items[KEEP_ROWS..].iter().all(|i| i.is_none()), "the rest load as they come near");
@@ -449,7 +449,7 @@ mod tests {
     fn the_stored_page_survives_a_round_trip_through_the_store() {
         let mut s = PageScreen::new("/");
         s.render_page(page(vec![list_row("r1"), full_row("r2", 2)]), Some(vec![Some(vec![item("a")]), None]));
-        let json = s.snapshot("Justin".into()).unwrap().to_json();
+        let json = s.snapshot("Ada".into()).unwrap().to_json();
         let back = Kept::from_json(&json).unwrap();
         let mut again = PageScreen::new("/");
         again.render_page(back.page, Some(back.items));

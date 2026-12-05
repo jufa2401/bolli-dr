@@ -1,14 +1,14 @@
 [package]
-name = "justin-dr-core"
-version = "0.7.0"
+name = "kanal-core"
+version = "0.8.0"
 edition = "2024"
 license = "GPL-3.0-only"
-authors = ["Justin Fabricius"]
-repository = "https://github.com/jufa2401/bolli-dr"
-description = "The platform-independent core of Justin's DR: DR's API, the models behind the screens, HLS proxy, store (shared by the webOS TV app and the desktop app)"
+authors = ["jufa2401"]
+repository = "https://github.com/jufa2401/kanal"
+description = "The platform-independent core of Kanal: DR's API, the models behind the screens, HLS proxy, store (shared by the webOS TV app and the desktop app)"
 
 [lib]
-name = "justin_dr_core"
+name = "kanal_core"
 
 [features]
 default = ["hlsproxy", "thumbs"]
@@ -21,7 +21,7 @@ hlsproxy = ["dep:tiny_http", "dep:aes", "dep:cbc"]
 # the H.264 decoder the build picks (`h264`; at most one of the two below, docs/h264-variants.md). Without one the
 # preview is off and the scrub card shows the time only, as for a title without I-frame playlists.
 thumbs = ["dep:aes", "dep:cbc"]
-# OpenH264 compiled from source into the binary (C++, openh264-sys2 `source`, the decoder only). Justin's own builds:
+# OpenH264 compiled from source into the binary (C++, openh264-sys2 `source`, the decoder only). Personal builds:
 # Cisco's patent licence covers only Cisco's own binaries, so a build with this is not for handing out.
 h264-source = ["thumbs", "dep:openh264-sys2", "openh264-sys2/source"]
 # Cisco's prebuilt OpenH264 library, downloaded from Cisco by the app when the user switches it on, checked against a

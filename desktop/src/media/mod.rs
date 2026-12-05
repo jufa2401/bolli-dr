@@ -21,7 +21,7 @@ mod mac;
 use std::io::Read;
 use std::sync::{Mutex, OnceLock};
 
-use justin_dr_core::jobs::{Jobs, Pending};
+use kanal_core::jobs::{Jobs, Pending};
 
 /// What the system's controls ask for
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -153,7 +153,7 @@ impl MediaSession {
             return;
         }
         self.awake_wanted = wanted;
-        // Linux: `gnome-session-inhibit --list` shows "org.justin.dr.desktop: Video afspilles (idle)" while playing,
+        // Linux: `gnome-session-inhibit --list` shows "dk.kanal.desktop: Video afspilles (idle)" while playing,
         // nothing once paused (checked on GNOME 51)
         #[cfg(target_os = "linux")]
         {
@@ -162,15 +162,15 @@ impl MediaSession {
                 let made = keepawake::Builder::default()
                     .display(true)
                     .reason("Video afspilles")
-                    .app_name("Justin's DR")
+                    .app_name("Kanal")
                     .app_reverse_domain(crate::APP_ID)
                     .create();
                 match made {
                     Ok(a) => self.awake = Some(a),
-                    Err(e) => eprintln!("justin-dr: cannot keep the display awake ({e})"),
+                    Err(e) => eprintln!("kanal: cannot keep the display awake ({e})"),
                 }
             }
-            eprintln!("justin-dr: display kept awake: {}", self.awake.is_some());
+            eprintln!("kanal: display kept awake: {}", self.awake.is_some());
         }
     }
 
@@ -183,13 +183,13 @@ impl MediaSession {
                     self.artwork = Some(bytes);
                     artwork_arrived = true;
                 }
-                Err(e) => eprintln!("justin-dr: now playing artwork: {e}"),
+                Err(e) => eprintln!("kanal: now playing artwork: {e}"),
             }
         }
         self.set_awake(keep_awake(now.as_ref()));
         let Some(np) = now else {
             if self.last.take().is_some() {
-                eprintln!("justin-dr: now playing cleared");
+                eprintln!("kanal: now playing cleared");
                 self.artwork_url.clear();
                 self.artwork = None;
                 self.artwork_job = Pending::none();
@@ -222,7 +222,7 @@ impl MediaSession {
         }
         if self.last.as_ref().is_none_or(|l| l.title != np.title || l.playing != np.playing || artwork_arrived) {
             eprintln!(
-                "justin-dr: now playing \"{}\" / \"{}\" {} at {:.0}s of {} artwork={}",
+                "kanal: now playing \"{}\" / \"{}\" {} at {:.0}s of {} artwork={}",
                 np.title,
                 np.programme,
                 if np.playing { "playing" } else { "paused" },

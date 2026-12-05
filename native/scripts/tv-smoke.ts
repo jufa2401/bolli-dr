@@ -1,12 +1,12 @@
 #!/usr/bin/env bun
-// tv-smoke: one-command smoke test of the Justin's DR TV app on Justin's LG CX, driven through ~/bin/tv.
+// tv-smoke: one-command smoke test of the Kanal TV app on an LG TV, driven through a `tv` CLI (TV_BIN) that knows the TV.
 //
 //   bun native/scripts/tv-smoke.ts --dry-run     print the plan, touch nothing
-//   bun native/scripts/tv-smoke.ts               run it (ONLY when Justin has asked for a TV test)
+//   bun native/scripts/tv-smoke.ts               run it (ONLY when a TV test has been asked for)
 //   options: --out <dir>  --max-titles <n>   env: TV_BIN (the tv CLI), TV_SMOKE_HOLD_OK (see docs/tv-test.md)
 //
-// It records the foreground app, launches org.justin.dr.native, walks key sequences over SSAP (`tv keys`), and after each
-// step reads the app's log (/tmp/justin-dr-tv.log on the TV) for the lines that step must have produced, takes a
+// It records the foreground app, launches dk.kanal.tv, walks key sequences over SSAP (`tv keys`), and after each
+// step reads the app's log (/tmp/kanal-tv.log on the TV) for the lines that step must have produced, takes a
 // screenshot, and writes a pass/fail table plus report.md next to the screenshots. A finally block always unloads media,
 // closes the app and relaunches the original foreground app, also on failure and Ctrl-C. Docs: native/docs/tv-test.md.
 //
@@ -16,8 +16,8 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-export const APP_ID = "org.justin.dr.native";
-export const TV_LOG = "/tmp/justin-dr-tv.log";
+export const APP_ID = "dk.kanal.tv";
+export const TV_LOG = "/tmp/kanal-tv.log";
 
 // ---------- keys ----------
 
@@ -69,7 +69,7 @@ export interface Step {
   title: string;
   /** PARITY.md items this step touches (tags of PARITY_ITEMS) */
   parity: string[];
-  /** What Justin should look for in the screenshots (the step cannot judge it) */
+  /** What a person should look for in the screenshots (the step cannot judge it) */
   look?: string;
   actions: Action[];
   /** Log lines the step must produce; the keys it sends are added automatically */
@@ -786,7 +786,7 @@ export class Runner {
     if (this.launched) {
       await attempt("save the app's log", async () => {
         this.logText = await this.dev.fullLog();
-        writeFileSync(join(this.d.outDir, "justin-dr-tv.log"), `${this.logText}\n`);
+        writeFileSync(join(this.d.outDir, "kanal-tv.log"), `${this.logText}\n`);
         return "saved";
       });
       // Red = fresh start: the app stops what it plays and leaves the players
@@ -922,7 +922,7 @@ export function renderTable(steps: StepResult[]): string {
 export function renderReport(r: Report): string {
   const n = (s: Status) => r.steps.filter((x) => x.status === s).length;
   const L: string[] = [
-    "# Justin's DR TV app: smoke test", "",
+    "# Kanal TV app: smoke test", "",
     `- Run: ${r.startedAt}`,
     `- App: ${APP_ID} ${r.appVersion ?? "(version unknown)"}`,
     `- Foreground app before: ${r.originalApp ?? "unknown"}`,
@@ -982,7 +982,7 @@ async function main(): Promise<number> {
     console.log(describePlan(plan, { maxTitles: args.maxTitles, env: process.env }));
     return 0;
   }
-  const bin = process.env.TV_BIN ?? `${process.env.HOME}/bin/tv`;
+  const bin = process.env.TV_BIN ?? "tv";
   const children = new Set<{ kill(): void }>();
   let interrupted = false;
   const onSignal = () => {

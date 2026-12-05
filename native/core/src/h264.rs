@@ -2,7 +2,7 @@
 //! docs/h264-variants.md):
 //!
 //! - `h264-source`: OpenH264 compiled from source into the binary (`openh264-sys2`'s `source`, the decoder only).
-//!   Justin's own builds: Cisco's royalty-free patent licence covers only the binaries Cisco builds, so a binary with
+//!   Personal builds: Cisco's royalty-free patent licence covers only the binaries Cisco builds, so a binary with
 //!   this compiled in is not for handing out.
 //! - `h264-cisco`: Cisco's own prebuilt OpenH264 library (`cisco`), downloaded from Cisco by the app when the user
 //!   switches the preview on, checked against a pinned sha256 and loaded at run time. Nothing of OpenH264 is in the
@@ -26,15 +26,15 @@ pub const VARIANT: &str = if cfg!(feature = "h264-source") {
     "none"
 };
 
-/// The startup log line naming the decoder. Its `[jdr-h264=…]` tag is how the packaging scripts tell a binary's
+/// The startup log line naming the decoder. Its `[kanal-h264=…]` tag is how the packaging scripts tell a binary's
 /// variant without running it (`grep -a`), so the apps log it at start (which keeps it in the binary).
 pub fn banner() -> &'static str {
     if cfg!(feature = "h264-source") {
-        "scrub preview: OpenH264 compiled in from source [jdr-h264=source]"
+        "scrub preview: OpenH264 compiled in from source [kanal-h264=source]"
     } else if cfg!(feature = "h264-cisco") {
-        "scrub preview: Cisco's OpenH264 library, downloaded when switched on [jdr-h264=cisco]"
+        "scrub preview: Cisco's OpenH264 library, downloaded when switched on [kanal-h264=cisco]"
     } else {
-        "scrub preview: no H.264 decoder in this build, the scrub card shows the time only [jdr-h264=none]"
+        "scrub preview: no H.264 decoder in this build, the scrub card shows the time only [kanal-h264=none]"
     }
 }
 
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn the_variant_is_the_built_feature_and_the_banner_names_it() {
         assert_eq!(VARIANT, if cfg!(feature = "h264-source") { "source" } else if cfg!(feature = "h264-cisco") { "cisco" } else { "none" });
-        assert!(banner().contains(&format!("[jdr-h264={VARIANT}]")), "{}", banner());
+        assert!(banner().contains(&format!("[kanal-h264={VARIANT}]")), "{}", banner());
     }
 
     #[cfg(not(any(feature = "h264-source", feature = "h264-cisco")))]

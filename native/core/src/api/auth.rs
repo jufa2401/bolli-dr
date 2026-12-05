@@ -720,7 +720,7 @@ mod tests {
             account: Some(token("acc-1", T0, 24 * 3600_000, refreshable)),
             profile: Some(token("prof-1", T0, 24 * 3600_000, refreshable)),
             profile_id: "pid-1".into(),
-            name: "Justin".into(),
+            name: "Ada".into(),
         });
     }
 
@@ -990,7 +990,7 @@ mod tests {
         assert!(r.auth.renew_if_due());
         assert_eq!(r.auth.profile_token().as_deref(), Some("prof-2"));
         assert_eq!(r.auth.account_token().as_deref(), Some("acc-2"));
-        assert_eq!(r.auth.profile_name(), "Justin");
+        assert_eq!(r.auth.profile_name(), "Ada");
         assert_eq!(r.auth.session().unwrap().refresh_token, "rt-1");
         assert_eq!(r.http.count(Method::Post, OIDC), 0);
         let first = &r.http.requests()[0];
@@ -1013,7 +1013,7 @@ mod tests {
         assert_eq!(r.auth.profile_token().as_deref(), Some("prof-tok"));
         // No new refresh token from DR: the old one is kept; the profile's name too
         let s = r.auth.session().unwrap();
-        assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str()), ("rt-1", "Justin", "pid-9"));
+        assert_eq!((s.refresh_token.as_str(), s.name.as_str(), s.profile_id.as_str()), ("rt-1", "Ada", "pid-9"));
         let oidc = r.http.requests().into_iter().find(|q| q.url.ends_with("/oidc/token")).unwrap();
         assert_eq!(oidc.body, http::Body::Form(vec![("grant_type".into(), "refresh_token".into()), ("refresh_token".into(), "rt-1".into()), ("client_id".into(), CLIENT_ID.into())]));
         let ex = r.http.requests().into_iter().find(|q| q.url.ends_with("/authorization/exchange")).unwrap();
@@ -1150,13 +1150,13 @@ mod tests {
         let r = rig();
         assert_eq!(r.auth.load_profile_name(), "");
         r.auth.keep(Session { refresh_token: "r".into(), account: None, profile: Some(token("p1", T0, 1000, false)), profile_id: String::new(), name: String::new() });
-        r.http.once(Method::Get, &format!("{API}/account/profile"), Ok(r#"{"name":"Justin","id":"x"}"#));
-        assert_eq!(r.auth.load_profile_name(), "Justin");
+        r.http.once(Method::Get, &format!("{API}/account/profile"), Ok(r#"{"name":"Ada","id":"x"}"#));
+        assert_eq!(r.auth.load_profile_name(), "Ada");
         assert_eq!(r.http.requests()[0].headers[0].1, "Bearer p1");
-        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().name, "Justin");
+        assert_eq!(r.store.load::<Session>(keys::SESSION).unwrap().name, "Ada");
         // On failure the known name stays
         r.http.once(Method::Get, &format!("{API}/account/profile"), Err(err(500, "")));
-        assert_eq!(r.auth.load_profile_name(), "Justin");
+        assert_eq!(r.auth.load_profile_name(), "Ada");
     }
 
     #[test]

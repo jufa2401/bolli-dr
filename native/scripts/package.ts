@@ -13,16 +13,16 @@ const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
 const pkg = readFileSync(join(root, "Cargo.toml"), "utf8");
 const version = /^version = "([^"]+)"/m.exec(pkg)![1];
-const id = "org.justin.dr.native";
+const id = "dk.kanal.tv";
 const args = process.argv.slice(2);
 const dist = args.includes("--dist");
 const binArg = args.find((a) => a !== "--dist");
-const bin = resolve(binArg ?? join(root, dist ? "target/dist/armv7-unknown-linux-gnueabi/release/justin-dr-tv" : "target/armv7-unknown-linux-gnueabi/release/justin-dr-tv"));
+const bin = resolve(binArg ?? join(root, dist ? "target/dist/armv7-unknown-linux-gnueabi/release/kanal-tv" : "target/armv7-unknown-linux-gnueabi/release/kanal-tv"));
 const stage = join(root, dist ? "target/ipk-dist" : "target/ipk");
 // The scrub preview's decoder in the binary (its startup banner's tag, core/src/h264.rs) must be this package's
 const variant = dist ? "none" : "source";
-const tag = /jdr-h264=([a-z]+)/.exec(readFileSync(bin).toString("latin1"))?.[1];
-if (tag !== variant) throw new Error(`${bin} is jdr-h264=${tag ?? "?"}, not ${variant}: ${dist ? "build it with --no-default-features --features sdl3 --target-dir target/dist" : "build it with the default features"}`);
+const tag = /kanal-h264=([a-z]+)/.exec(readFileSync(bin).toString("latin1"))?.[1];
+if (tag !== variant) throw new Error(`${bin} is kanal-h264=${tag ?? "?"}, not ${variant}: ${dist ? "build it with --no-default-features --features sdl3 --target-dir target/dist" : "build it with the default features"}`);
 const notices = dist ? "tv-dist" : "tv";
 const app = join(stage, "data/usr/palm/applications", id);
 
@@ -30,8 +30,8 @@ rmSync(stage, { recursive: true, force: true });
 mkdirSync(join(app, "bin"), { recursive: true });
 mkdirSync(join(stage, "control"), { recursive: true });
 
-cpSync(bin, join(app, "bin/justin-dr-tv"));
-chmodSync(join(app, "bin/justin-dr-tv"), 0o755);
+cpSync(bin, join(app, "bin/kanal-tv"));
+chmodSync(join(app, "bin/kanal-tv"), 0o755);
 // The desktop app's icon (desktop/scripts/make-icon.swift, drawn at the TV's two sizes into native/icons)
 for (const icon of ["icon-80.png", "icon-130.png"]) cpSync(join(root, "icons", icon), join(app, icon));
 // The notices must list every crate in the binary: stale ones (a changed Cargo.lock) stop the package
@@ -42,11 +42,11 @@ if (lic.exitCode !== 0) throw new Error(`THIRD-PARTY-NOTICES-${notices}.txt is s
 cpSync(join(repo, "LICENSE"), join(app, "LICENSE"));
 cpSync(join(repo, `THIRD-PARTY-NOTICES-${notices}.txt`), join(app, "THIRD-PARTY-NOTICES.txt"));
 const git = (...args: string[]): string => Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "pipe" }).stdout.toString().trim();
-const commit = process.env.JDR_COMMIT || git("rev-parse", "HEAD");
-const dirty = commit.endsWith("-dirty") || (!process.env.JDR_COMMIT && git("status", "--porcelain", "--untracked-files=no") !== "");
+const commit = process.env.KANAL_COMMIT || git("rev-parse", "HEAD");
+const dirty = commit.endsWith("-dirty") || (!process.env.KANAL_COMMIT && git("status", "--porcelain", "--untracked-files=no") !== "");
 const hash = commit.replace(/-dirty$/, "");
-const source = `https://github.com/jufa2401/bolli-dr${/^[0-9a-f]{12,40}$/.test(hash) ? `/tree/${hash}` : ""}`;
-writeFileSync(join(app, "SOURCE.txt"), `Justin's DR ${version} is free software under the GNU General Public License, version 3 only (LICENSE).\n` +
+const source = `https://github.com/jufa2401/kanal${/^[0-9a-f]{12,40}$/.test(hash) ? `/tree/${hash}` : ""}`;
+writeFileSync(join(app, "SOURCE.txt"), `Kanal ${version} is free software under the GNU General Public License, version 3 only (LICENSE).\n` +
   `Its corresponding source code, build instructions in README.md: ${source}${dirty ? " (the build had uncommitted changes)" : ""}\n` +
   (dist ? "Build: distribution (bun scripts/package.ts --dist): no H.264 decoder, the scrub preview shows the time only\n"
     : "Build: local (cargo feature h264-source, the default): OpenH264 compiled in from source, for personal use (Cisco's patent licence does not cover it)\n") +
@@ -54,10 +54,10 @@ writeFileSync(join(app, "SOURCE.txt"), `Justin's DR ${version} is free software 
 writeFileSync(join(app, "appinfo.json"), JSON.stringify({
   id,
   version,
-  vendor: "justin",
+  vendor: "jufa2401",
   type: "native",
-  main: "bin/justin-dr-tv",
-  title: "Justin's DR",
+  main: "bin/kanal-tv",
+  title: "Kanal",
   appDescription: "Unofficial DR player: live channels and programmes. Based on Bolli DR by aktiwers.",
   icon: "icon-80.png",
   largeIcon: "icon-130.png",
@@ -77,9 +77,9 @@ writeFileSync(join(stage, "control/control"), [
   "Architecture: arm",
   `Installed-Size: ${installedKb}`,
   "Maintainer: jufa2401",
-  `Homepage: https://github.com/jufa2401/bolli-dr`,
+  `Homepage: https://github.com/jufa2401/kanal`,
   `Source: ${source}`,
-  "Description: Justin's DR, an unofficial DR player (based on Bolli DR by aktiwers)",
+  "Description: Kanal, an unofficial DR player (based on Bolli DR by aktiwers)",
   "webOS-Package-Format-Version: 2",
   "webOS-Packager-Version: x.y.x",
   "",

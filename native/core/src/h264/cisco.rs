@@ -44,7 +44,7 @@ impl Blob {
     }
 }
 
-/// The pinned files by (target_os, target_arch). macOS arm64 is checked on the mini (the ignored live test); the
+/// The pinned files by (target_os, target_arch). macOS arm64 is checked on an M1 Mac mini (the ignored live test); the
 /// others are pinned from openh264-sys2's list of well-known hashes and have not been run.
 pub const BLOBS: &[(&str, &str, Blob)] = &[
     ("macos", "aarch64", Blob { file: "libopenh264-2.7.0-mac-arm64.dylib", sha256: "2e1ae3cd10c08328ca03a1f304fd2a1a2a7e5658c6d5a8582101a963f7995ef0" }),
@@ -296,7 +296,7 @@ mod tests {
     }
 
     /// Downloads Cisco's real library for this host, checks and loads it, and decodes the fixture keyframe with it.
-    /// Needs the network: `cargo test -p justin-dr-core --no-default-features --features hlsproxy,h264-cisco
+    /// Needs the network: `cargo test -p kanal-core --no-default-features --features hlsproxy,h264-cisco
     /// --release -- --ignored cisco_live`
     #[test]
     #[ignore]

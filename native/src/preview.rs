@@ -1,7 +1,7 @@
 //! A development preview of the TV UI on the Mac (SDL3 build, host only; never set on the TV):
-//! `JUSTIN_DR_PREVIEW=<out.png>[,<seconds>[,<keys>]]` presses the keys (`down,down,right,ok,...`) one every 0.7 s
+//! `KANAL_PREVIEW=<out.png>[,<seconds>[,<keys>]]` presses the keys (`down,down,right,ok,...`) one every 0.7 s
 //! after the first 4 s, keeps drawing, saves the screen to the PNG after `seconds` (default 8) and quits.
-//! Fonts: `JUSTIN_DR_FONT` / `JUSTIN_DR_FONT_BOLD` (LG's are on the TV only); data: `JUSTIN_DR_DATA_DIR`.
+//! Fonts: `KANAL_FONT` / `KANAL_FONT_BOLD` (LG's are on the TV only); data: `KANAL_DATA_DIR`.
 
 use crate::ui::view::Key;
 use std::time::{Duration, Instant};
@@ -27,7 +27,7 @@ pub fn key_named(name: &str) -> Option<Key> {
 
 impl Preview {
     pub fn from_env() -> Option<Preview> {
-        Preview::parse(&std::env::var("JUSTIN_DR_PREVIEW").ok()?, Instant::now())
+        Preview::parse(&std::env::var("KANAL_PREVIEW").ok()?, Instant::now())
     }
 
     fn parse(spec: &str, start: Instant) -> Option<Preview> {

@@ -4,12 +4,12 @@
 //! into the same actions OK on a tile would be. Left/Right or the mouse pick a button, Enter / a click does it, Esc,
 //! i or a click outside closes it.
 
-use justin_dr_core::live::actions::ProgrammeAction;
-use justin_dr_core::panel::{HoldAction, PanelContent};
+use kanal_core::live::actions::ProgrammeAction;
+use kanal_core::panel::{HoldAction, PanelContent};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use crate::app::JustinDrApp;
+use crate::app::KanalApp;
 use crate::nav::Key;
 use crate::screens::{Action, programme_action};
 use crate::theme;
@@ -104,7 +104,7 @@ impl PanelState {
         true
     }
 
-    pub fn render(&self, images: &mut Images, cx: &mut Context<JustinDrApp>) -> AnyElement {
+    pub fn render(&self, images: &mut Images, cx: &mut Context<KanalApp>) -> AnyElement {
         let c = &self.content;
         let logo = images.get(&c.logo_url);
         let buttons: Vec<AnyElement> = c
@@ -189,10 +189,10 @@ mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{Action, PanelAct, PanelKey, PanelState, from_hold, into_action};
     use crate::nav::Key;
-    use justin_dr_core::api::catalog::{Item, UserList};
-    use justin_dr_core::live::actions::ProgrammeAction;
-    use justin_dr_core::marking::Mark;
-    use justin_dr_core::panel::{HoldAction, OpenWith, PanelContent, hold_content};
+    use kanal_core::api::catalog::{Item, UserList};
+    use kanal_core::live::actions::ProgrammeAction;
+    use kanal_core::marking::Mark;
+    use kanal_core::panel::{HoldAction, OpenWith, PanelContent, hold_content};
 
     fn item() -> Item {
         Item { id: "7".into(), kind: "episode".into(), title: "Testprogram".into(), description: "Nyheder.".into(), path: "/episode/d_7".into(), ..Default::default() }

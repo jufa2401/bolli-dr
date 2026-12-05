@@ -1,12 +1,12 @@
 //! Min liste from the info panel (the TV's views/personal.rs `ListActions`): "Tilføj til Min liste" and "Fjern fra …"
 //! ask DR on a worker; DR's answer becomes a toast and the account tells every screen (`PersonalEvent::ListChanged`).
 
-use justin_dr_core::api::auth::text;
-use justin_dr_core::api::catalog::{Item, UserList};
-use justin_dr_core::jobs::{Jobs, Pending};
-use justin_dr_core::marking::{self, Mark};
-use justin_dr_core::playstate;
-use justin_dr_core::session::{self, to_account, to_account_list};
+use kanal_core::api::auth::text;
+use kanal_core::api::catalog::{Item, UserList};
+use kanal_core::jobs::{Jobs, Pending};
+use kanal_core::marking::{self, Mark};
+use kanal_core::playstate;
+use kanal_core::session::{self, to_account, to_account_list};
 
 /// What asking for a list change comes to
 pub enum ListJob {
@@ -42,7 +42,7 @@ pub fn report_marks(jobs: &Jobs, before: marking::Before, items: &[Item], mark: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use justin_dr_core::net::Net;
+    use kanal_core::net::Net;
 
     #[test]
     fn logged_out_says_so_at_once() {

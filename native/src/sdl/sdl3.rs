@@ -317,7 +317,7 @@ pub fn copy_f(ren: *mut c_void, tex: *mut c_void, src: Option<&Rect>, dst: &FRec
     unsafe { SDL_RenderTexture(ren, tex, s.as_ref().map_or(std::ptr::null(), |f| f as *const FRect), dst) };
 }
 
-/// What is on screen to a PNG file (the development preview: `JUSTIN_DR_PREVIEW`)
+/// What is on screen to a PNG file (the development preview: `KANAL_PREVIEW`)
 pub fn save_png(ren: *mut c_void, path: &str) -> Result<(), String> {
     let p = CString::new(path).map_err(|e| e.to_string())?;
     let err = || unsafe { CStr::from_ptr(SDL_GetError()).to_string_lossy().into_owned() };
@@ -369,12 +369,12 @@ fn surface_from_rgba(w: u32, h: u32, src: &[u8]) -> *mut c_void {
 
 static FONTS: Mutex<Option<Fonts>> = Mutex::new(None);
 
-/// LG's fonts are on the TV only; a development host names its own (`JUSTIN_DR_FONT`, `JUSTIN_DR_FONT_BOLD`)
+/// LG's fonts are on the TV only; a development host names its own (`KANAL_FONT`, `KANAL_FONT_BOLD`)
 fn font_path(path: &str) -> String {
     if std::path::Path::new(path).exists() {
         return path.to_string();
     }
-    let var = if path.contains("SemiBold") { "JUSTIN_DR_FONT_BOLD" } else { "JUSTIN_DR_FONT" };
+    let var = if path.contains("SemiBold") { "KANAL_FONT_BOLD" } else { "KANAL_FONT" };
     std::env::var(var).unwrap_or_else(|_| path.to_string())
 }
 

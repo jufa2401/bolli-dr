@@ -285,7 +285,7 @@ pub fn mark(episodes: &mut [Item], watched: impl Fn(&str) -> Option<Watched>, ba
 
 // ---- the season the user was last in, per series
 
-/// The store key (`justindr.v1.seriesAt`); not one of the web app's
+/// The store key (`kanal.v1.seriesAt`); not one of the web app's
 pub const SERIES_KEY: &str = "seriesAt";
 /// Series kept
 const SERIES_MAX: usize = 200;

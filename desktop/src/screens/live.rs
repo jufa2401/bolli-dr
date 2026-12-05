@@ -5,13 +5,13 @@
 
 use std::sync::Arc;
 
-use justin_dr_core::api::schedules::{self, Channel, Programme};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::live::Key as LiveKey;
-use justin_dr_core::live::nav::{LiveNav, NavEffect, PreviewCmd, SHELF_EDGE, SHELF_SHOWN, SHELF_STEP};
-use justin_dr_core::live::player as liveplay;
-use justin_dr_core::live::state::CHANNEL_KEYS;
-use justin_dr_core::playstate;
+use kanal_core::api::schedules::{self, Channel, Programme};
+use kanal_core::jobs::Pending;
+use kanal_core::live::Key as LiveKey;
+use kanal_core::live::nav::{LiveNav, NavEffect, PreviewCmd, SHELF_EDGE, SHELF_SHOWN, SHELF_STEP};
+use kanal_core::live::player as liveplay;
+use kanal_core::live::state::CHANNEL_KEYS;
+use kanal_core::playstate;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -198,7 +198,7 @@ impl Screen for LiveScreen {
         let cut = self.cut(env.live, now);
         self.nav.set_description_cut(cut);
         // New channels, and every half minute: the shelf and the on-air check
-        let sync = (env.live.state.channels.len(), now / justin_dr_core::live::state::TICK_MS);
+        let sync = (env.live.state.channels.len(), now / kanal_core::live::state::TICK_MS);
         if self.synced != Some(sync) {
             self.synced = Some(sync);
             let g = self.nav.set_data(&env.live.state, now);
@@ -213,7 +213,7 @@ impl Screen for LiveScreen {
                 Some(PreviewCmd::Play(i)) => {
                     if let Some(c) = env.live.state.channels.get(i).cloned() {
                         if let Err(e) = env.video.tune(&stream_url(&c)) {
-                            eprintln!("justin-dr: preview {}: {e}", c.title);
+                            eprintln!("kanal: preview {}: {e}", c.title);
                         }
                         self.previewing = Some(i);
                     }
@@ -562,7 +562,7 @@ impl LivePlayerScreen {
         self.problem.clear();
         self.tuned_at = env.mono_ms;
         self.info_until = env.mono_ms + INFO_MS;
-        eprintln!("justin-dr: live {}", c.title);
+        eprintln!("kanal: live {}", c.title);
         if let Err(e) = env.video.tune(&self.url) {
             self.problem = e;
         }
@@ -581,7 +581,7 @@ impl Screen for LivePlayerScreen {
             let backup = env.live.state.channels.get(self.index).map(|c| c.hls_backup.clone()).unwrap_or_default();
             if !self.tried_backup && !backup.is_empty() {
                 // The fallback ladder's next rung: DR's backup stream
-                eprintln!("justin-dr: live: trying the backup stream");
+                eprintln!("kanal: live: trying the backup stream");
                 self.tried_backup = true;
                 self.tuned_at = env.mono_ms;
                 let _ = env.video.play(&backup, 0.0);
@@ -692,7 +692,7 @@ impl Screen for LivePlayerScreen {
             let c = live.state.channels.get(self.index).cloned().unwrap_or_default();
             let nn = live.state.now_next(&c, ui.now_ms);
             let (title, time, share) = match nn.now {
-                Some(p) => (p.title.clone(), schedules::time_range(p), justin_dr_core::danish_time::progress(p.start, p.end, ui.now_ms) as f32),
+                Some(p) => (p.title.clone(), schedules::time_range(p), kanal_core::danish_time::progress(p.start, p.end, ui.now_ms) as f32),
                 None => (if c.off_air.is_empty() { c.title.clone() } else { c.off_air.clone() }, String::new(), 0.0),
             };
             let next = nn.next.map(schedules::next_line).unwrap_or_default();
@@ -757,12 +757,12 @@ mod tests {
     use crate::media::Remote;
     use crate::nav::Key;
     use crate::screens::{Action, Env, Live, Screen, Video};
-    use justin_dr_core::api::schedules::tests::{iso, sample_channels, sample_schedules};
-    use justin_dr_core::api::schedules::{Channel, Programme};
-    use justin_dr_core::jobs::Jobs;
-    use justin_dr_core::live::nav::Zone;
-    use justin_dr_core::live::state::LiveState;
-    use justin_dr_core::net::Net;
+    use kanal_core::api::schedules::tests::{iso, sample_channels, sample_schedules};
+    use kanal_core::api::schedules::{Channel, Programme};
+    use kanal_core::jobs::Jobs;
+    use kanal_core::live::nav::Zone;
+    use kanal_core::live::state::LiveState;
+    use kanal_core::net::Net;
 
     const T0: i64 = 1_800_000_000_000;
     const MIN: i64 = 60_000;

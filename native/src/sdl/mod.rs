@@ -368,7 +368,7 @@ fn open(sdl: Sdl, ttf: Ttf, img: Img, w: c_int, h: c_int) -> Result<Started, Str
         }
         let got = (img.init)(IMG_INIT_JPG | IMG_INIT_PNG);
         crate::log(&format!("IMG_Init: {got:#x}"));
-        let title = CString::new("Justin's DR").unwrap();
+        let title = CString::new("Kanal").unwrap();
         let win = (sdl.create_window)(title.as_ptr(), 0, 0, w, h, WINDOW_FULLSCREEN);
         if win.is_null() {
             let e = format!("SDL_CreateWindow: {}", sdl.error());

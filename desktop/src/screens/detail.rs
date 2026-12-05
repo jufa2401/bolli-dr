@@ -11,13 +11,13 @@
 //! "På Min liste": core's `mylist`) and a click or Enter adds or removes. The info panel (right-click, a held click, i)
 //! of an episode and of the buttons also offers Markér som set / ikke set (core's `marking`; a season's Afspil: the season).
 
-use justin_dr_core::api::account;
-use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season, UserList, format_duration};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::mylist::{self, ListButton, Press, Toggled};
-use justin_dr_core::panel::{HoldAction, OpenWith, marking_buttons, season_marking_buttons};
-use justin_dr_core::series::{self, UpNext};
-use justin_dr_core::{playstate, session};
+use kanal_core::api::account;
+use kanal_core::api::catalog::{self, Item, Page, RowKind, Season, UserList, format_duration};
+use kanal_core::jobs::Pending;
+use kanal_core::mylist::{self, ListButton, Press, Toggled};
+use kanal_core::panel::{HoldAction, OpenWith, marking_buttons, season_marking_buttons};
+use kanal_core::series::{self, UpNext};
+use kanal_core::{playstate, session};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -370,7 +370,7 @@ impl DetailScreen {
             self.prepared = id.clone();
             self.prepare_job = env.jobs.run(move |net| {
                 // Cached 2 minutes: Afspil then starts without asking DR again
-                let _ = playstate::playback_cache().get(net, &justin_dr_core::session::LoginSession, &id);
+                let _ = playstate::playback_cache().get(net, &kanal_core::session::LoginSession, &id);
                 Ok(())
             });
         }
@@ -403,7 +403,7 @@ impl DetailScreen {
     fn press_list(&mut self, env: &mut Env) {
         let (Some(item), Some(b)) = (self.item.clone(), self.list.as_mut()) else { return };
         match b.press(session::logged_in()) {
-            Press::Login => env.toast(justin_dr_core::api::auth::text::LOGIN_FOR_LIST),
+            Press::Login => env.toast(kanal_core::api::auth::text::LOGIN_FOR_LIST),
             Press::Wait => {}
             Press::Add | Press::Remove => {
                 let Some(s) = session::get() else { return };
@@ -486,7 +486,7 @@ impl Screen for DetailScreen {
         let mut changed = false;
         match self.job.poll() {
             Some(Ok(page)) => {
-                eprintln!("justin-dr: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
+                eprintln!("kanal: detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len());
                 self.render_page(page);
                 if std::mem::take(&mut self.autoplay)
                     && let Some(item) = self.play_target.clone()
@@ -496,7 +496,7 @@ impl Screen for DetailScreen {
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("justin-dr: detail {}: {e}", self.path);
+                eprintln!("kanal: detail {}: {e}", self.path);
                 self.status = Some("Kunne ikke hente programmet.".into());
                 changed = true;
             }
@@ -531,7 +531,7 @@ impl Screen for DetailScreen {
             && let Some(b) = self.list.as_mut()
         {
             // (A job that failed outright: back to what the button was)
-            let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: justin_dr_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
+            let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: kanal_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
             b.done(&toggled);
             if !toggled.toast.is_empty() {
                 env.toast(toggled.toast);
@@ -755,10 +755,10 @@ impl Screen for DetailScreen {
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
     use super::{DetailScreen, Zone, backdrop_url, episode_start, meta_line, play_label, zones};
-    use justin_dr_core::api::catalog::{Item, Page, Season};
-    use justin_dr_core::marking::{self, Mark};
-    use justin_dr_core::mylist::ListButton;
-    use justin_dr_core::panel::HoldAction;
+    use kanal_core::api::catalog::{Item, Page, Season};
+    use kanal_core::marking::{self, Mark};
+    use kanal_core::mylist::ListButton;
+    use kanal_core::panel::HoldAction;
 
     #[test]
     fn zones_top_to_bottom() {
@@ -768,7 +768,7 @@ mod tests {
 
     #[test]
     fn the_backdrop_is_the_wallpaper_else_the_tile_at_the_pages_size() {
-        use justin_dr_core::api::catalog::Images;
+        use kanal_core::api::catalog::Images;
         let wall = "https://x/ResizeImage/w?Width=1";
         let item = Item { images: Images { tile: "https://x/ResizeImage/t?Width=1".into(), wallpaper: wall.into(), ..Default::default() }, ..Default::default() };
         let url = backdrop_url(&item, 1280.0);
@@ -810,9 +810,9 @@ mod tests {
         assert_eq!(labels(&page.page_marking(0)), ["Markér som set"]);
         assert_eq!(labels(&page.page_marking(1)), ["Markér som set"]);
         // Seen: the other way round, and the label of Afspil follows
-        marking::apply(justin_dr_core::playstate::resume(), std::slice::from_ref(&film), Mark::Seen);
+        marking::apply(kanal_core::playstate::resume(), std::slice::from_ref(&film), Mark::Seen);
         assert_eq!(labels(&page.page_marking(0)), ["Markér som ikke set"]);
-        marking::apply(justin_dr_core::playstate::resume(), std::slice::from_ref(&film), Mark::Unseen);
+        marking::apply(kanal_core::playstate::resume(), std::slice::from_ref(&film), Mark::Unseen);
         assert_eq!(labels(&page.page_marking(0)), ["Markér som set"]);
 
         // A season: Afspil marks the season, the Min liste button nothing
@@ -825,7 +825,7 @@ mod tests {
         page.list_button = Some(1);
         assert_eq!(labels(&page.page_marking(0)), ["Markér sæsonen som set"]);
         assert!(page.page_marking(1).is_empty());
-        marking::apply(justin_dr_core::playstate::resume(), &page.episodes[..1], Mark::Seen);
+        marking::apply(kanal_core::playstate::resume(), &page.episodes[..1], Mark::Seen);
         assert_eq!(labels(&page.page_marking(0)), ["Markér sæsonen som set", "Markér sæsonen som ikke set"]);
         // The page works its marks out again from the store
         page.refresh_marks();

@@ -7,16 +7,16 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use justin_dr_core::api::account::PersonalEvent;
-use justin_dr_core::api::auth::{KeepAlive, text};
-use justin_dr_core::api::catalog::{self, Item, UserList};
-use justin_dr_core::danish_time;
-use justin_dr_core::jobs::{Jobs, Pending};
-use justin_dr_core::live::state::EVENT_EARLY_MS;
-use justin_dr_core::net::Net;
-use justin_dr_core::prefetch::{self, PrefetchSoon, Target};
-use justin_dr_core::settings::LivePage;
-use justin_dr_core::{playstate, session};
+use kanal_core::api::account::PersonalEvent;
+use kanal_core::api::auth::{KeepAlive, text};
+use kanal_core::api::catalog::{self, Item, UserList};
+use kanal_core::danish_time;
+use kanal_core::jobs::{Jobs, Pending};
+use kanal_core::live::state::EVENT_EARLY_MS;
+use kanal_core::net::Net;
+use kanal_core::prefetch::{self, PrefetchSoon, Target};
+use kanal_core::settings::LivePage;
+use kanal_core::{playstate, session};
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::prelude::*;
@@ -52,7 +52,7 @@ const LONG_PRESS_MS: u64 = 500;
 fn section_screen(s: Section) -> Box<dyn Screen> {
     match s {
         // Forside is kept for the next start and drawn at once then (page.ts `keep`)
-        Section::Forside => Box::new(PageScreen::new("/").keeping(justin_dr_core::api::store::keys::FORSIDE)),
+        Section::Forside => Box::new(PageScreen::new("/").keeping(kanal_core::api::store::keys::FORSIDE)),
         Section::Kategorier | Section::Born => Box::new(PageScreen::new(s.page_path().unwrap_or("/"))),
         // Live-siden: the channel list or the Tv-guide
         Section::Live => match session::settings().live_page() {
@@ -83,7 +83,7 @@ struct Startup {
     pip: bool,
 }
 
-pub struct JustinDrApp {
+pub struct KanalApp {
     opts: Options,
     focus: FocusHandle,
     jobs: Jobs,
@@ -130,7 +130,7 @@ pub struct JustinDrApp {
     _tasks: Vec<Task<()>>,
 }
 
-impl JustinDrApp {
+impl KanalApp {
     pub fn new(opts: Options, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -146,7 +146,7 @@ impl JustinDrApp {
         };
         {
             let w = wake.clone();
-            justin_dr_core::jobs::set_wake_hook(move || w());
+            kanal_core::jobs::set_wake_hook(move || w());
         }
         let jobs = Jobs::new(Net::new(), 4);
 
@@ -166,7 +166,7 @@ impl JustinDrApp {
         }
         let section = opts.section;
         let startup = Startup { play_channel: opts.play.clone(), open: opts.open.clone(), play_path: opts.play_path.clone(), fullscreen: opts.fullscreen, pip: opts.pip };
-        let mut app = JustinDrApp {
+        let mut app = KanalApp {
             focus,
             jobs,
             video: Video::default(),
@@ -290,8 +290,8 @@ impl JustinDrApp {
             }
             Action::Mark { items, mark, title } => {
                 // Kept at once (the page works out its checks, count, badge and Afspil from it); DR is told behind it
-                let before = justin_dr_core::marking::apply(playstate::resume(), &items, mark);
-                self.show_toast(&justin_dr_core::marking::toast(title.as_deref(), mark));
+                let before = kanal_core::marking::apply(playstate::resume(), &items, mark);
+                self.show_toast(&kanal_core::marking::toast(title.as_deref(), mark));
                 if let Some(job) = lists::report_marks(&self.jobs, before, &items, mark) {
                     self.list_jobs.push(job);
                 }
@@ -458,7 +458,7 @@ impl JustinDrApp {
 
     /// Logged in or out: DR sends other pages, so what was fetched is forgotten and the catalogue built again
     fn login_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<Action> {
-        justin_dr_core::api::cache::cache().clear();
+        kanal_core::api::cache::cache().clear();
         playstate::playback_cache().clear();
         searcher().clear();
         self.live.guide_cache.clear();
@@ -483,7 +483,7 @@ impl JustinDrApp {
     }
 
     fn show_toast(&mut self, t: &str) {
-        eprintln!("justin-dr: toast: {t}");
+        eprintln!("kanal: toast: {t}");
         self.toast = Some((t.to_string(), self.mono() + TOAST_MS));
     }
 
@@ -493,13 +493,13 @@ impl JustinDrApp {
         if self.video.player.is_none() {
             match player::create(window) {
                 Ok(p) => self.video.player = Some(p),
-                Err(e) => eprintln!("justin-dr: no video player: {e}"),
+                Err(e) => eprintln!("kanal: no video player: {e}"),
             }
         }
         let mut pip_events = Vec::new();
         if let Some(p) = self.video.player.as_mut() {
             for ev in p.poll_events() {
-                eprintln!("justin-dr: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
+                eprintln!("kanal: player {ev:?} at {:.1}s (position {:.2}s)", self.started.elapsed().as_secs_f32(), p.position().unwrap_or(0.0));
                 if let PlayerEvent::Pip(e) = ev {
                     pip_events.push(e);
                 }
@@ -535,7 +535,7 @@ impl JustinDrApp {
                 match ev {
                     PersonalEvent::LoginChanged => actions.push(Action::LoginChanged),
                     PersonalEvent::RefreshPersonal | PersonalEvent::ListChanged(_) => {
-                        let listed = if let PersonalEvent::ListChanged(c) = &ev { Some(justin_dr_core::session::list_change(c)) } else { None };
+                        let listed = if let PersonalEvent::ListChanged(c) = &ev { Some(kanal_core::session::list_change(c)) } else { None };
                         for s in self.roots.iter_mut().flatten().chain(self.stack.iter_mut()) {
                             s.refresh_personal();
                             if let Some(c) = &listed {
@@ -578,7 +578,7 @@ impl JustinDrApp {
         for cmd in media::drain() {
             let (used, more) = self.with_top(|s, env| s.remote(cmd, env));
             if used != Some(true) {
-                eprintln!("justin-dr: remote command {cmd:?}: nothing to do here");
+                eprintln!("kanal: remote command {cmd:?}: nothing to do here");
             }
             changed = true;
             actions.extend(more);
@@ -647,7 +647,7 @@ impl JustinDrApp {
             if prefetch::memory_ok(available) {
                 let _ = self.images.get(&url);
             } else {
-                eprintln!("justin-dr: prefetch: no backdrop ({available:?} kB available)");
+                eprintln!("kanal: prefetch: no backdrop ({available:?} kB available)");
             }
         }
     }
@@ -665,7 +665,7 @@ impl JustinDrApp {
         {
             match self.live.state.channels.iter().position(|c| c.title.eq_ignore_ascii_case(&want)) {
                 Some(i) => actions.push(Action::PlayLive(i)),
-                None => eprintln!("justin-dr: --play {want}: no such channel"),
+                None => eprintln!("kanal: --play {want}: no such channel"),
             }
         }
     }
@@ -694,7 +694,7 @@ impl JustinDrApp {
         match self.video.p() {
             Some(p) => {
                 let on = !p.pip_active();
-                eprintln!("justin-dr: picture in picture {}", if on { "on" } else { "off" });
+                eprintln!("kanal: picture in picture {}", if on { "on" } else { "off" });
                 if let Err(e) = p.set_pip(on) {
                     self.show_toast(&e);
                 }
@@ -707,7 +707,7 @@ impl JustinDrApp {
     fn print_stats(&self) {
         if let (Some(p), Some(url)) = (&self.video.player, &self.video.url) {
             eprintln!(
-                "justin-dr: stats t={:.0}s state={:?} pos={:?} {} url={url}",
+                "kanal: stats t={:.0}s state={:?} pos={:?} {} url={url}",
                 self.started.elapsed().as_secs_f32(),
                 p.state(),
                 p.position().map(|x| (x * 10.0).round() / 10.0),
@@ -962,7 +962,7 @@ impl JustinDrApp {
     }
 }
 
-impl Render for JustinDrApp {
+impl Render for KanalApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vs = window.viewport_size();
         let (vw, vh) = (f32::from(vs.width), f32::from(vs.height));
@@ -1029,7 +1029,7 @@ impl Render for JustinDrApp {
 #[cfg(test)]
 mod tests {
     use super::channel_id_of;
-    use justin_dr_core::api::catalog::Item;
+    use kanal_core::api::catalog::Item;
 
     #[test]
     fn channel_ids_come_from_the_path_or_id() {

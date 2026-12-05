@@ -13,10 +13,10 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use justin_dr_core::jobs::Jobs;
-use justin_dr_core::scrub::Scrubber;
-use justin_dr_core::thumbs::{AHEAD, CACHE_FRAMES, Frame, Preview, State};
-use justin_dr_core::vod::clock;
+use kanal_core::jobs::Jobs;
+use kanal_core::scrub::Scrubber;
+use kanal_core::thumbs::{AHEAD, CACHE_FRAMES, Frame, Preview, State};
+use kanal_core::vod::clock;
 
 use crate::theme;
 use crate::ui::release;
@@ -242,9 +242,9 @@ pub fn card_left(share: f32, bar_w: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{BarMouse, DeskScrub, PointerSeek, SCRUB_IMAGES, card_left};
-    use justin_dr_core::jobs::Jobs;
-    use justin_dr_core::net::Net;
-    use justin_dr_core::thumbs::Frame;
+    use kanal_core::jobs::Jobs;
+    use kanal_core::net::Net;
+    use kanal_core::thumbs::Frame;
     use std::sync::Arc;
 
     #[test]

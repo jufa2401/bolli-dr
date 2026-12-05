@@ -1,6 +1,6 @@
-//! The core of Justin's DR: everything that is not a screen toolkit, a TV service or a media pipeline. DR's API (ports of
+//! The core of Kanal: everything that is not a screen toolkit, a TV service or a media pipeline. DR's API (ports of
 //! `src/dr/api/*.ts`), the models behind the screens (live, guide, search, settings, playback state, key routing),
-//! the HLS proxy, the JSON store and the clock in Danish time. Shared by the webOS TV app (`justin-dr-tv`, SDL3) and
+//! the HLS proxy, the JSON store and the clock in Danish time. Shared by the webOS TV app (`kanal-tv`, SDL3) and
 //! the desktop app. See `README.md` for what to call and from which thread.
 //!
 //! Nothing in here loads SDL, talks to Luna or the TV's media server. What the host provides: a data directory
@@ -43,6 +43,9 @@ pub mod vod;
 pub mod vodhold;
 
 use std::sync::OnceLock;
+
+/// The HTTP user agent of every request to DR (`Kanal/<core version>`)
+pub const USER_AGENT: &str = concat!("Mozilla/5.0 (Web0S; Linux) Kanal/", env!("CARGO_PKG_VERSION"));
 
 static LOG_HOOK: OnceLock<fn(&str)> = OnceLock::new();
 

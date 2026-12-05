@@ -1,4 +1,4 @@
-//! Justin's DR for the desktop: a GPUI app for macOS and Wayland Linux, on the shared justin-dr-core (DR's API, the
+//! Kanal for the desktop: a GPUI app for macOS and Wayland Linux, on the shared kanal-core (DR's API, the
 //! screens' models, the store and the login).
 
 mod app;
@@ -19,11 +19,11 @@ mod ui;
 use gpui_kit::*;
 
 /// The app's id: the macOS bundle id and data directory, the Wayland app_id
-pub const APP_ID: &str = "org.justin.dr.desktop";
+pub const APP_ID: &str = "dk.kanal.desktop";
 
-gpui_kit::actions!(justin_dr, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
+gpui_kit::actions!(kanal, [Quit, ToggleFullScreen, TogglePip, Minimize, Hide, HideOthers, ShowAll]);
 
-/// The menu bar (the app menu is titled by the bundle's name, "Justin's DR") and its key bindings. ⌃⌘F is the Mac's
+/// The menu bar (the app menu is titled by the bundle's name, "Kanal") and its key bindings. ⌃⌘F is the Mac's
 /// full-screen key; ⌘F stays as the app's old one (the first binding is the one the menu shows).
 fn set_up_menus(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -40,7 +40,7 @@ fn set_up_menus(cx: &mut App) {
     });
     cx.on_action(|_: &TogglePip, cx| {
         cx.defer(|cx| {
-            if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::JustinDrApp>()) {
+            if let Some(w) = cx.windows().into_iter().find_map(|w| w.downcast::<app::KanalApp>()) {
                 let _ = w.update(cx, |app, _, cx| app.toggle_pip(cx));
             }
         })
@@ -64,14 +64,14 @@ fn set_up_menus(cx: &mut App) {
     #[cfg(target_os = "linux")]
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-q", Quit, None)]);
     cx.set_menus(vec![
-        Menu::new("Justin's DR").items([
+        Menu::new("Kanal").items([
             MenuItem::os_submenu("Tjenester", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Skjul Justin's DR", Hide),
+            MenuItem::action("Skjul Kanal", Hide),
             MenuItem::action("Skjul andre", HideOthers),
             MenuItem::action("Vis alle", ShowAll),
             MenuItem::separator(),
-            MenuItem::action("Afslut Justin's DR", Quit),
+            MenuItem::action("Afslut Kanal", Quit),
         ]),
         Menu::new("Vindue").items([
             MenuItem::action("Minimer", Minimize),
@@ -83,14 +83,14 @@ fn set_up_menus(cx: &mut App) {
 }
 
 fn log_line(line: &str) {
-    eprintln!("justin-dr-core: {line}");
+    eprintln!("kanal-core: {line}");
 }
 
 fn main() {
     let opts = match cli::parse(std::env::args().skip(1)) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("justin-dr: {e}\n\n{}", cli::USAGE);
+            eprintln!("kanal: {e}\n\n{}", cli::USAGE);
             std::process::exit(2);
         }
     };
@@ -99,25 +99,25 @@ fn main() {
         return;
     }
     log_to_file_when_opened_from_finder();
-    justin_dr_core::set_log_hook(log_line);
+    kanal_core::set_log_hook(log_line);
     // DR's login sealed in store.json (AES-256-GCM) under a key the OS keychain holds (`secrets`, README "Login"); no
     // key: the login stays in the 0600 file in plaintext
-    // Where the store lives (`datadir`: Bolli DR's copied in the first time)
+    // Where the store lives (`datadir`: an earlier name's data copied in the first time)
     let data_dir = datadir::data_dir();
-    justin_dr_core::session::init_with_keychain(&data_dir, secrets::for_this_os(APP_ID));
+    kanal_core::session::init_with_keychain(&data_dir, secrets::for_this_os(APP_ID));
     // The scrub preview's decoder (`codec`): a distribution build loads Cisco's library here if the user switched it on
     codec::start(&data_dir);
     if opts.check_login_store {
         std::process::exit(match secrets::check_login_store(&data_dir, APP_ID) {
             Ok(()) => 0,
             Err(e) => {
-                eprintln!("justin-dr: login store check failed: {e}");
+                eprintln!("kanal: login store check failed: {e}");
                 1
             }
         });
     }
     // GPUI decodes WebP; --jpg asks for JPEG (the schedules' pictures follow)
-    justin_dr_core::api::catalog::set_webp(!opts.jpg);
+    kanal_core::api::catalog::set_webp(!opts.jpg);
 
     gpui_kit::platform::application().with_assets(gpui_kit::assets::Assets).run(move |cx: &mut App| {
         gpui_kit::init(cx);
@@ -125,7 +125,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(opts.width), px(opts.height)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("Justin's DR".into()), appears_transparent: true, ..Default::default() }),
+            titlebar: Some(TitlebarOptions { title: Some("Kanal".into()), appears_transparent: true, ..Default::default() }),
             app_id: Some(APP_ID.into()),
             window_min_size: Some(size(px(800.0), px(450.0))),
             // Transparent: the video sits under GPUI's surface and shows where the app paints nothing
@@ -134,8 +134,8 @@ fn main() {
         };
         let o = opts.clone();
         // Not gpui_kit::open_window: its Root may paint a background over the video hole
-        if let Err(e) = cx.open_window(options, move |window, cx| cx.new(|cx| app::JustinDrApp::new(o, window, cx))) {
-            eprintln!("justin-dr: cannot open a window ({e})");
+        if let Err(e) = cx.open_window(options, move |window, cx| cx.new(|cx| app::KanalApp::new(o, window, cx))) {
+            eprintln!("kanal: cannot open a window ({e})");
             cx.quit();
         }
         cx.on_window_closed(|cx, _| {
@@ -150,7 +150,7 @@ fn main() {
 
 /// Opened from the Dock or Finder, stderr is /dev/null; opened from a Linux desktop's launcher it is the journal's
 /// socket. The log is then written to a file (the previous run's is kept as `.1.log`): macOS
-/// `~/Library/Logs/Justin's DR/justin-dr.log`, Linux `$XDG_STATE_HOME/<APP_ID>/justin-dr.log`
+/// `~/Library/Logs/Kanal/kanal.log`, Linux `$XDG_STATE_HOME/<APP_ID>/kanal.log`
 /// (`~/.local/state/…`). A terminal, a pipe or a file (scripts and tests capturing the log) keep it.
 fn log_to_file_when_opened_from_finder() {
     if !stderr_is_dev_null() && !(cfg!(target_os = "linux") && stderr_is_socket()) {
@@ -159,15 +159,15 @@ fn log_to_file_when_opened_from_finder() {
     let Some(home) = std::env::var_os("HOME") else { return };
     let home = std::path::Path::new(&home);
     let dir = if cfg!(target_os = "macos") {
-        home.join("Library/Logs/Justin's DR")
+        home.join("Library/Logs/Kanal")
     } else {
         dirs::state_dir().unwrap_or_else(|| home.join(".local/state")).join(APP_ID)
     };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let path = dir.join("justin-dr.log");
-    let _ = std::fs::rename(&path, dir.join("justin-dr.1.log"));
+    let path = dir.join("kanal.log");
+    let _ = std::fs::rename(&path, dir.join("kanal.1.log"));
     let Ok(file) = std::fs::File::create(&path) else { return };
     use std::os::fd::AsRawFd;
     // SAFETY: both descriptors are open; dup2 makes stderr (and stdout) a copy of the log file's, which `file`
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn the_app_id_is_the_same_everywhere() {
         let wm_class = format!("StartupWMClass={APP_ID}");
-        assert!(include_str!("../packaging/linux/justin-dr.desktop").lines().any(|l| l == wm_class), "packaging/linux: {wm_class}");
+        assert!(include_str!("../packaging/linux/kanal.desktop").lines().any(|l| l == wm_class), "packaging/linux: {wm_class}");
         let identifier = format!("identifier = \"{APP_ID}\"");
         assert!(include_str!("../Cargo.toml").lines().any(|l| l == identifier), "Cargo.toml: {identifier}");
     }

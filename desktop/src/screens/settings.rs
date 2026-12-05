@@ -5,8 +5,8 @@
 //! (`crate::display`), kept in the store beside core's, and a distribution build (`h264-cisco`) the switch for Cisco's
 //! OpenH264, Forhåndsvisning ved spoling (`crate::codec`), with Cisco's attribution under it.
 
-use justin_dr_core::session;
-use justin_dr_core::settings::{self, Choice, Effect, SettingId};
+use kanal_core::session;
+use kanal_core::settings::{self, Choice, Effect, SettingId};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -19,8 +19,8 @@ use crate::ui::Ui;
 
 /// The Om text with this app's own version (core's crate has another one)
 pub fn about() -> (String, Vec<String>) {
-    // JDR_COMMIT: the commit this binary was built from (scripts/remote-build.sh sets it), the GPL-3.0 source it corresponds to
-    let (title, mut paras) = settings::about(env!("CARGO_PKG_VERSION"), option_env!("JDR_COMMIT"));
+    // KANAL_COMMIT: the commit this binary was built from (scripts/remote-build.sh sets it), the GPL-3.0 source it corresponds to
+    let (title, mut paras) = settings::about(env!("CARGO_PKG_VERSION"), option_env!("KANAL_COMMIT"));
     // A distribution build: Cisco's attribution and where its licence is
     paras.extend(codec::about_line());
     (title, paras)
@@ -273,7 +273,7 @@ impl Screen for SettingsScreen {
 mod tests {
     use super::{Row, about, rows, shown_settings};
     use crate::codec;
-    use justin_dr_core::settings::SettingId;
+    use kanal_core::settings::SettingId;
 
     #[test]
     fn the_tv_remotes_rows_are_left_out_and_ok_pa_et_afsnit_is_shown() {
@@ -282,16 +282,16 @@ mod tests {
     }
 
     #[test]
-    fn om_is_justins_dr_with_the_desktop_apps_version_and_credits_bolli_dr() {
+    fn om_is_kanal_with_the_desktop_apps_version_and_credits_bolli_dr() {
         let (title, paras) = about();
-        assert_eq!(title, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(title, format!("Kanal {}", env!("CARGO_PKG_VERSION")));
         assert!(paras[0].contains("aktiwers"), "{}", paras[0]);
     }
 
     #[test]
     fn match_hz_follows_kvalitet_and_is_on_by_default() {
         let labels: Vec<&str> = rows().iter().map(|r| r.label()).collect();
-        let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Justin's DR"];
+        let mut want = vec!["Live-siden", "Undertekster", "Tilgængelighed", "Kvalitet", "Tilpas skærmens Hz", "OK på et afsnit", "Tema", "Om Kanal"];
         if crate::codec::offered() {
             want.insert(5, "Forhåndsvisning ved spoling (OpenH264 fra Cisco)");
         }

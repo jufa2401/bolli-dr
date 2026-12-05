@@ -3728,8 +3728,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "justin-dr"
-version = "0.8.3"
+name = "kanal"
+version = "0.9.0"
 dependencies = [
  "block2 0.6.2",
  "dirs 6.0.0",
@@ -3737,7 +3737,7 @@ dependencies = [
  "gpui-kit",
  "gstreamer",
  "gstreamer-video",
- "justin-dr-core",
+ "kanal-core",
  "keepawake",
  "keyring",
  "libc",
@@ -3759,8 +3759,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "justin-dr-core"
-version = "0.7.0"
+name = "kanal-core"
+version = "0.8.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",

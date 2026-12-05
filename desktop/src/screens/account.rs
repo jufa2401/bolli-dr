@@ -3,11 +3,11 @@
 //! only while the page shows; coming back within its 10 minutes reuses it. Logged in: the profile's name, and Mit
 //! indhold, Min liste, Se videre and Log ud (a second press within 4 s).
 
-use justin_dr_core::api::auth::{Auth, CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, LoginHandle, text};
-use justin_dr_core::api::catalog::{Row, RowKind, Source, UserList};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::qr::Qr;
-use justin_dr_core::session;
+use kanal_core::api::auth::{Auth, CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, LoginHandle, text};
+use kanal_core::api::catalog::{Row, RowKind, Source, UserList};
+use kanal_core::jobs::Pending;
+use kanal_core::qr::Qr;
+use kanal_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -407,8 +407,8 @@ fn spaced(code: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{CONFIRM_LOGOUT, Entry, LoginModel, Phase, Step, entry_label, logout_press, spaced, user_row};
-    use justin_dr_core::api::auth::{CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, text};
-    use justin_dr_core::api::catalog::{Source, UserList};
+    use kanal_core::api::auth::{CONFIRM_MS, DeviceCode, LoginEvent, LoginFailure, text};
+    use kanal_core::api::catalog::{Source, UserList};
 
     fn code(expires_at: i64) -> DeviceCode {
         DeviceCode { device_code: "d".into(), user_code: "ABCD1234".into(), uri: "https://dr.dk/aktiver".into(), uri_complete: "https://dr.dk/aktiver?c=ABCD1234".into(), expires_at, interval_ms: 5000 }

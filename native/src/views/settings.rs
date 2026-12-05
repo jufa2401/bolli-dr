@@ -11,8 +11,8 @@ use std::time::Duration;
 
 /// This app's own version (core's is another crate's, and what the Om pane once showed)
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-/// The commit this binary was built from (native/build.rs, or `JDR_COMMIT`): the GPL-3.0 source it corresponds to
-const COMMIT: Option<&str> = option_env!("JDR_COMMIT");
+/// The commit this binary was built from (native/build.rs, or `KANAL_COMMIT`): the GPL-3.0 source it corresponds to
+const COMMIT: Option<&str> = option_env!("KANAL_COMMIT");
 
 /// What a row shows next to its label: the current choice, and for Om this app's version
 fn row_value(settings: &Settings, id: SettingId) -> String {
@@ -295,7 +295,7 @@ mod tests {
         let (s, _) = rig();
         assert_eq!(row_value(&s, SettingId::About), env!("CARGO_PKG_VERSION"));
         assert_eq!(row_value(&s, SettingId::Quality), "Automatisk");
-        assert_eq!(about(APP_VERSION, COMMIT).0, format!("Justin's DR {}", env!("CARGO_PKG_VERSION")));
+        assert_eq!(about(APP_VERSION, COMMIT).0, format!("Kanal {}", env!("CARGO_PKG_VERSION")));
     }
 
     #[test]

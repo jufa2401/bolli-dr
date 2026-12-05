@@ -1,11 +1,11 @@
-//! The scrub preview against DR itself (network, a Danish IP): `JDR_LIVE_CLEAR_MASTER=<master_manifest.m3u8 of a title
-//! without DRM> JDR_LIVE_ENCRYPTED_MASTER=<one with AES-128> cargo test --release -p justin-dr-core --test thumbs_live --
+//! The scrub preview against DR itself (network, a Danish IP): `KANAL_LIVE_CLEAR_MASTER=<master_manifest.m3u8 of a title
+//! without DRM> KANAL_LIVE_ENCRYPTED_MASTER=<one with AES-128> cargo test --release -p kanal-core --test thumbs_live --
 //! --ignored --nocapture` (take the two URLs from the app's log; none are kept in the repository). A clear and an AES-128 title: the I-frame playlist loads, keyframes
 //! fetch, decrypt and decode, and the decode time per frame is printed (the number in docs/scrubbing.md).
 #![cfg(feature = "thumbs")]
 
-use justin_dr_core::net::Net;
-use justin_dr_core::{fmp4, thumbs};
+use kanal_core::net::Net;
+use kanal_core::{fmp4, thumbs};
 use std::time::Instant;
 
 fn master(var: &str) -> String {
@@ -36,13 +36,13 @@ fn run(name: &str, master: &str) {
 #[test]
 #[ignore = "network: DR's CDN"]
 fn clear_title_keyframes() {
-    run("clear", &master("JDR_LIVE_CLEAR_MASTER"));
+    run("clear", &master("KANAL_LIVE_CLEAR_MASTER"));
 }
 
 #[test]
 #[ignore = "network: DR's CDN"]
 fn encrypted_title_keyframes() {
-    run("encrypted", &master("JDR_LIVE_ENCRYPTED_MASTER"));
+    run("encrypted", &master("KANAL_LIVE_ENCRYPTED_MASTER"));
 }
 
 /// The decode alone, 50 times on one real 640x360 keyframe: median and worst (ms)
@@ -50,7 +50,7 @@ fn encrypted_title_keyframes() {
 #[ignore = "network: DR's CDN"]
 fn decode_time_per_keyframe() {
     let net = Net::new();
-    let src = thumbs::load(&net, &master("JDR_LIVE_CLEAR_MASTER"), thumbs::MIN_WIDTH).unwrap().unwrap();
+    let src = thumbs::load(&net, &master("KANAL_LIVE_CLEAR_MASTER"), thumbs::MIN_WIDTH).unwrap().unwrap();
     let f = &src.index.frames[src.index.frames.len() / 2];
     let data = net.bytes(&f.url, f.range, 4 << 20).unwrap();
     let init = net.bytes(&src.index.init_url, src.index.init_range, 1 << 20).unwrap();

@@ -1,8 +1,8 @@
 //! The TV's side of the lifecycle: the SDL events (LG's SDL, stock 2.0.x numbers) that are a visibility edge. The
-//! decisions are `justin_dr_core::lifecycle`; see its header for how a native app learns it was hidden. `app.rs` feeds it
+//! decisions are `kanal_core::lifecycle`; see its header for how a native app learns it was hidden. `app.rs` feeds it
 //! the SDL events and does what it says.
 
-pub use justin_dr_core::lifecycle::*;
+pub use kanal_core::lifecycle::*;
 
 // SDL event types (stock SDL 2.0.x numbers; LG's fork is the same here)
 pub const WILLENTERBACKGROUND: u32 = 0x103;

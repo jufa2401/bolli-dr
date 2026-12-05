@@ -1,7 +1,7 @@
-//! The TV's side of the vod hold (the model is `justin_dr_core::vodhold`): every command to the media server passes
+//! The TV's side of the vod hold (the model is `kanal_core::vodhold`): every command to the media server passes
 //! `note_cmd`, and a load or a stop ends the hold.
 
-pub use justin_dr_core::vodhold::*;
+pub use kanal_core::vodhold::*;
 use crate::media::Cmd;
 
 /// Every command to the media server passes here: a load or a stop ends the hold

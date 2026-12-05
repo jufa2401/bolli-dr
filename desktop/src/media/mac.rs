@@ -43,7 +43,7 @@ impl MacMedia {
         let mut add = |cmd: &MPRemoteCommand, f: fn(NonNull<MPRemoteCommandEvent>) -> Remote| {
             let block = RcBlock::new(move |ev: NonNull<MPRemoteCommandEvent>| {
                 let r = f(ev);
-                eprintln!("justin-dr: remote command {r:?} (MPRemoteCommandCenter)");
+                eprintln!("kanal: remote command {r:?} (MPRemoteCommandCenter)");
                 super::push(r);
                 MPRemoteCommandHandlerStatus::Success
             });

@@ -8,7 +8,7 @@
 //! GPUI's transparent pixels show it, and what GPUI leaves unpainted elsewhere is black, not the desktop. Frames go decoder -> compositor
 //! (dmabuf or shm) with no copy through the app.
 //!
-//! Run on justin-aorus (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
+//! Run on a Linux PC (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
 //! (through core's proxy: `super::aes128_url`) play with nvh264dec, 0 dropped frames (docs/video.md "Linux").
 
 use std::ffi::c_void;
@@ -98,7 +98,7 @@ impl Holder {
         if (w, h) != self.size {
             let bytes = w * h * 4;
             // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
-            let fd = unsafe { libc::memfd_create(c"justin-dr-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
+            let fd = unsafe { libc::memfd_create(c"kanal-video-holder".as_ptr(), libc::MFD_CLOEXEC) };
             if fd < 0 {
                 return Err("memfd_create failed".into());
             }
@@ -162,7 +162,7 @@ pub struct GstPlayer {
 impl GstPlayer {
     pub fn new(window: &gpui_kit::Window) -> Result<Self, String> {
         gst::init().map_err(|e| format!("GStreamer: {e}"))?;
-        if std::env::var("JDR_HWDEC").as_deref() != Ok("0") {
+        if std::env::var("KANAL_HWDEC").as_deref() != Ok("0") {
             for name in HW_DECODERS {
                 if let Some(f) = gst::ElementFactory::find(name) {
                     f.set_rank(gst::Rank::PRIMARY + 10);
@@ -196,7 +196,7 @@ impl GstPlayer {
         let r = self.rect.unwrap_or(self.window_rect);
         let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
         playbin.set_property("video-sink", &sink);
-        if let Ok(a) = std::env::var("JDR_AUDIO_SINK") {
+        if let Ok(a) = std::env::var("KANAL_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
             let audio = gst::parse::bin_from_description(&a, true).map_err(|e| format!("audio sink {a}: {e}"))?;
             playbin.set_property("audio-sink", &audio);
@@ -317,7 +317,7 @@ impl Player for GstPlayer {
         }
         self.window_rect = win;
         if let Err(e) = self.holder.resize(win) {
-            eprintln!("justin-dr: video holder: {e}");
+            eprintln!("kanal: video holder: {e}");
         }
     }
 

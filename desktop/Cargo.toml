@@ -1,29 +1,29 @@
 [package]
-name = "justin-dr"
-version = "0.8.3"
+name = "kanal"
+version = "0.9.0"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
-authors = ["Justin Fabricius"]
-repository = "https://github.com/jufa2401/bolli-dr"
-description = "Justin's DR desktop app (GPUI) for macOS and Wayland Linux"
+authors = ["jufa2401"]
+repository = "https://github.com/jufa2401/kanal"
+description = "Kanal desktop app (GPUI) for macOS and Wayland Linux"
 
 [[bin]]
-name = "justin-dr"
+name = "kanal"
 path = "src/main.rs"
 
 # Its own workspace: desktop/ never joins native/'s Cargo.lock or target dir.
 [workspace]
 
 # cargo-packager (`cargo install cargo-packager --locked`): packs the prebuilt release binary, compiles nothing.
-# macOS: `scripts/bundle.sh` (dist/Justin's DR.app signed with Justin's Apple Development identity (Team J4W88KZ6NY, in ~/bolli-signing), zipped).
+# macOS: `scripts/bundle.sh` (dist/Kanal.app, signed with KANAL_SIGNING_IDENTITY or ad hoc, zipped).
 # Linux: `cargo packager --release --formats deb,appimage` (TODO(linux): configured, never built). The version is
 # this file's [package] version.
 [package.metadata.packager]
-product-name = "Justin's DR"
-identifier = "org.justin.dr.desktop"
+product-name = "Kanal"
+identifier = "dk.kanal.desktop"
 description = "Unofficial DR (DRTV) player for the desktop: live channels, programmes, guide and your own DR account"
-copyright = "Copyright (C) 2026 Justin Fabricius. GPL-3.0-only. Based on Bolli DR by aktiwers."
+copyright = "Copyright (C) 2026 jufa2401. GPL-3.0-only. Based on Bolli DR by aktiwers."
 category = "Video"
 out-dir = "dist"
 icons = ["icons/AppIcon.icns", "icons/*x*.png"]
@@ -37,18 +37,15 @@ resources = [
 
 [package.metadata.packager.macos]
 minimum-system-version = "12.0"
-# From scripts/signing-setup.sh; bundle.sh unlocks its keychain and puts it on the search list while signing
-# Justin's Apple Development identity (Team J4W88KZ6NY), imported into the same keychain: a Team ID lets Keychain
-# items survive app updates without a prompt (a self-signed identity binds them to one build). Renews 2027-04-14.
-signing-identity = "A2F9977D09E338D1E1E80E510F6BB63FC3793237"
+# No signing-identity here: scripts/bundle.sh signs the bundle itself (KANAL_SIGNING_IDENTITY, else ad hoc)
 # Merged over cargo-packager's Info.plist (Danish first, the GPU switch)
 info-plist-path = "packaging/macos/Info.plist"
 
 [package.metadata.packager.deb]
-package-name = "justin-dr"
+package-name = "kanal"
 section = "video"
 # StartupWMClass = the Wayland app_id, so the dock and Activities match the window to the launcher and its icon
-desktop-template = "packaging/linux/justin-dr.desktop"
+desktop-template = "packaging/linux/kanal.desktop"
 depends = [
     "libwayland-client0",
     "libxkbcommon0",
@@ -68,13 +65,13 @@ depends = [
 linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gstreamer/master/linuxdeploy-plugin-gstreamer.sh" }
 
 [features]
-# The scrub preview's H.264 decoder (docs/h264-variants.md in native/): OpenH264 compiled in from source for Justin's
-# own builds (the default), or Cisco's own OpenH264 library, downloaded from Cisco when the user switches it on, for
+# The scrub preview's H.264 decoder (docs/h264-variants.md in native/): OpenH264 compiled in from source for personal
+# builds (the default), or Cisco's own OpenH264 library, downloaded from Cisco when the user switches it on, for
 # builds handed to others (`scripts/remote-build.sh --dist` = `--no-default-features --features h264-cisco`; Cisco's
 # patent licence covers only its own binaries). Exactly one of the two.
 default = ["h264-source"]
-h264-source = ["justin-dr-core/h264-source"]
-h264-cisco = ["justin-dr-core/h264-cisco"]
+h264-source = ["kanal-core/h264-source"]
+h264-cisco = ["kanal-core/h264-cisco"]
 
 [dependencies]
 # GPUI via Longbridge's GPUI Kit (gpui-pre 0.3.15 + gpui-component 0.12). Default features are off on purpose:
@@ -83,7 +80,7 @@ gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pr
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
 # proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (its decoder: the
 # features above).
-justin-dr-core = { path = "../native/core", default-features = false, features = ["safe-storage", "thumbs"] }
+kanal-core = { path = "../native/core", default-features = false, features = ["safe-storage", "thumbs"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
@@ -94,7 +91,7 @@ keyring = "4.2"
 
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests
-justin-dr-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage", "thumbs"] }
+kanal-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage", "thumbs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"
@@ -116,7 +113,7 @@ objc2-core-media = { version = "0.3", features = ["CMTime"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # AES-128 HLS through core's decrypting proxy (player::aes128_url): GStreamer's hlsdemux2 decrypts DR's clear init
 # section with the segment key and stalls
-justin-dr-core = { path = "../native/core", default-features = false, features = ["hlsproxy"] }
+kanal-core = { path = "../native/core", default-features = false, features = ["hlsproxy"] }
 gstreamer = "0.25"
 gstreamer-video = "0.25"
 # The same wayland-client/backend GPUI uses (client_system: C libwayland), to add the video holder subsurface

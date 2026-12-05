@@ -1,4 +1,4 @@
-//! Justin's DR on the TV: Bolli DR's web app (src/, TypeScript) in Rust for LG webOS. The UI is drawn with webosbrew's SDL3
+//! Kanal on the TV: Bolli DR's web app (src/, TypeScript) in Rust for LG webOS. The UI is drawn with webosbrew's SDL3
 //! (linked in; the TV's own SDL2 when SDL3 does not start), LG's fonts and DR's artwork (src/sdl/);
 //! live channels play through the TV's media server into an exported video window under the app's surface
 //! (media.rs). (Feeding frames to NDL DirectMedia from the app was tried first: its low-delay decoder showed DR's
@@ -6,11 +6,11 @@
 //!
 //! Layout: app.rs the shell (menu, sections, view stack, focus, live playback), ui/ the framework (View trait,
 //! drawing, images, theme, tiles, rows, menu), views/ the screens. DR's API (ports of src/dr/api/*.ts), the models
-//! behind the screens and the store are the `justin-dr-core` crate (core/), shared with the desktop app.
+//! behind the screens and the store are the `kanal-core` crate (core/), shared with the desktop app.
 
-// The platform-independent code is the `justin-dr-core` crate; these re-exports keep `crate::api::...` and friends
+// The platform-independent code is the `kanal-core` crate; these re-exports keep `crate::api::...` and friends
 // as the paths the TV app's modules use
-pub use justin_dr_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, marking, mylist, net, osk, playstate, prefetch, qr, scrub, series, session, settings, starttiming, subtitles, thumbs, vod};
+pub use kanal_core::{api, danish_time, hls, hlsproxy, jobs, live, livewatch, marking, mylist, net, osk, playstate, prefetch, qr, scrub, series, session, settings, starttiming, subtitles, thumbs, vod};
 
 mod app;
 mod datadir;
@@ -30,7 +30,7 @@ mod vodhold;
 use std::io::Write;
 use std::time::Instant;
 
-const LOG: &str = "/tmp/justin-dr-tv.log";
+const LOG: &str = "/tmp/kanal-tv.log";
 
 pub fn log(line: &str) {
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG) {
@@ -45,7 +45,7 @@ fn started() -> &'static Instant {
 
 fn main() {
     started();
-    justin_dr_core::set_log_hook(log);
+    kanal_core::set_log_hook(log);
     // --probe: load the TV's libraries and every symbol, no window (a check over SSH that disturbs nothing)
     if std::env::args().any(|a| a == "--probe") {
         println!("{}", sdl::probe());
@@ -66,7 +66,7 @@ fn main() {
     let _ = std::fs::remove_file(LOG);
     log(&format!("start {} APPID={:?}", env!("CARGO_PKG_VERSION"), std::env::var("APPID").ok()));
     // Which scrub preview decoder this build has (package.ts reads its tag in the binary)
-    log(justin_dr_core::h264::banner());
+    log(kanal_core::h264::banner());
     if let Err(e) = app::run() {
         log(&format!("error: {e}"));
         std::process::exit(1);

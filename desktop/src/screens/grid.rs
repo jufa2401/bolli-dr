@@ -1,12 +1,12 @@
 //! A whole list as a grid (src/dr/views/grid.ts): "Se alle" on a row, Min liste and Se videre from Konto. DR's
 //! pages of the list load as the focus comes near the end.
 
-use justin_dr_core::api::catalog::{self, Item, LIST_SIZE, Row, RowKind};
-use justin_dr_core::jobs::Pending;
+use kanal_core::api::catalog::{self, Item, LIST_SIZE, Row, RowKind};
+use kanal_core::jobs::Pending;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use justin_dr_core::panel::OpenWith;
+use kanal_core::panel::OpenWith;
 
 use super::{Action, Env, Screen, tile_panel};
 use crate::nav::{GridFocus, Key, Move};
@@ -98,7 +98,7 @@ impl Screen for GridScreen {
                 true
             }
             Some(Err(e)) => {
-                eprintln!("justin-dr: grid {}: {e}", self.row.title);
+                eprintln!("kanal: grid {}: {e}", self.row.title);
                 if self.items.is_empty() {
                     self.status = Some("Kunne ikke hente listen.".into());
                 }

@@ -7,7 +7,7 @@
 #[cfg(target_os = "macos")]
 mod mac;
 
-use justin_dr_core::session;
+use kanal_core::session;
 
 /// The store key of the setting (on unless switched off)
 const KEY: &str = "desktop.matchRefreshRate";

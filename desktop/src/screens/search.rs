@@ -5,12 +5,12 @@
 
 use std::sync::{Arc, OnceLock};
 
-use justin_dr_core::api::catalog::{Images, Item, LiveEvent, Row, RowKind, Source};
-use justin_dr_core::api::search::{SearchItem, SearchResult, Searcher};
-use justin_dr_core::jobs::Pending;
-use justin_dr_core::misc::search_model::{Ask, Letter, ResultItem, RowStyle, SearchModel};
-use justin_dr_core::panel::OpenWith;
-use justin_dr_core::session;
+use kanal_core::api::catalog::{Images, Item, LiveEvent, Row, RowKind, Source};
+use kanal_core::api::search::{SearchItem, SearchResult, Searcher};
+use kanal_core::jobs::Pending;
+use kanal_core::misc::search_model::{Ask, Letter, ResultItem, RowStyle, SearchModel};
+use kanal_core::panel::OpenWith;
+use kanal_core::session;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -246,8 +246,8 @@ impl Screen for SearchScreen {
 #[cfg(test)]
 mod tests {
     use super::{letter_item, SearchScreen};
-    use justin_dr_core::api::catalog::{RowKind, Source};
-    use justin_dr_core::misc::search_model::letters;
+    use kanal_core::api::catalog::{RowKind, Source};
+    use kanal_core::misc::search_model::letters;
 
     #[test]
     fn letters_open_poster_grids_of_their_page() {

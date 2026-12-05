@@ -59,12 +59,27 @@ impl SafeStorage {
                 text
             }
         };
-        let key: [u8; 32] = from_hex(text.trim())
-            .ok()
-            .and_then(|b| b.try_into().ok())
-            .ok_or_else(|| format!("{name}: '{KEY_ITEM}' is not a 256-bit key"))?;
-        Ok(SafeStorage::with_key(&key, &name))
+        parse_key(&text, &name)
     }
+
+    /// The key already in `keychain`, read only: never made or written there. For the key an earlier name of the
+    /// app made under its own service (Linux: the Secret Service lets any app of the session read it). Ok(None): no
+    /// key there.
+    pub fn existing_in(keychain: &dyn SecretStore) -> Result<Option<SafeStorage>, String> {
+        let name = keychain.name();
+        match keychain.get(KEY_ITEM).map_err(|e| format!("{name}: {e}"))? {
+            Some(text) => parse_key(&text, &name).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+fn parse_key(text: &str, keychain: &str) -> Result<SafeStorage, String> {
+    let key: [u8; 32] = from_hex(text.trim())
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("{keychain}: '{KEY_ITEM}' is not a 256-bit key"))?;
+    Ok(SafeStorage::with_key(&key, keychain))
 }
 
 impl Sealer for SafeStorage {
@@ -209,6 +224,23 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_existing_key_is_read_never_made() {
+        let keychain = MemorySecrets::default();
+        assert!(SafeStorage::existing_in(&keychain).unwrap().is_none());
+        assert!(keychain.value(KEY_ITEM).is_none(), "nothing made");
+        let made = SafeStorage::from_keychain(&keychain).unwrap();
+        let sealed = made.seal("session", "x").unwrap();
+        keychain.refuse_writes.store(true, Ordering::SeqCst);
+        let read = SafeStorage::existing_in(&keychain).unwrap().unwrap();
+        assert_eq!(read.open("session", &sealed).unwrap(), "x");
+        let broken = MemorySecrets::default();
+        broken.set(KEY_ITEM, "short").unwrap();
+        assert!(SafeStorage::existing_in(&broken).unwrap_err().contains("not a 256-bit key"));
+        broken.unavailable.store(true, Ordering::SeqCst);
+        assert!(SafeStorage::existing_in(&broken).unwrap_err().contains("no keychain"));
+    }
+
     fn session(refresh: &str) -> Value {
         serde_json::json!({"refreshToken": refresh, "account": null, "profile": null, "profileId": "p", "name": "N"})
     }
@@ -217,7 +249,7 @@ mod tests {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     }
 
-    /// The update the mini showed: build A makes the key and seals the login; build B can only read the keychain,
+    /// The update an M1 Mac mini showed: build A makes the key and seals the login; build B can only read the keychain,
     /// yet renews, logs out and logs in again
     #[test]
     fn across_an_update_renewal_logout_and_login_never_write_the_keychain() {
@@ -228,8 +260,8 @@ mod tests {
         let a = Store::open(&path);
         use_in(&a, keychain.clone()).unwrap();
         let raw = raw_file(&path);
-        assert!(raw.get("justindr.v1.session").is_none());
-        assert!(raw["justindr.v1.session_enc"].as_str().unwrap().starts_with("v1:"));
+        assert!(raw.get("kanal.v1.session").is_none());
+        assert!(raw["kanal.v1.session_enc"].as_str().unwrap().starts_with("v1:"));
         assert!(!raw.to_string().contains("plain"));
         let item = keychain.value(KEY_ITEM).unwrap();
         // B
@@ -243,7 +275,7 @@ mod tests {
         use_in(&c, keychain.clone()).unwrap();
         assert_eq!(c.load_value(keys::SESSION), Some(session("renewed")));
         c.remove(keys::SESSION);
-        assert!(raw_file(&path).get("justindr.v1.session_enc").is_none());
+        assert!(raw_file(&path).get("kanal.v1.session_enc").is_none());
         c.save(keys::SESSION, &session("again"));
         let d = Store::open(&path);
         use_in(&d, keychain.clone()).unwrap();
@@ -266,7 +298,7 @@ mod tests {
         let s = Store::open(&path);
         assert!(use_in(&s, keychain).is_err());
         assert_eq!(s.load_value(keys::SESSION), Some(session("r")));
-        assert_eq!(raw_file(&path)["justindr.v1.session"]["refreshToken"], "r");
+        assert_eq!(raw_file(&path)["kanal.v1.session"]["refreshToken"], "r");
     }
 
     #[test]

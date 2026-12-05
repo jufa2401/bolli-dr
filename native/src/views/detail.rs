@@ -565,7 +565,7 @@ impl View for DetailView {
         if let Some(answer) = self.list_toggle.poll() {
             if let Some(b) = self.list.as_mut() {
                 // (A job that failed outright: back to what the button was)
-                let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: justin_dr_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
+                let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: kanal_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
                 b.done(&toggled);
                 if !toggled.toast.is_empty() {
                     ctx.toast(&toggled.toast);

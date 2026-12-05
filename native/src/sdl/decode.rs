@@ -1,7 +1,7 @@
 //! Artwork decoding for the SDL3 build, in place of the TV's SDL2_image: JPEG by zune-jpeg, PNG by the png crate,
 //! both into RGBA bytes on the image worker threads (`ui/images.rs`). WebP stays with the TV's libwebp (`sdl::WebP`),
 //! which the catalogue asks DR for whenever it loads, so JPEG is the fallback and PNG the menu logo.
-//! Measured on the mini (M-series, release): a 384x216 DR tile in 0.17 ms (zune-jpeg) / 0.35 ms (libwebp) /
+//! Measured on an M1 Mac mini (M-series, release): a 384x216 DR tile in 0.17 ms (zune-jpeg) / 0.35 ms (libwebp) /
 //! 0.84 ms (image-webp, not used); a 1920x1080 hero in 2.4 / 4.2 / 13 ms. docs/sdl3.md has the armv7 estimate.
 
 /// Decoded pixels: width, height, RGBA rows without padding

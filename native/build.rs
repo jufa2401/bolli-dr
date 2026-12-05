@@ -2,7 +2,7 @@
 //! for webOS (`vendor/sdl3`, or `SDL3_DIR`); when it is missing this runs `bun scripts/fetch-sdl3.ts`, which downloads
 //! the pinned release and checks its sha256. On a development host the system's SDL3 (Homebrew's on macOS), so the
 //! SDL3 code builds, tests and previews there. An `sdl2`-only build links nothing. It also hands the git commit to
-//! the app as `JDR_COMMIT` (the Om page names it).
+//! the app as `KANAL_COMMIT` (the Om page names it).
 
 use std::path::PathBuf;
 
@@ -40,10 +40,10 @@ fn main() {
     }
 }
 
-/// `JDR_COMMIT` for `option_env!` (the Om page names the commit the binary was built from, the GPL-3.0 source it
+/// `KANAL_COMMIT` for `option_env!` (the Om page names the commit the binary was built from, the GPL-3.0 source it
 /// corresponds to): the environment's, else `git rev-parse` (12 hex digits, `-dirty` when the tree has changes)
 fn emit_commit() {
-    println!("cargo:rerun-if-env-changed=JDR_COMMIT");
+    println!("cargo:rerun-if-env-changed=KANAL_COMMIT");
     let git = |args: &[&str]| {
         let out = std::process::Command::new("git").args(args).output().ok().filter(|o| o.status.success())?;
         Some(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -54,13 +54,13 @@ fn emit_commit() {
             println!("cargo:rerun-if-changed={p}");
         }
     }
-    let commit = std::env::var("JDR_COMMIT").ok().filter(|c| !c.is_empty()).or_else(|| {
+    let commit = std::env::var("KANAL_COMMIT").ok().filter(|c| !c.is_empty()).or_else(|| {
         let hash = git(&["rev-parse", "--short=12", "HEAD"])?;
         let dirty = git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
         Some(if dirty { format!("{hash}-dirty") } else { hash })
     });
     if let Some(c) = commit {
-        println!("cargo:rustc-env=JDR_COMMIT={c}");
+        println!("cargo:rustc-env=KANAL_COMMIT={c}");
     }
 }
 

@@ -4,8 +4,8 @@
 
 use std::collections::BTreeMap;
 
-use justin_dr_core::api::{account, catalog, playback, schedules, search};
-use justin_dr_core::{hls, subtitles};
+use kanal_core::api::{account, catalog, playback, schedules, search};
+use kanal_core::{hls, subtitles};
 use insta::assert_debug_snapshot;
 use serde_json::Value;
 

@@ -262,7 +262,7 @@ enum Load {
 }
 
 fn run(app_id: String, window_id: String, net: Net, cmds: Receiver<Cmd>, status: Arc<Mutex<Status>>) {
-    let name = format!("com.webos.media.client.justindr.{}", std::process::id());
+    let name = format!("com.webos.media.client.kanal.{}", std::process::id());
     let luna = match Luna::new(Some(&name)) {
         Ok(l) => l,
         Err(e) => {

@@ -3,7 +3,7 @@
 //! as pure functions and data. The UI owns the actual views; this says what each key means where.
 //!
 //! The web app's key codes are LG's (`from_web_code`). The TV app turns SDL scancodes into these keys with its own
-//! table (`misc/sdlkeys.rs` in `justin-dr-tv`); a desktop app maps its toolkit's keys itself.
+//! table (`misc/sdlkeys.rs` in `kanal-tv`); a desktop app maps its toolkit's keys itself.
 
 use crate::misc::keyhelp::{HelpKey, HelpPlace, help_key};
 

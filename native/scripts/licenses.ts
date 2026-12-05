@@ -29,12 +29,12 @@ type H264 = "source" | "cisco" | "none";
 interface AppSpec { dir: string; targets: string[]; root: string; out: string; base: "tv" | "desktop"; features: string[]; h264: H264 }
 const tvTargets = ["armv7-unknown-linux-gnueabi"], deskTargets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
 const apps: Record<"tv" | "tv-dist" | "desktop" | "desktop-dist", AppSpec> = {
-  tv: { dir: root, targets: tvTargets, root: "justin-dr-tv", out: "THIRD-PARTY-NOTICES-tv.txt", base: "tv", features: [], h264: "source" },
+  tv: { dir: root, targets: tvTargets, root: "kanal-tv", out: "THIRD-PARTY-NOTICES-tv.txt", base: "tv", features: [], h264: "source" },
   // bun scripts/package.ts --dist: no H.264 decoder (Cisco's ARM Linux library needs glibc 2.34, webOS 5 has 2.28)
-  "tv-dist": { dir: root, targets: tvTargets, root: "justin-dr-tv", out: "THIRD-PARTY-NOTICES-tv-dist.txt", base: "tv", features: ["--no-default-features", "--features", "sdl3"], h264: "none" },
-  desktop: { dir: join(repo, "desktop"), targets: deskTargets, root: "justin-dr", out: "THIRD-PARTY-NOTICES-desktop.txt", base: "desktop", features: [], h264: "source" },
+  "tv-dist": { dir: root, targets: tvTargets, root: "kanal-tv", out: "THIRD-PARTY-NOTICES-tv-dist.txt", base: "tv", features: ["--no-default-features", "--features", "sdl3"], h264: "none" },
+  desktop: { dir: join(repo, "desktop"), targets: deskTargets, root: "kanal", out: "THIRD-PARTY-NOTICES-desktop.txt", base: "desktop", features: [], h264: "source" },
   // desktop/scripts/remote-build.sh --dist + bundle.sh --dist: Cisco's OpenH264, downloaded by the user at run time
-  "desktop-dist": { dir: join(repo, "desktop"), targets: deskTargets, root: "justin-dr", out: "THIRD-PARTY-NOTICES-desktop-dist.txt", base: "desktop", features: ["--no-default-features", "--features", "h264-cisco"], h264: "cisco" },
+  "desktop-dist": { dir: join(repo, "desktop"), targets: deskTargets, root: "kanal", out: "THIRD-PARTY-NOTICES-desktop-dist.txt", base: "desktop", features: ["--no-default-features", "--features", "h264-cisco"], h264: "cisco" },
 };
 type App = keyof typeof apps;
 

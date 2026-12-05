@@ -1,4 +1,4 @@
-//! The scrub preview's decoder as the desktop app sees it (`justin_dr_core::h264`). A local build has OpenH264
+//! The scrub preview's decoder as the desktop app sees it (`kanal_core::h264`). A local build has OpenH264
 //! compiled in (`h264-source`, the default) and nothing here does anything. A distribution build (`h264-cisco`:
 //! `scripts/remote-build.sh --dist`, `scripts/bundle.sh --dist`) uses Cisco's own OpenH264 library, which Cisco's
 //! licence (https://www.openh264.org/BINARY_LICENSE.txt) lets the app use only when the user downloads it from Cisco
@@ -13,7 +13,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use justin_dr_core::session;
+use kanal_core::session;
 
 /// The store key of the choice: true (on), false (off), absent (not asked yet)
 const KEY: &str = "desktop.h264Cisco";
@@ -30,7 +30,7 @@ pub fn offered() -> bool {
 /// At start, with the app's data directory: loads Cisco's library when the user switched it on before
 pub fn start(data_dir: &std::path::Path) {
     let _ = DIR.set(data_dir.join("openh264"));
-    justin_dr_core::log(justin_dr_core::h264::banner());
+    kanal_core::log(kanal_core::h264::banner());
     if offered() && choice() == Some(true) {
         apply(true);
     }
@@ -60,7 +60,7 @@ pub fn set(on: bool) {
 
 #[cfg(feature = "h264-cisco")]
 fn apply(on: bool) {
-    use justin_dr_core::h264::cisco;
+    use kanal_core::h264::cisco;
     if on {
         let dir = DIR.get().cloned().unwrap_or_else(|| crate::datadir::data_dir().join("openh264"));
         cisco::enable(dir);
@@ -77,7 +77,7 @@ fn apply(_on: bool) {}
 pub fn status_text() -> String {
     #[cfg(feature = "h264-cisco")]
     {
-        use justin_dr_core::h264::cisco::{self, ATTRIBUTION, Status};
+        use kanal_core::h264::cisco::{self, ATTRIBUTION, Status};
         let state = match (choice(), cisco::status()) {
             (None, _) => "Ikke slået til endnu: billeder ved spoling kræver Cisco's OpenH264, som hentes fra Cisco (ca. 0,5 MB), når du slår det til.".to_string(),
             (Some(false), _) => "Slået fra: spolingen viser kun tiden. Slå til for at hente Cisco's OpenH264 og se billeder.".to_string(),
@@ -109,7 +109,7 @@ pub fn about_line() -> Option<String> {
     {
         Some(format!(
             "{} Billederne ved spoling afkodes med Cisco's OpenH264-bibliotek, som appen henter fra Cisco, når du slår det til under Indstillinger; Cisco's licens til det står i THIRD-PARTY-NOTICES.txt.",
-            justin_dr_core::h264::cisco::ATTRIBUTION
+            kanal_core::h264::cisco::ATTRIBUTION
         ))
     }
     #[cfg(not(feature = "h264-cisco"))]

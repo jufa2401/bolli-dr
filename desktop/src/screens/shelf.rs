@@ -6,9 +6,9 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season};
-use justin_dr_core::jobs::{Jobs, Pending};
-use justin_dr_core::series::{self, SeasonPick};
+use kanal_core::api::catalog::{self, Item, Page, RowKind, Season};
+use kanal_core::jobs::{Jobs, Pending};
+use kanal_core::series::{self, SeasonPick};
 
 use crate::nav::Key;
 use crate::theme;
@@ -278,7 +278,7 @@ impl Shelf {
 mod tests {
     use super::{Shelf, ShelfKey, Zone, move_zone};
     use crate::nav::Key;
-    use justin_dr_core::api::catalog::{Item, Page, Season};
+    use kanal_core::api::catalog::{Item, Page, Season};
 
     fn ep(id: &str, n: u32) -> Item {
         Item { id: id.into(), kind: "episode".into(), episode_number: n, ..Default::default() }

@@ -753,8 +753,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "justin-dr-core"
-version = "0.7.0"
+name = "kanal-core"
+version = "0.8.0"
 dependencies = [
  "aes 0.8.4",
  "aes-gcm",
@@ -777,11 +777,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "justin-dr-tv"
-version = "0.10.4"
+name = "kanal-tv"
+version = "0.11.0"
 dependencies = [
  "fontdue",
- "justin-dr-core",
+ "kanal-core",
  "libloading",
  "png",
  "serde_json",

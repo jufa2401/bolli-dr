@@ -13,13 +13,13 @@ pub mod search;
 pub mod settings;
 pub mod shelf;
 
-use justin_dr_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
-use justin_dr_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
-use justin_dr_core::jobs::{Jobs, Pending};
-use justin_dr_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
-use justin_dr_core::live::state::LiveState;
-use justin_dr_core::marking::Mark;
-use justin_dr_core::panel::{HoldAction, OpenWith, PanelContent, hold_content_with, tile_open};
+use kanal_core::api::catalog::{self, Item, Row, RowKind, Source, UserList};
+use kanal_core::api::schedules::{self, Channel, GuideCache, Programme, Schedules};
+use kanal_core::jobs::{Jobs, Pending};
+use kanal_core::live::actions::{Pick, ProgrammeAction, more_about, pick_programme};
+use kanal_core::live::state::LiveState;
+use kanal_core::marking::Mark;
+use kanal_core::panel::{HoldAction, OpenWith, PanelContent, hold_content_with, tile_open};
 use gpui_kit::AnyElement;
 
 use crate::media::{NowPlaying, Remote};
@@ -68,12 +68,12 @@ pub struct Video {
 impl Video {
     /// Plays `url` from `start` seconds (anew even when it is the same address)
     pub fn play(&mut self, url: &str, start: f64) -> Result<(), String> {
-        // JDR_NO_VIDEO=1: no stream is ever started (screenshots and checks that must not decode video)
-        if std::env::var_os("JDR_NO_VIDEO").is_some() {
-            return Err("video is off (JDR_NO_VIDEO)".into());
+        // KANAL_NO_VIDEO=1: no stream is ever started (screenshots and checks that must not decode video)
+        if std::env::var_os("KANAL_NO_VIDEO").is_some() {
+            return Err("video is off (KANAL_NO_VIDEO)".into());
         }
         let p = self.player.as_mut().ok_or("ingen videoafspiller")?;
-        eprintln!("justin-dr: load {url} at {start:.0}s");
+        eprintln!("kanal: load {url} at {start:.0}s");
         p.load_at(url, start)?;
         self.url = Some(url.to_string());
         Ok(())
@@ -156,14 +156,14 @@ impl Live {
         let mut changed = false;
         match self.channels_job.poll() {
             Some(Ok(channels)) => {
-                eprintln!("justin-dr: {} live channels", channels.len());
+                eprintln!("kanal: {} live channels", channels.len());
                 self.state.set_channels(channels);
                 self.loaded = true;
                 self.error = None;
                 changed = true;
             }
             Some(Err(e)) => {
-                eprintln!("justin-dr: channels: {e}");
+                eprintln!("kanal: channels: {e}");
                 self.error = Some("Kunne ikke hente kanalerne.".into());
                 changed = true;
             }
@@ -178,7 +178,7 @@ impl Live {
                 self.state.apply_schedules(s, now_ms);
                 changed = true;
             }
-            Some(Err(e)) => eprintln!("justin-dr: schedules: {e}"),
+            Some(Err(e)) => eprintln!("kanal: schedules: {e}"),
             None => {}
         }
         if self.loaded && !self.schedules_job.waiting() && self.state.needs_schedule_refresh(now_ms)
@@ -355,7 +355,7 @@ impl RowState {
                 true
             }
             Some(Err(e)) => {
-                eprintln!("justin-dr: row {}: {e}", self.row.title);
+                eprintln!("kanal: row {}: {e}", self.row.title);
                 self.failed = true;
                 true
             }
@@ -397,7 +397,7 @@ pub fn tile_panel(item: &Item, list: Option<UserList>, open: OpenWith) -> Option
 }
 
 pub fn tile_panel_with(item: &Item, list: Option<UserList>, open: OpenWith, extra: Vec<(String, HoldAction)>) -> Option<Action> {
-    tile_panel_content_with(item, list, open, justin_dr_core::session::settings().ok_plays(), extra).map(Action::Panel)
+    tile_panel_content_with(item, list, open, kanal_core::session::settings().ok_plays(), extra).map(Action::Panel)
 }
 
 /// OK on a programme of channel `index` (the shelf, the guide): a coming one says when it airs, the others play
@@ -428,7 +428,7 @@ pub fn programme_action(a: ProgrammeAction) -> Action {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use justin_dr_core::live::actions::{ProgrammeItem, StartOver};
+    use kanal_core::live::actions::{ProgrammeItem, StartOver};
 
     fn item(kind: &str, path: &str) -> Item {
         Item { id: "7".into(), kind: kind.into(), path: path.into(), title: "Testprogram".into(), ..Default::default() }

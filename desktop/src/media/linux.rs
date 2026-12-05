@@ -1,10 +1,10 @@
-//! Linux: MPRIS (`org.mpris.MediaPlayer2.justin_dr` on the session bus) through `souvlaki` (zbus, no libdbus), so
+//! Linux: MPRIS (`org.mpris.MediaPlayer2.kanal` on the session bus) through `souvlaki` (zbus, no libdbus), so
 //! GNOME's and KDE's media controls, the keyboard's media keys and `playerctl` reach the app, and the desktop's
 //! media panel shows the title, the programme, DR's picture and the position.
 //!
-//! Checked on GNOME 51 (justin-aorus): the name registers, Metadata/PlaybackStatus follow the player, and Seek, Pause
-//! and Play from `busctl --user call org.mpris.MediaPlayer2.justin_dr /org/mpris/MediaPlayer2
-//! org.mpris.MediaPlayer2.Player Seek x 30000000` arrive as remote commands (`playerctl -p justin_dr …` the same).
+//! Checked on GNOME 51 (a Linux PC): the name registers, Metadata/PlaybackStatus follow the player, and Seek, Pause
+//! and Play from `busctl --user call org.mpris.MediaPlayer2.kanal /org/mpris/MediaPlayer2
+//! org.mpris.MediaPlayer2.Player Seek x 30000000` arrive as remote commands (`playerctl -p kanal …` the same).
 
 use std::time::Duration;
 
@@ -13,7 +13,7 @@ use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, M
 use super::{NowPlaying, Remote, SKIP_S};
 
 /// The well-known name's last part
-const DBUS_NAME: &str = "justin_dr";
+const DBUS_NAME: &str = "kanal";
 
 /// What an MPRIS call asks for in the app's terms (None: nothing the app does: Raise, Quit, volume, open URI)
 pub fn remote_for(ev: &MediaControlEvent) -> Option<Remote> {
@@ -39,24 +39,24 @@ pub struct LinuxMedia {
 impl LinuxMedia {
     /// None when there is no session bus (logged)
     pub fn new() -> Option<LinuxMedia> {
-        let config = PlatformConfig { display_name: "Justin's DR", dbus_name: DBUS_NAME, hwnd: None };
+        let config = PlatformConfig { display_name: "Kanal", dbus_name: DBUS_NAME, hwnd: None };
         let mut controls = match MediaControls::new(config) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("justin-dr: no MPRIS media controls ({e:?})");
+                eprintln!("kanal: no MPRIS media controls ({e:?})");
                 return None;
             }
         };
         // Runs on souvlaki's D-Bus thread: queue it and wake the app's tick
         let attached = controls.attach(|ev| match remote_for(&ev) {
             Some(r) => {
-                eprintln!("justin-dr: remote command {r:?} (MPRIS)");
+                eprintln!("kanal: remote command {r:?} (MPRIS)");
                 super::push(r);
             }
-            None => eprintln!("justin-dr: MPRIS {ev:?} ignored"),
+            None => eprintln!("kanal: MPRIS {ev:?} ignored"),
         });
         if let Err(e) = attached {
-            eprintln!("justin-dr: no MPRIS media controls ({e:?})");
+            eprintln!("kanal: no MPRIS media controls ({e:?})");
             return None;
         }
         Some(LinuxMedia { controls })
@@ -74,7 +74,7 @@ impl LinuxMedia {
         let progress = (!np.live).then(|| MediaPosition(Duration::from_secs_f64(np.elapsed.max(0.0))));
         let playback = if np.playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } };
         if let Err(e) = self.controls.set_metadata(metadata).and_then(|_| self.controls.set_playback(playback)) {
-            eprintln!("justin-dr: MPRIS update failed ({e:?})");
+            eprintln!("kanal: MPRIS update failed ({e:?})");
         }
     }
 
