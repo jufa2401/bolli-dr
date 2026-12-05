@@ -23,13 +23,11 @@ use std::io::{self, Cursor};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use aes::Aes128;
 use tiny_http::{Header, Method, Request, Response, Server, StatusCode};
 use m3u8_rs::{AlternativeMediaType, KeyMethod, Playlist};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
 
-use crate::hls::{self, resolve};
+use crate::hls::{self, parse_iv, resolve, sequence_iv};
 
 /// Decrypted bytes kept for repeat requests (a segment is at most ~11 MB)
 const CACHE_BYTES: usize = 20 * 1024 * 1024;
@@ -93,25 +91,6 @@ enum Iv {
     Explicit([u8; 16]),
 }
 
-fn sequence_iv(seq: u64) -> [u8; 16] {
-    let mut iv = [0u8; 16];
-    iv[8..].copy_from_slice(&seq.to_be_bytes());
-    iv
-}
-
-/// An IV attribute: `0x` and up to 32 hex digits (a short one is a number: zeros in front)
-fn parse_iv(text: &str) -> Option<[u8; 16]> {
-    let digits = text.trim().trim_start_matches("0x").trim_start_matches("0X");
-    if digits.is_empty() || digits.len() > 32 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let padded = format!("{digits:0>32}");
-    let mut iv = [0u8; 16];
-    for (i, b) in iv.iter_mut().enumerate() {
-        *b = u8::from_str_radix(&padded[i * 2..i * 2 + 2], 16).ok()?;
-    }
-    Some(iv)
-}
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
@@ -237,18 +216,8 @@ pub fn rewrite_media(text: &str, base: &str, port: u16) -> Result<String, String
 
 // ---- Decrypting
 
-/// AES-128-CBC with PKCS7 padding, in place: the plain bytes
-pub fn decrypt(key: &[u8; 16], iv: &[u8; 16], mut data: Vec<u8>) -> Result<Vec<u8>, String> {
-    if data.is_empty() || data.len() % 16 != 0 {
-        return Err(format!("encrypted length {} is not a multiple of 16", data.len()));
-    }
-    let plain = cbc::Decryptor::<Aes128>::new(key.into(), iv.into())
-        .decrypt_padded_mut::<Pkcs7>(&mut data)
-        .map_err(|_| "bad padding (wrong key or IV)".to_string())?
-        .len();
-    data.truncate(plain);
-    Ok(data)
-}
+/// AES-128-CBC with PKCS7 padding (shared with the scrub previews, `aes128.rs`)
+pub use crate::aes128::decrypt;
 
 // ---- Range requests
 
@@ -585,7 +554,8 @@ mod props;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cbc::cipher::BlockEncryptMut;
+    use aes::Aes128;
+    use cbc::cipher::{BlockEncryptMut, KeyIvInit, block_padding::Pkcs7};
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::{TcpListener, TcpStream};
 

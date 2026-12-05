@@ -37,4 +37,28 @@ impl Net {
         let res = self.agent.get(url).call().map_err(|e| format!("{url}: {e}"))?;
         Ok(res.into_body().into_reader())
     }
+
+    /// A small binary reply (an I-frame, an init section, a key), optionally a byte range (first..=last) of it;
+    /// at most `limit` bytes. A server that ignores the range sends the whole file: the piece is cut out.
+    pub fn bytes(&self, url: &str, range: Option<(u64, u64)>, limit: u64) -> Result<Vec<u8>, String> {
+        let mut req = self.agent.get(url).header("Accept-Encoding", "identity");
+        if let Some((first, last)) = range {
+            req = req.header("Range", &format!("bytes={first}-{last}"));
+        }
+        let res = req.call().map_err(|e| format!("{url}: {e}"))?;
+        let whole = range.is_some() && res.status().as_u16() == 200;
+        // (A whole file is read only up to the piece's end, and never past the limit)
+        let cap = if whole { range.map_or(limit, |(_, last)| last.saturating_add(1).min(limit)) } else { limit };
+        let mut body = Vec::new();
+        res.into_body().into_reader().take(cap).read_to_end(&mut body).map_err(|e| format!("{url}: {e}"))?;
+        match range {
+            Some((first, last)) if whole => usize::try_from(first)
+                .ok()
+                .zip(usize::try_from(last).ok())
+                .filter(|&(f, l)| f <= l && l < body.len())
+                .map(|(f, l)| body[f..=l].to_vec())
+                .ok_or_else(|| format!("{url}: range {first}-{last} not served")),
+            _ => Ok(body),
+        }
+    }
 }

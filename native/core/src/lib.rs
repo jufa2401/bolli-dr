@@ -6,11 +6,15 @@
 //! Nothing in here loads SDL, talks to Luna or the TV's media server. What the host provides: a data directory
 //! (`session::init`), a log sink (`set_log_hook`) and, optionally, a wake-up for its main loop (`jobs::set_wake_hook`).
 
+#[cfg(any(feature = "hlsproxy", feature = "thumbs"))]
+pub mod aes128;
 pub mod api;
 pub mod danish_time;
+pub mod fmp4;
 pub mod hls;
 #[cfg(feature = "hlsproxy")]
 pub mod hlsproxy;
+pub mod iframes;
 pub mod jobs;
 pub mod lifecycle;
 pub mod live;
@@ -24,11 +28,14 @@ pub mod panel;
 pub mod playstate;
 pub mod prefetch;
 pub mod qr;
+pub mod scrub;
 pub mod series;
 pub mod session;
 pub mod settings;
 pub mod starttiming;
 pub mod subtitles;
+#[cfg(feature = "thumbs")]
+pub mod thumbs;
 pub mod vod;
 pub mod vodhold;
 

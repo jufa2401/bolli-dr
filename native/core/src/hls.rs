@@ -38,6 +38,27 @@ pub fn resolve(url: &str, base: &str) -> String {
     Url::parse(base).and_then(|b| b.join(url)).map_or_else(|_| url.to_string(), String::from)
 }
 
+/// The IV of an AES-128 segment without an IV attribute: its media sequence number, 16 bytes big-endian
+pub fn sequence_iv(seq: u64) -> [u8; 16] {
+    let mut iv = [0u8; 16];
+    iv[8..].copy_from_slice(&seq.to_be_bytes());
+    iv
+}
+
+/// An IV attribute: `0x` and up to 32 hex digits (a short one is a number: zeros in front)
+pub fn parse_iv(text: &str) -> Option<[u8; 16]> {
+    let digits = text.trim().trim_start_matches("0x").trim_start_matches("0X");
+    if digits.is_empty() || digits.len() > 32 || !digits.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let padded = format!("{digits:0>32}");
+    let mut iv = [0u8; 16];
+    for (i, b) in iv.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&padded[i * 2..i * 2 + 2], 16).ok()?;
+    }
+    Some(iv)
+}
+
 /// The variants of a master playlist (I-frame playlists left out), their urls against `base`
 pub fn parse_master(text: &str, base: &str) -> Vec<Variant> {
     let Ok(Playlist::MasterPlaylist(master)) = parse(text) else { return Vec::new() };
