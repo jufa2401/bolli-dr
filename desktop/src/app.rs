@@ -972,6 +972,9 @@ impl Render for JustinDrApp {
         crate::ui::free_released(window, cx);
         let full = self.top().is_some_and(|s| s.full_screen());
         let rect = self.top().and_then(|s| s.video_rect(vw, vh));
+        if let Some(p) = self.video.player.as_mut() {
+            p.set_window_size(vw, vh);
+        }
         if let (Some(p), Some(r)) = (self.video.player.as_mut(), rect)
             && self.video.url.is_some()
         {

@@ -134,6 +134,9 @@ pub trait Player {
     /// Errors and state changes since the last call
     fn poll_events(&mut self) -> Vec<PlayerEvent>;
     fn set_video_rect(&mut self, rect: VideoRect);
+    /// The window's content size in logical pixels, every render (GStreamer: the black holder under the whole window;
+    /// AVPlayer's view follows the window itself)
+    fn set_window_size(&mut self, _w: f32, _h: f32) {}
     fn stats(&self) -> Stats;
     fn stop(&mut self);
     /// Picture in picture on or off; it starts as soon as the OS allows (a `PipEvent` says how it went)

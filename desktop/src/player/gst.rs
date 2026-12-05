@@ -3,8 +3,9 @@
 //!
 //! waylandsink embeds by creating a subsurface of the surface it is given, and Wayland stacks a new subsurface
 //! above its parent, which would cover GPUI's OSD. So the app makes its own "holder" subsurface (a black buffer
-//! the size of the video area) placed below GPUI's surface and gives *that* to waylandsink: the whole video
-//! subtree then composites under the UI, and GPUI's transparent pixels show it. Frames go decoder -> compositor
+//! the size of the window, as macOS's black view) placed below GPUI's surface and gives *that* to waylandsink,
+//! with the video area as the sink's render rectangle: the whole video subtree then composites under the UI,
+//! GPUI's transparent pixels show it, and what GPUI leaves unpainted elsewhere is black, not the desktop. Frames go decoder -> compositor
 //! (dmabuf or shm) with no copy through the app.
 //!
 //! Run on justin-aorus (CachyOS, GNOME 51 Wayland, NVIDIA 580, GStreamer 1.28.9): DR1 1080p50 and AES-128 on demand
@@ -90,10 +91,10 @@ impl Holder {
         Ok(h)
     }
 
-    /// Position and size: a black buffer the size of the video area (the letterbox colour, and it maps the tree)
-    fn place(&mut self, r: VideoRect) -> Result<(), String> {
-        let (w, h) = (r.w.round().max(1.0) as i32, r.h.round().max(1.0) as i32);
-        self.sub.set_position(r.x.round() as i32, r.y.round() as i32);
+    /// A black buffer the size of the window (the letterbox colour, and it maps the tree), at the window's top left
+    fn resize(&mut self, win: VideoRect) -> Result<(), String> {
+        let (w, h) = (win.w.round().max(1.0) as i32, win.h.round().max(1.0) as i32);
+        self.sub.set_position(0, 0);
         if (w, h) != self.size {
             let bytes = w * h * 4;
             // A fresh memfd reads as zeros: XRGB 0 is black, so no mapping is needed
@@ -152,7 +153,7 @@ pub struct GstPlayer {
     state: PlayState,
     error: Option<String>,
     rect: Option<VideoRect>,
-    /// The window's size when the player was made: the sink's render rectangle until the screen gives one
+    /// The whole window (the holder's size): also the sink's render rectangle until the screen gives one
     /// (waylandsink fails its first frame with "Window has no size set" without a rectangle, and a title can load
     /// before the next render passes its video rect)
     window_rect: VideoRect,
@@ -173,9 +174,10 @@ impl GstPlayer {
         let dh = HasDisplayHandle::display_handle(window).map_err(|e| e.to_string())?;
         let RawDisplayHandle::Wayland(d) = dh.as_raw() else { return Err("not a Wayland display".into()) };
         let display = d.display.as_ptr();
-        let holder = Holder::new(display, w.surface.as_ptr())?;
+        let mut holder = Holder::new(display, w.surface.as_ptr())?;
         let vs = window.viewport_size();
         let window_rect = VideoRect { x: 0.0, y: 0.0, w: f32::from(vs.width).max(1.0), h: f32::from(vs.height).max(1.0) };
+        holder.resize(window_rect)?;
         Ok(GstPlayer { display, holder, pipeline: None, sink: None, tracker: StateTracker::default(), state: PlayState::Loading, error: None, rect: None, window_rect })
     }
 
@@ -192,7 +194,7 @@ impl GstPlayer {
         // SAFETY: the holder outlives the pipeline (stop() runs before the holder drops)
         unsafe { overlay.set_window_handle(self.holder.ptr()) };
         let r = self.rect.unwrap_or(self.window_rect);
-        let _ = overlay.set_render_rectangle(0, 0, r.w.round() as i32, r.h.round() as i32);
+        let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
         playbin.set_property("video-sink", &sink);
         if let Ok(a) = std::env::var("JDR_AUDIO_SINK") {
             // e.g. "fakesink sync=true" for a headless test without an audio server
@@ -299,14 +301,23 @@ impl Player for GstPlayer {
             return;
         }
         self.rect = Some(r);
-        if let Err(e) = self.holder.place(r) {
-            eprintln!("justin-dr: video holder: {e}");
-        }
         if let Some(sink) = &self.sink
             && let Some(overlay) = sink.dynamic_cast_ref::<gstreamer_video::VideoOverlay>()
         {
-            let _ = overlay.set_render_rectangle(0, 0, r.w.round() as i32, r.h.round() as i32);
+            // In the holder's (= the window's) coordinates
+            let _ = overlay.set_render_rectangle(r.x.round() as i32, r.y.round() as i32, r.w.round() as i32, r.h.round() as i32);
             overlay.expose();
+        }
+    }
+
+    fn set_window_size(&mut self, w: f32, h: f32) {
+        let win = VideoRect { x: 0.0, y: 0.0, w: w.max(1.0), h: h.max(1.0) };
+        if win == self.window_rect {
+            return;
+        }
+        self.window_rect = win;
+        if let Err(e) = self.holder.resize(win) {
+            eprintln!("justin-dr: video holder: {e}");
         }
     }
 
