@@ -546,7 +546,19 @@ fn shape(r: i32, alpha: impl Fn(f32) -> f32) -> Vec<u8> {
     px
 }
 
+/// Whether `len` bytes hold a w x h RGBA picture: SDL reads w*h*4 bytes from the pointer, pitch w*4
+fn rgba_fits(w: i32, h: i32, len: usize) -> bool {
+    w > 0 && h > 0 && w <= i32::MAX / 4 && (w as usize).checked_mul(h as usize).and_then(|n| n.checked_mul(4)).is_some_and(|n| len >= n)
+}
+
+/// A texture of w x h RGBA pixels (both SDL backends); a null one when `rgba_px` is too short for that size, so SDL
+/// never reads past the slice
 fn make_tex(sdl: &Sdl, ren: *mut c_void, w: i32, h: i32, rgba_px: &[u8]) -> Tex {
+    if !rgba_fits(w, h, rgba_px.len()) {
+        crate::log(&format!("texture: {} bytes for {w}x{h} RGBA", rgba_px.len()));
+        return Tex { ptr: std::ptr::null_mut(), w, h };
+    }
+    // SAFETY: the slice holds w*h*4 bytes (checked above), what SDL_UpdateTexture reads at pitch w*4
     unsafe {
         let t = (sdl.create_texture)(ren, sdl::PIXELFORMAT_RGBA32, sdl::TEXTUREACCESS_STATIC, w, h);
         if !t.is_null() {
@@ -576,5 +588,15 @@ mod tests {
         assert_eq!(d[((8 * 16 + 8) * 4 + 3) as usize], 255);
         assert_eq!(d[3], 0);
         assert!(white(0.6).a == 153 && black(1.0).a == 255 && faded(white(1.0), 0.5).a == 128);
+    }
+
+    #[test]
+    fn a_short_rgba_slice_makes_no_texture() {
+        assert!(rgba_fits(640, 360, 640 * 360 * 4));
+        assert!(rgba_fits(2, 2, 17), "longer is fine");
+        assert!(!rgba_fits(640, 360, 640 * 360 * 4 - 1));
+        assert!(!rgba_fits(0, 10, 100) && !rgba_fits(10, -1, 100));
+        assert!(!rgba_fits(i32::MAX, i32::MAX, usize::MAX), "no overflow");
+        assert!(!rgba_fits(i32::MAX / 2, 1, usize::MAX), "pitch w*4 must fit an int");
     }
 }
