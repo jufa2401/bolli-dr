@@ -1,7 +1,9 @@
 # justin-dr-core
 
-The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL2, in `native/`) and the desktop
-app. Everything that is not a screen toolkit, a TV service (Luna) or the TV's media server: DR's API, the models
+The platform-independent core of Justin's DR, shared by the webOS TV app (`justin-dr-tv`, SDL2, in `native/`) and the
+desktop app (`justin-dr`, GPUI, in `desktop/`). Justin's DR is a Rust rewrite of [Bolli DR](https://github.com/aktiwers/bolli-dr)
+by aktiwers, whose TypeScript source (`src/` at the repository root) this core is a port of; see the [root README](../../README.md)
+and [ACKNOWLEDGEMENTS.md](../../ACKNOWLEDGEMENTS.md). GPL-3.0-only. Everything that is not a screen toolkit, a TV service (Luna) or the TV's media server: DR's API, the models
 behind the screens, the HLS proxy, the JSON store, the clock in Danish time. Lib name `justin_dr_core`, edition 2024, no
 SDL / libloading / Luna. HTTPS is rustls (no OpenSSL). Tested on macOS (`cargo test -p justin-dr-core`); only std and
 portable crates, so Linux x86_64 / aarch64 (Wayland desktop) build the same.
@@ -86,5 +88,5 @@ ms via `danish_time::now_ms()` where the epoch is meant). Drive them from the UI
 
 ## Tests
 
-`cargo test -p justin-dr-core` (396 tests, 2 ignored: live-network checks). Feature `test-util` exposes
+`cargo test -p justin-dr-core` (512 tests, 2 ignored: live-network checks). Feature `test-util` exposes
 `api::schedules::tests` (sample channels, a fake `Fetch`) and `api::store::testutil::tempdir` to a host crate's tests.

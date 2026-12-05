@@ -3,6 +3,9 @@ name = "justin-dr"
 version = "0.7.0"
 edition = "2024"
 publish = false
+license = "GPL-3.0-only"
+authors = ["Justin Fabricius"]
+repository = "https://github.com/jufa2401/bolli-dr"
 description = "Justin's DR desktop app (GPUI) for macOS and Wayland Linux"
 
 [[bin]]
@@ -19,7 +22,8 @@ path = "src/main.rs"
 [package.metadata.packager]
 product-name = "Justin's DR"
 identifier = "org.justin.dr.desktop"
-description = "DR's TV and streaming (DRTV) on the desktop"
+description = "Unofficial DR (DRTV) player for the desktop: live channels, programmes, guide and your own DR account"
+copyright = "Copyright (C) 2026 Justin Fabricius. GPL-3.0-only. Based on Bolli DR by aktiwers."
 category = "Video"
 out-dir = "dist"
 icons = ["icons/AppIcon.icns", "icons/*x*.png"]
