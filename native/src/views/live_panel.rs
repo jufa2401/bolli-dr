@@ -8,7 +8,7 @@ use crate::live::actions::ProgrammeAction;
 use crate::ui::gfx::{Font, black, font, rect, rgba, white};
 use crate::ui::theme::*;
 use crate::ui::view::{Ctx, Key};
-use crate::ui::widgets::{BUTTON_GAP, BUTTON_H, draw_button};
+use crate::ui::widgets::{BUTTON_GAP, BUTTON_H, button_width, draw_button};
 
 const BOX_X: i32 = 390;
 const BOX_Y: i32 = 156;
@@ -30,6 +30,31 @@ const F_TITLE: Font = font(51, true);
 const F_BODY: Font = font(30, false);
 const F_HINT: Font = font(22, true);
 const GROUND: crate::sdl::Color = rgba(0x1c, 0x1c, 0x1e, 255);
+
+/// Where the buttons go: a row and an x from the left of the content, and how many rows there are
+#[derive(Debug, PartialEq)]
+struct Flow {
+    places: Vec<(usize, i32)>,
+    rows: usize,
+}
+
+/// Buttons of `widths` side by side in `inner`, a new row when the next does not fit; the hint (`hint_w` wide, at the
+/// right end of the last row) gets a row of its own when the last row has no room for it
+fn flow_buttons(widths: &[i32], inner: i32, gap: i32, hint_w: i32) -> Flow {
+    let (mut row, mut x) = (0, 0);
+    let mut places = Vec::new();
+    for &w in widths {
+        if x > 0 && x + w > inner {
+            row += 1;
+            x = 0;
+        }
+        places.push((row, x));
+        x += w + gap;
+    }
+    let used = if widths.is_empty() { 0 } else { x - gap };
+    let rows = row + 1 + usize::from(used + gap + hint_w > inner);
+    Flow { places, rows }
+}
 
 /// What a key did to the panel
 #[derive(Debug, PartialEq)]
@@ -105,6 +130,11 @@ impl<A: Clone> InfoPanel<A> {
         let inner = BOX_W - 2 * PAD_X;
         let (title_lines, text_lines) =
             self.lines.get_or_insert_with(|| (ctx.gfx.wrap(F_TITLE, &c.title, inner, 2), ctx.gfx.wrap(F_BODY, &c.text, inner, TEXT_LINES)));
+        // The buttons run on to a second row when they do not fit (the programme page's panel has up to five)
+        let widths: Vec<i32> = c.buttons.iter().map(|b| button_width(ctx.gfx, &b.0)).collect();
+        let hint = "Tilbage: luk";
+        let hw = ctx.gfx.measure(F_HINT, hint);
+        let flow = flow_buttons(&widths, inner, BUTTON_GAP, hw);
         let h = PAD_TOP
             + HEAD_H
             + TITLE_GAP
@@ -112,7 +142,7 @@ impl<A: Clone> InfoPanel<A> {
             + TEXT_GAP
             + text_lines.len() as i32 * TEXT_LINE
             + BUTTONS_GAP
-            + BUTTONS_H
+            + flow.rows as i32 * BUTTONS_H
             + PAD_BOTTOM;
         ctx.gfx.fill(rect(0, 0, W, H), black(0.74));
         ctx.gfx.round_fill(rect(BOX_X, BOX_Y, BOX_W, h), 30, GROUND);
@@ -140,12 +170,10 @@ impl<A: Clone> InfoPanel<A> {
             y += TEXT_LINE;
         }
         y += BUTTONS_GAP;
-        let hint = "Tilbage: luk";
-        let hw = ctx.gfx.measure(F_HINT, hint);
-        ctx.gfx.text_in(F_HINT, hint, x + inner - hw, y, BUTTONS_H, white(0.5));
-        let mut bx = x;
+        ctx.gfx.text_in(F_HINT, hint, x + inner - hw, y + (flow.rows as i32 - 1) * BUTTONS_H, BUTTONS_H, white(0.5));
         for (i, b) in c.buttons.iter().enumerate() {
-            bx += draw_button(ctx.gfx, bx, y + (BUTTONS_H - BUTTON_H) / 2, &b.0, i == self.index) + BUTTON_GAP;
+            let (row, bx) = flow.places[i];
+            draw_button(ctx.gfx, x + bx, y + row as i32 * BUTTONS_H + (BUTTONS_H - BUTTON_H) / 2, &b.0, i == self.index);
         }
     }
 }
@@ -163,6 +191,22 @@ mod tests {
             text: "Tekst".into(),
             buttons: buttons.iter().map(|(l, i)| Button { label: l.to_string(), action: ProgrammeAction::WatchLive(*i) }).collect(),
         }
+    }
+
+    #[test]
+    fn buttons_wrap_to_a_new_row_and_the_hint_needs_room() {
+        // Three fit in one row, with the hint on the right
+        let f = flow_buttons(&[200, 300, 200], 996, 21, 150);
+        assert_eq!((f.rows, f.places.as_slice()), (1, [(0, 0), (0, 221), (0, 542)].as_slice()));
+        // The programme page's five: a new row where the next one does not fit
+        let f = flow_buttons(&[190, 370, 330, 400, 330], 996, 21, 150);
+        assert_eq!(f.places, [(0, 0), (0, 211), (0, 602), (1, 0), (1, 421)]);
+        assert_eq!(f.rows, 2);
+        // A last row too full for the hint: the hint gets a row
+        assert_eq!(flow_buttons(&[900], 996, 21, 150).rows, 2);
+        // One wider than the row stays on its own row
+        assert_eq!(flow_buttons(&[1200, 100], 996, 21, 150).places, [(0, 0), (1, 0)]);
+        assert_eq!(flow_buttons(&[], 996, 21, 150).rows, 1);
     }
 
     #[test]

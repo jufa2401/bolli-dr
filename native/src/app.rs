@@ -635,6 +635,14 @@ impl App {
             HoldAction::RemoveFrom(list, item) => {
                 self.hold_actions.remove_now(ctx!(env, &self.live), &item, list);
             }
+            HoldAction::Mark(item, mark) => {
+                self.hold_actions.mark(ctx!(env, &self.live), std::slice::from_ref(&item), mark, Some(&item.title));
+                self.each_view(env, |v, ctx| v.watched_changed(ctx));
+            }
+            HoldAction::MarkSeason(items, mark) => {
+                self.hold_actions.mark(ctx!(env, &self.live), &items, mark, None);
+                self.each_view(env, |v, ctx| v.watched_changed(ctx));
+            }
         }
     }
 

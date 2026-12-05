@@ -4,6 +4,7 @@
 use super::gfx::{Gfx, black, rect, scaled, white};
 use super::theme::*;
 use super::view::Ctx;
+use crate::mylist::Icon;
 use crate::sdl::{Color, Rect};
 
 pub const BUTTON_H: i32 = 72;
@@ -15,15 +16,56 @@ pub fn button_width(gfx: &mut Gfx, label: &str) -> i32 {
     gfx.measure(F_BUTTON, label) + BUTTON_PAD
 }
 
+/// The icon of a button (a shape drawn next to the label): the size of the check mark's box, and the gap to the text
+pub const ICON: i32 = 21;
+const ICON_GAP: i32 = 18;
+
+/// A button's icon: where it is drawn in a 21 x 21 box at x, y
+pub fn draw_icon(gfx: &mut Gfx, icon: Icon, x: i32, y: i32, c: Color) {
+    match icon {
+        Icon::Check => draw_check(gfx, x, y, c),
+        Icon::Plus => {
+            // Two bars crossing in the middle of the box, as thick as the check's strokes
+            gfx.round_fill(rect(x, y + ICON / 2 - 2, ICON, 5), 2, c);
+            gfx.round_fill(rect(x + ICON / 2 - 2, y, 5, ICON), 2, c);
+        }
+    }
+}
+
+/// Where an icon button's icon and text start, from the button's left edge: the icon and the text of the widest label
+/// are centred as one block, the text left-aligned to it, so a shorter label does not move the icon
+fn icon_block(button_w: i32, widest_text_w: i32) -> (i32, i32) {
+    let block = ICON + ICON_GAP + widest_text_w;
+    let start = (button_w - block) / 2;
+    (start, start + ICON + ICON_GAP)
+}
+
 /// One button with its top-left at x, y: dim; the focused one white, black text and a little bigger.
 /// Returns its width.
 pub fn draw_button(gfx: &mut Gfx, x: i32, y: i32, label: &str, focused: bool) -> i32 {
-    let w = button_width(gfx, label);
+    draw_icon_button(gfx, x, y, label, None, focused)
+}
+
+/// `draw_button` with an icon before the text (`icon`: the icon and the widest label the button ever has, which fixes
+/// its width, so the button keeps its size when the label changes)
+pub fn draw_icon_button(gfx: &mut Gfx, x: i32, y: i32, label: &str, icon: Option<(Icon, &str)>, focused: bool) -> i32 {
+    let widest = icon.map_or(label, |(_, w)| w);
+    let text_w = gfx.measure(F_BUTTON, widest).max(gfx.measure(F_BUTTON, label));
+    let w = text_w + BUTTON_PAD + if icon.is_some() { ICON + ICON_GAP } else { 0 };
     let r = scaled(rect(x, y, w, BUTTON_H), if focused { 1.08 } else { 1.0 });
     let (bg, fg) = if focused { (white(1.0), black(1.0)) } else { (white(0.16), white(1.0)) };
     gfx.round_fill(r, BUTTON_RADIUS, bg);
-    let tw = gfx.measure(F_BUTTON, label);
-    gfx.text_in(F_BUTTON, label, r.x + (r.w - tw) / 2, r.y, r.h, fg);
+    match icon {
+        Some((icon, _)) => {
+            let (icon_x, text_x) = icon_block(r.w, text_w);
+            draw_icon(gfx, icon, r.x + icon_x, r.y + (r.h - ICON) / 2, fg);
+            gfx.text_in(F_BUTTON, label, r.x + text_x, r.y, r.h, fg);
+        }
+        None => {
+            let tw = gfx.measure(F_BUTTON, label);
+            gfx.text_in(F_BUTTON, label, r.x + (r.w - tw) / 2, r.y, r.h, fg);
+        }
+    }
     w
 }
 
@@ -32,6 +74,8 @@ pub fn draw_button(gfx: &mut Gfx, x: i32, y: i32, label: &str, focused: bool) ->
 #[derive(Debug, Default)]
 pub struct ButtonRow {
     labels: Vec<String>,
+    /// A button's icon and the widest label it ever has (Min liste: a plus or a check)
+    icons: Vec<Option<(Icon, String)>>,
     index: usize,
     active: bool,
 }
@@ -43,6 +87,26 @@ impl ButtonRow {
 
     pub fn add(&mut self, label: &str) {
         self.labels.push(label.to_string());
+        self.icons.push(None);
+    }
+
+    /// A button with an icon before its text; `widest`: the longest label it will have, which sets its width
+    pub fn add_icon(&mut self, label: &str, icon: Icon, widest: &str) {
+        self.labels.push(label.to_string());
+        self.icons.push(Some((icon, widest.to_string())));
+    }
+
+    /// An icon button's new icon and text (the focus stays)
+    pub fn set_icon(&mut self, index: usize, label: &str, icon: Icon) {
+        self.relabel(index, label);
+        if let Some(Some((i, _))) = self.icons.get_mut(index) {
+            *i = icon;
+        }
+    }
+
+    #[cfg(test)]
+    pub fn icon(&self, index: usize) -> Option<Icon> {
+        self.icons.get(index).and_then(|i| i.as_ref().map(|(i, _)| *i))
     }
 
     /// A button's new text (Afspil turning into "Fortsæt afsnit 5"); the focus stays
@@ -76,7 +140,8 @@ impl ButtonRow {
     pub fn draw(&self, ctx: &mut Ctx, x: i32, y: i32) {
         let mut x = x;
         for (i, l) in self.labels.iter().enumerate() {
-            x += draw_button(ctx.gfx, x, y, l, self.active && i == self.index) + BUTTON_GAP;
+            let icon = self.icons.get(i).and_then(|i| i.as_ref()).map(|(icon, widest)| (*icon, widest.as_str()));
+            x += draw_icon_button(ctx.gfx, x, y, l, icon, self.active && i == self.index) + BUTTON_GAP;
         }
     }
 }
@@ -186,6 +251,32 @@ mod tests {
         assert_eq!(b.index, 1);
         b.move_by(-5);
         assert_eq!(b.index, 0);
+    }
+
+    #[test]
+    fn an_icon_button_changes_icon_and_text_and_keeps_the_focus() {
+        let mut b = ButtonRow::new();
+        b.add("Afspil");
+        b.add_icon("Min liste", Icon::Plus, "På Min liste");
+        b.move_by(1);
+        assert_eq!((b.icon(0), b.icon(1)), (None, Some(Icon::Plus)));
+        b.set_icon(1, "På Min liste", Icon::Check);
+        // A button without an icon only changes its text
+        b.set_icon(0, "Se igen", Icon::Check);
+        assert_eq!((b.label(1), b.icon(1), b.index()), (Some("På Min liste"), Some(Icon::Check), 1));
+        assert_eq!((b.label(0), b.icon(0)), (Some("Se igen"), None));
+        b.set_icon(9, "x", Icon::Plus);
+    }
+
+    #[test]
+    fn the_icon_stays_put_whatever_the_label() {
+        // The block of icon, gap and the widest text is centred; the text starts after the icon
+        let (icon_x, text_x) = icon_block(300, 150);
+        assert_eq!((icon_x, text_x), ((300 - (ICON + ICON_GAP + 150)) / 2, (300 - (ICON + ICON_GAP + 150)) / 2 + ICON + ICON_GAP));
+        // The same for a button as wide as its widest text plus padding and icon
+        let w = 150 + BUTTON_PAD + ICON + ICON_GAP;
+        let (icon_x, text_x) = icon_block(w, 150);
+        assert_eq!((icon_x, text_x - icon_x), (BUTTON_PAD / 2, ICON + ICON_GAP));
     }
 
     #[test]

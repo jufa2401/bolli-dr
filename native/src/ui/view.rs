@@ -255,6 +255,8 @@ pub trait View {
     }
     /// One of the user's lists (Min liste, Se videre) changed on some screen: the tile comes or goes here too
     fn list_changed(&mut self, _ctx: &mut Ctx, _change: &crate::session::ListChange) {}
+    /// A title or a season was marked seen / not seen (the held-OK panel): checks, counts and Afspil are worked out again
+    fn watched_changed(&mut self, _ctx: &mut Ctx) {}
     /// After watching: the user's own rows ("Se videre") are fetched again
     fn refresh_personal(&mut self, _ctx: &mut Ctx) {}
     /// OK on a screen whose content failed: try again (false if it had not failed)

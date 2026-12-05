@@ -9,12 +9,15 @@
 //! tilbage", "Afspil afsnit 6"), the episodes row starts at that episode with a badge on it, finished episodes carry a
 //! check and the meta line counts them. Back from the player all of it is worked out again.
 //!
-//! Min liste: LIST adds the focused title (the page's own on the buttons), and a button next to Afspil does the same
-//! (the LG remote's LIST key has no measured scancode yet). Not yet: "Log ind for at afspille" (playing needs no
-//! login here), a held OK's panel.
+//! Min liste: a button next to Afspil shows whether the page's title is on Min liste (a plus and "Min liste", or a
+//! check and "På Min liste": core's `mylist`) and OK on it adds or removes; LIST does the same on the page's own title
+//! and adds the focused tile of a row. The held OK's panel (an episode, the buttons) also offers Markér som set / ikke
+//! set (core's `marking`; on a season's Afspil, the season). Not yet: "Log ind for at afspille" (playing needs no
+//! login here).
 
 use crate::api::catalog::{self, Item, Page, Row, RowKind, Season, format_duration};
 use crate::jobs::Pending;
+use crate::mylist::{self, ListButton, Press, Toggled};
 use crate::prefetch::{self, Begin};
 use crate::series::{self, SeasonPick, UpNext};
 use crate::ui::anim::Anim;
@@ -23,9 +26,11 @@ use crate::ui::row::RowView;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
 use crate::ui::widgets::{BUTTON_H, ButtonRow, draw_season_tabs, measure_season_tabs};
-use crate::views::holdpanel::{OpenWith, hold_key};
+use crate::session;
+use crate::views::holdpanel::{OpenWith, hold_key, hold_key_with, marking_buttons, season_marking_buttons};
 use crate::views::page::LoadStatus;
 use crate::views::personal::{ListActions, ListPlan, plan_list_key};
+use crate::api::auth::text as login_text;
 use crate::views::player::VodPlayerView;
 use std::time::{Duration, Instant};
 
@@ -195,17 +200,20 @@ pub struct DetailView {
     started: bool,
     /// LIST, and the button next to Afspil: put it on Min liste
     actions: ListActions,
-    /// The button that adds to Min liste (None: the page's item cannot go there)
+    /// The button that adds to / removes from Min liste (None: the page's item cannot go there)
     list_button: Option<usize>,
+    /// Whether the page's item is on Min liste, and DR's answers to asking and to a press
+    list: Option<ListButton>,
+    list_check: Pending<Option<bool>>,
+    list_toggle: Pending<Toggled>,
+    /// What the page calls the title, for the removal's toast
+    list_title: String,
     /// Where the user is in the season shown (None: no episodes)
     plan: Option<UpNext>,
     /// The page chose the season by itself (the one last watched, the next after a finished one); the user moving
     /// over the tabs ends that
     auto_season: bool,
 }
-
-/// What the Min liste button says (the held-OK panel's label in the web app)
-const LIST_LABEL: &str = "Tilføj til Min liste";
 
 impl DetailView {
     pub fn new(path: &str) -> DetailView {
@@ -236,6 +244,10 @@ impl DetailView {
             started: false,
             actions: ListActions::default(),
             list_button: None,
+            list: None,
+            list_check: Pending::none(),
+            list_toggle: Pending::none(),
+            list_title: String::new(),
             plan: None,
             auto_season: true,
         }
@@ -276,8 +288,11 @@ impl DetailView {
         if let Some(first) = &first {
             self.buttons.add(&play_label(self.season, first));
         }
-        self.list_button = (plan_list_key(&item, true) != ListPlan::Ignore).then(|| {
-            self.buttons.add(LIST_LABEL);
+        self.list_title = title.clone();
+        let listable = plan_list_key(&item, true) != ListPlan::Ignore;
+        self.list = listable.then(|| ListButton::new(&item));
+        self.list_button = self.list.as_ref().map(|b| {
+            self.buttons.add_icon(b.label(), b.icon(), mylist::widest_label());
             usize::from(first.is_some())
         });
         self.play_target = first;
@@ -298,8 +313,71 @@ impl DetailView {
             self.follow_memory(ctx);
         }
         self.mark();
+        self.refresh_marks(ctx);
+        self.check_list(ctx);
         self.prepare.touch(self.now_ms(ctx));
         ctx.animate(Duration::from_millis(300));
+    }
+
+    /// Asks DR whether the page's item is on Min liste (a worker; logged out: a plus and nothing to ask)
+    fn check_list(&mut self, ctx: &mut Ctx) {
+        let (Some(item), Some(b)) = (self.item.clone(), self.list.as_mut()) else { return };
+        let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) else {
+            b.logged_out();
+            self.sync_list_button();
+            return;
+        };
+        let account = s.account.clone();
+        self.list_check = ctx.jobs.run(move |_| Ok(mylist::check_job(&account, &item)));
+    }
+
+    /// The Min liste button's icon and text from its state (the focus stays on it)
+    fn sync_list_button(&mut self) {
+        if let (Some(i), Some(b)) = (self.list_button, &self.list) {
+            self.buttons.set_icon(i, b.label(), b.icon());
+        }
+    }
+
+    /// OK on the Min liste button, or LIST on the page's own title: switches at once, DR is asked in the background
+    /// (a failed one turns the button back, with its toast). Logged out: the login hint.
+    fn press_list(&mut self, ctx: &mut Ctx) {
+        let (Some(item), Some(b)) = (self.item.clone(), self.list.as_mut()) else { return };
+        match b.press(session::logged_in()) {
+            Press::Login => ctx.toast(login_text::LOGIN_FOR_LIST),
+            Press::Wait => {}
+            Press::Add | Press::Remove => {
+                let Some(s) = session::get() else { return };
+                let account = s.account.clone();
+                if b.is_on() {
+                    self.list_toggle = ctx.jobs.run(move |_| Ok(mylist::add_job(&account, &item)));
+                } else {
+                    let title = self.list_title.clone();
+                    self.list_toggle = ctx.jobs.run(move |_| Ok(mylist::remove_job(&account, &item, &title)));
+                }
+            }
+        }
+        self.sync_list_button();
+        ctx.animate(Duration::from_millis(100));
+    }
+
+    /// The episodes' bars, checks, badge and Afspil from where the user is now (the page was opened, the player closed,
+    /// something was marked seen, DR's positions arrived); the row moves to it unless the focus is on it
+    fn refresh_marks(&mut self, ctx: &mut Ctx) {
+        if let Some(mut items) = self.episodes.as_ref().map(|e| e.items.clone()) {
+            self.plan = self.mark_episodes(&mut items);
+            let on_row = self.zone == Zone::Episodes;
+            if let Some(e) = &mut self.episodes {
+                e.items = items;
+                if let (Some(plan), false) = (self.plan, on_row) {
+                    e.set_focus(ctx, plan.index());
+                }
+            }
+        }
+        self.update_play();
+        if self.season && self.episodes.is_some() {
+            self.follow_memory(ctx);
+        }
+        ctx.animate(Duration::from_millis(100));
     }
 
     /// at: the episode the row starts at ('' = where the user is in the season)
@@ -462,20 +540,10 @@ impl View for DetailView {
             self.load(ctx);
         }
         // Back from the player: the bars, checks, badge and Afspil show where the user is now; the row moves to it
-        // unless the focus is on it
-        if let Some(mut items) = self.episodes.as_ref().map(|e| e.items.clone()) {
-            self.plan = self.mark_episodes(&mut items);
-            let on_row = self.zone == Zone::Episodes;
-            if let Some(e) = &mut self.episodes {
-                e.items = items;
-                if let (Some(plan), false) = (self.plan, on_row) {
-                    e.set_focus(ctx, plan.index());
-                }
-            }
-            self.update_play();
-            if self.season {
-                self.follow_memory(ctx);
-            }
+        // unless the focus is on it. And Min liste may have changed meanwhile.
+        if self.item.is_some() {
+            self.refresh_marks(ctx);
+            self.check_list(ctx);
         }
     }
 
@@ -485,6 +553,26 @@ impl View for DetailView {
 
     fn update(&mut self, ctx: &mut Ctx) {
         self.actions.update(ctx);
+        if let Some(answer) = self.list_check.poll() {
+            if let (Ok(Some(on)), Some(b)) = (answer, self.list.as_mut()) {
+                if b.known(on) {
+                    self.sync_list_button();
+                    ctx.animate(Duration::from_millis(100));
+                }
+            }
+        }
+        if let Some(answer) = self.list_toggle.poll() {
+            if let Some(b) = self.list.as_mut() {
+                // (A job that failed outright: back to what the button was)
+                let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: justin_dr_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
+                b.done(&toggled);
+                if !toggled.toast.is_empty() {
+                    ctx.toast(&toggled.toast);
+                }
+                self.sync_list_button();
+                ctx.animate(Duration::from_millis(100));
+            }
+        }
         match self.pending.poll() {
             Some(Ok(page)) => {
                 crate::log(&format!("detail {}: {} episodes, {} rows", self.path, page.episodes.len(), page.rows.len()));
@@ -643,9 +731,7 @@ impl View for DetailView {
                 match self.zone {
                     Zone::Buttons => {
                         if self.list_button == Some(self.buttons.index()) {
-                            if let Some(it) = self.item.clone() {
-                                self.actions.list_key(ctx, &it);
-                            }
+                            self.press_list(ctx);
                         } else if let Some(t) = self.play_target.clone() {
                             self.play(ctx, t);
                         }
@@ -665,20 +751,51 @@ impl View for DetailView {
                 }
                 true
             }
+            // The page's own title (the buttons, the tabs): the button's toggle; a tile of a row: added to Min liste
+            Key::List if self.list.is_some() && !matches!(self.zone, Zone::Episodes | Zone::Row(_)) => {
+                self.press_list(ctx);
+                true
+            }
             Key::List => self.list_target().is_some_and(|it| self.actions.list_key(ctx, &it)),
             // A tile: its panel (an episode plays, as OK does); the buttons: the programme's own (no Åbn: it is open)
             Key::Hold => match self.zone {
                 Zone::Episodes => {
                     let it = self.episodes.as_ref().and_then(|e| e.focused().cloned());
-                    hold_key(ctx, it.as_ref(), None, OpenWith::Play)
+                    let extra = it.as_ref().map(|i| marking_buttons(i, series::watched(&i.id).as_ref())).unwrap_or_default();
+                    hold_key_with(ctx, it.as_ref(), None, OpenWith::Play, extra)
                 }
                 Zone::Row(i) => {
                     let it = self.rows.get(i).and_then(|r| r.focused().cloned());
                     hold_key(ctx, it.as_ref(), None, OpenWith::Open)
                 }
-                Zone::Buttons | Zone::Seasons => hold_key(ctx, self.item.as_ref(), None, OpenWith::Nothing),
+                Zone::Buttons | Zone::Seasons => {
+                    let extra = self.page_marking();
+                    hold_key_with(ctx, self.item.as_ref(), None, OpenWith::Nothing, extra)
+                }
             },
             _ => false,
+        }
+    }
+
+    fn list_changed(&mut self, ctx: &mut Ctx, change: &crate::session::ListChange) {
+        let Some(b) = self.list.as_mut() else { return };
+        if b.heard(change.list, &change.item.id, change.index) {
+            self.sync_list_button();
+            ctx.animate(Duration::from_millis(100));
+        }
+    }
+
+    fn refresh_personal(&mut self, ctx: &mut Ctx) {
+        // DR's positions came in (watching, a mark): the marks again; the list may have changed in a way no event told
+        if self.item.is_some() {
+            self.refresh_marks(ctx);
+            self.check_list(ctx);
+        }
+    }
+
+    fn watched_changed(&mut self, ctx: &mut Ctx) {
+        if self.item.is_some() {
+            self.refresh_marks(ctx);
         }
     }
 
@@ -703,6 +820,22 @@ impl View for DetailView {
 }
 
 impl DetailView {
+    /// The held OK's Markér buttons for the buttons zone: on a season, its Afspil marks the season; on a single title,
+    /// any button marks the title (the page's own)
+    fn page_marking(&self) -> Vec<(String, crate::views::holdpanel::HoldAction)> {
+        if self.zone != Zone::Buttons {
+            return Vec::new();
+        }
+        if self.season {
+            let on_play = self.list_button != Some(self.buttons.index());
+            return match (&self.episodes, on_play) {
+                (Some(e), true) => season_marking_buttons(&e.items, series::watched),
+                _ => Vec::new(),
+            };
+        }
+        self.item.as_ref().map(|i| marking_buttons(i, series::watched(&i.id).as_ref())).unwrap_or_default()
+    }
+
     fn draw_seasons(&self, ctx: &mut Ctx, y: i32) {
         let numbers: Vec<u32> = self.seasons.iter().map(|s| s.number).collect();
         draw_season_tabs(ctx.gfx, &self.season_tabs, &numbers, self.pick.index, self.has_focus && self.zone == Zone::Seasons, y);
