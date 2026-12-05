@@ -52,6 +52,7 @@ impl ButtonRow {
         }
     }
 
+    #[cfg(test)]
     pub fn label(&self, index: usize) -> Option<&str> {
         self.labels.get(index).map(String::as_str)
     }
