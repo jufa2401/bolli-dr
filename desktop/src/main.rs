@@ -197,3 +197,18 @@ fn stderr_is_socket() -> bool {
     let mut st: libc::stat = unsafe { std::mem::zeroed() };
     unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::APP_ID;
+
+    /// One id everywhere: the Wayland app_id (GNOME matches the window to its launcher by StartupWMClass), the macOS
+    /// bundle id (the packager's identifier); scripts/install-linux.sh reads APP_ID from this file
+    #[test]
+    fn the_app_id_is_the_same_everywhere() {
+        let wm_class = format!("StartupWMClass={APP_ID}");
+        assert!(include_str!("../packaging/linux/justin-dr.desktop").lines().any(|l| l == wm_class), "packaging/linux: {wm_class}");
+        let identifier = format!("identifier = \"{APP_ID}\"");
+        assert!(include_str!("../Cargo.toml").lines().any(|l| l == identifier), "Cargo.toml: {identifier}");
+    }
+}
