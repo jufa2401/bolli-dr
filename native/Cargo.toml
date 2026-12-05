@@ -1,6 +1,6 @@
 [package]
 name = "justin-dr-tv"
-version = "0.8.0"
+version = "0.8.1"
 edition = "2024"
 license = "GPL-3.0-only"
 description = "Justin's DR for LG webOS (armv7, SDL2 + NDL DirectMedia from the TV)"

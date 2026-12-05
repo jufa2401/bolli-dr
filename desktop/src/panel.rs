@@ -44,6 +44,8 @@ pub fn into_action(a: PanelAct) -> Action {
         PanelAct::Hold(HoldAction::Play(item)) => Action::PlayVod { item, playlist: Vec::new(), from: None },
         PanelAct::Hold(HoldAction::AddToList(item)) => Action::AddToList(item),
         PanelAct::Hold(HoldAction::RemoveFrom(list, item)) => Action::RemoveFromList(list, item),
+        PanelAct::Hold(HoldAction::Mark(item, mark)) => Action::Mark { title: Some(item.title.clone()), items: vec![item], mark },
+        PanelAct::Hold(HoldAction::MarkSeason(items, mark)) => Action::Mark { items, mark, title: None },
         PanelAct::Programme(p) => programme_action(p),
     }
 }
@@ -158,6 +160,8 @@ impl PanelState {
                 div()
                     .pt(px(12.0))
                     .flex()
+                    // The programme page's panel has up to five buttons: they run on to a second row
+                    .flex_wrap()
                     .items_center()
                     .gap(px(12.0))
                     .children(buttons)
@@ -187,6 +191,7 @@ mod tests {
     use crate::nav::Key;
     use justin_dr_core::api::catalog::{Item, UserList};
     use justin_dr_core::live::actions::ProgrammeAction;
+    use justin_dr_core::marking::Mark;
     use justin_dr_core::panel::{HoldAction, OpenWith, PanelContent, hold_content};
 
     fn item() -> Item {
@@ -239,5 +244,10 @@ mod tests {
         assert!(matches!(into_action(PanelAct::Hold(HoldAction::AddToList(it.clone()))), Action::AddToList(_)));
         assert!(matches!(into_action(PanelAct::Hold(HoldAction::RemoveFrom(UserList::Continue, it))), Action::RemoveFromList(UserList::Continue, _)));
         assert!(matches!(into_action(PanelAct::Programme(ProgrammeAction::WatchLive(2))), Action::PlayLive(2)));
+        // Markér som set: the title, with its name for the toast; a season's has none
+        let Action::Mark { items, mark, title } = into_action(PanelAct::Hold(HoldAction::Mark(item(), Mark::Seen))) else { panic!() };
+        assert_eq!((items.len(), mark, title.as_deref()), (1, Mark::Seen, Some("Deadline")));
+        let Action::Mark { items, mark, title } = into_action(PanelAct::Hold(HoldAction::MarkSeason(vec![item(), item()], Mark::Unseen))) else { panic!() };
+        assert_eq!((items.len(), mark, title), (2, Mark::Unseen, None));
     }
 }

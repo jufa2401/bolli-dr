@@ -253,6 +253,43 @@ pub fn button(ui: &mut Ui, id: impl Into<SharedString>, label: &str, focused: bo
         .into_any_element()
 }
 
+/// A button's icon, drawn as a shape (the plus) or the tiles' own check glyph ("✓", which the tiles show already), in
+/// a 16 px box
+fn icon_mark(icon: justin_dr_core::mylist::Icon, color: Hsla) -> AnyElement {
+    use justin_dr_core::mylist::Icon;
+    let frame = div().relative().flex_none().size(px(16.0)).flex().items_center().justify_center();
+    match icon {
+        Icon::Plus => frame
+            .child(div().absolute().left(px(0.0)).top(px(7.0)).w(px(16.0)).h(px(2.5)).rounded(px(1.25)).bg(color))
+            .child(div().absolute().left(px(6.75)).top(px(0.0)).w(px(2.5)).h(px(16.0)).rounded(px(1.25)).bg(color))
+            .into_any_element(),
+        Icon::Check => frame.text_size(px(18.0)).font_weight(FontWeight::BOLD).text_color(color).child("✓").into_any_element(),
+    }
+}
+
+/// A pill button with an icon before its text. `widest`: the longest text the button will have; it is laid out
+/// (unseen) under the real one, so the button keeps its width and the icon its place when the text changes.
+#[allow(clippy::too_many_arguments)]
+pub fn icon_button(ui: &mut Ui, id: impl Into<SharedString>, label: &str, icon: justin_dr_core::mylist::Icon, widest: &str, focused: bool, row: usize, col: usize) -> AnyElement {
+    let lit = focused && ui.focused;
+    let color = if lit { theme::black(1.0) } else { theme::white(0.9) };
+    ui.hit(id, row, col)
+        .px(px(26.0))
+        .h(px(44.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .rounded(px(22.0))
+        .text_size(px(18.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .bg(if lit { theme::white(1.0) } else { theme::white(0.14) })
+        .text_color(color)
+        .hover(|d| d.bg(theme::white(0.3)))
+        .child(icon_mark(icon, color))
+        .child(div().relative().child(div().opacity(0.0).child(widest.to_string())).child(div().absolute().top_0().left_0().child(label.to_string())))
+        .into_any_element()
+}
+
 /// A tile: artwork with a focus ring outside it, a progress bar when part watched, the title under it (on it for
 /// category cards); text rows are pills
 pub fn tile(ui: &mut Ui, item: &Item, kind: RowKind, focused: bool, id: String, row: usize, col: usize) -> AnyElement {

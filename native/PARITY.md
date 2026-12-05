@@ -40,7 +40,7 @@ land on the TV, with the commit that did it.
   *unmeasured candidates*; every unknown key is logged once at info level as `unknown key: scancode N keycode 0x..`, and
   `<data dir>/keys.conf` (`list=N` / `guide=N`) binds the real ones without a rebuild); KEYUP events and the auto-repeat flag feed
   `KeyInput` through `keys::KeyPump` (OK held 500 ms = `Key::Hold` on the Google TV remote setting, a lost key-up is let go after
-  1.5 s); the held-OK panel is `views/holdpanel.rs` (Åbn / Afspil, Tilføj til Min liste, Fjern fra ...) over the generic
+  1.5 s); the held-OK panel is `views/holdpanel.rs` (Åbn / Afspil, Tilføj til Min liste, Markér som set / ikke set on the detail page, Fjern fra ...) over the generic
   `InfoPanel<A>`, routed at the shell (`panel_open` in `route_ctx`), on Forside/pages, grids, detail and Søg (fb7dc02, fea34bd)
 - [x] Toasts (`misc::toasts::Toast`, single slot 3.5 s, frosted look as `#toast`; `ctx.toast` / `Action::Toast`) and network-down handling
   (`shell.rs` system thread subscribes `com.palm.connectionmanager/getStatus` + 2 s recheck while offline; "Ingen
@@ -144,7 +144,7 @@ Phase UI-account, built and unit-tested on the host only (no TV, no real DR acco
 - [x] Logged in: profile name, "Mit indhold" (`/mit-indhold`), "Min liste" and "Se videre" as grids, "Log ud" (second OK within 4 s)
   (749ff9a; pending TV test). Forside gets the login's rows (`/page` from DR's non-CDN host: Se videre, Min liste, recommendations,
   "Se alle" for the user's lists), rebuilt on `LoginChanged`; rows refetch on `RefreshPersonal` (3b3edaa, 749ff9a; pending TV test)
-- [x] Min liste: a "Tilføj til Min liste" button next to Afspil on the detail page, and LIST on a tile (detail, page, grid), 0 twice on a
+- [x] Min liste: a plus/check "Min liste" button next to Afspil on the detail page (0.8.1, below), and LIST on a tile (detail, page, grid), 0 twice on a
   "Se videre"/"Min liste" tile removes it, tiles come and go on every screen (`PersonalEvent::ListChanged`) (749ff9a; pending TV test).
   LIST's SDL scancode is unmeasured (candidate 1056 in the table, see Core; `keys.conf` binds the real one)
 - [x] Persistence at start: `session::init()` opens the store (`$JUSTIN_DR_DATA_DIR` / `$HOME/.local/share/justin-dr-native`; TV persistence
@@ -289,3 +289,18 @@ Code: `src/app.rs` (the shell, = `main.ts`), `src/ui/` (framework), `src/views/`
 - DR's front page sends most rows without items (`next` = `/lists/<id>?page_size=24&page=1&sub=Anonymous`); the row
   fetches them when it comes within two screens. `cargo test --release -- --ignored` checks the port against DR's
   live API from the Mac.
+
+## Min liste button and Markér som set (0.8.1, beyond the web app; built and unit-tested on the host, not tried on the TV)
+
+- [x] The detail page's Min liste button shows whether the page's title is on Min liste: a plus and "Min liste", or a check and
+  "På Min liste" (`core/src/mylist.rs`; icons drawn as shapes in `ui/widgets.rs`, `ButtonRow::add_icon`, width fixed by the wider
+  label). DR is asked in the background when the page opens and is shown again (`Account::on_list`: DR's whole map, cached a
+  minute); OK on the button switches at once and adds or removes (a failure turns it back with a toast; the removal's toast is
+  `"X" er fjernet fra Min liste`); LIST does the same on the page's own title; `ListChanged` (the held-OK panel, the Min liste row)
+  and `RefreshPersonal` keep it in step while the page is open. Logged out: a plus, and a press says to log in.
+- [x] Held OK on an episode tile, on the buttons of a single title or film (and on a season's Afspil: the season) offers
+  Markér som set (not finished) and Markér som ikke set (finished or part watched) (`core/src/marking.rs`, `panel::marking_buttons`).
+  The mark is kept at once in the resume store (seen = position at the end and fully watched, not seen = position 0), so the check,
+  "x set", the Fortsæt/Næste badge and Afspil change at once (`View::watched_changed`); logged in, DR is told (`Account::mark_watched`:
+  seen = the position is the duration, not seen = position 0 and off Se videre; then `RefreshPersonal`). Unverified against DR: that a
+  position of 0 clears DR's fully-watched flag (DR's map is merged into the store at the next sync). The panel's buttons wrap to a second row.

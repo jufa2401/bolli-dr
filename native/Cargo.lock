@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "justin-dr-tv"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "justin-dr-core",
  "libloading",

@@ -6,24 +6,28 @@
 //! Where the user is (core `series.rs`, design in native/docs/series-nav.md): a series page opens on the season last
 //! watched (and moves on after a finished one), Afspil continues there ("Fortsæt afsnit 5  ·  12 min tilbage"), the
 //! episodes row starts at that episode with a badge, finished episodes carry a check and the meta line counts them.
+//!
+//! Min liste: the button next to Afspil shows whether the title is on Min liste (a plus and "Min liste", or a check and
+//! "På Min liste": core's `mylist`) and a click or Enter adds or removes. The info panel (right-click, a held click, i)
+//! of an episode and of the buttons also offers Markér som set / ikke set (core's `marking`; a season's Afspil: the season).
 
 use justin_dr_core::api::account;
-use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season, format_duration};
+use justin_dr_core::api::catalog::{self, Item, Page, RowKind, Season, UserList, format_duration};
 use justin_dr_core::jobs::Pending;
-use justin_dr_core::panel::OpenWith;
+use justin_dr_core::mylist::{self, ListButton, Press, Toggled};
+use justin_dr_core::panel::{HoldAction, OpenWith, marking_buttons, season_marking_buttons};
 use justin_dr_core::series::{self, UpNext};
 use justin_dr_core::{playstate, session};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
-use super::{Action, Env, RowState, Screen, tile_panel};
+use super::{Action, Env, RowState, Screen, tile_panel, tile_panel_with};
 use crate::nav::{GridFocus, Key, Move};
 use crate::theme;
 use crate::ui::{self, Scrolls, Ui};
 
 /// A season is fetched once the focus rests on its tab
 const SEASON_MS: u64 = 300;
-const LIST_LABEL: &str = "Tilføj til Min liste";
 /// What the focus rests on gets its playback info fetched ahead once it has rested this long
 const PREPARE_MS: u64 = 400;
 
@@ -112,6 +116,13 @@ pub struct DetailScreen {
     buttons: Vec<String>,
     play_target: Option<Item>,
     list_button: Option<usize>,
+    /// Whether the page's title is on Min liste, DR's answers to asking and to a press, and what the page calls the title
+    list: Option<ListButton>,
+    list_check: Pending<Option<bool>>,
+    list_toggle: Pending<Toggled>,
+    list_title: String,
+    /// Ask DR again whether it is on Min liste (the page is shown again, the lists changed)
+    list_recheck: bool,
     seasons: Vec<Season>,
     season_index: usize,
     season_due: Option<u64>,
@@ -121,7 +132,6 @@ pub struct DetailScreen {
     focus: GridFocus,
     scrolls: Scrolls,
     page_scroll: ScrollHandle,
-    list_job: Pending<String>,
     /// The title the focus rests on (Afspil or an episode) and when its playback info is fetched ahead; the id last done
     prepare: Option<(String, u64)>,
     prepared: String,
@@ -149,6 +159,11 @@ impl DetailScreen {
             buttons: Vec::new(),
             play_target: None,
             list_button: None,
+            list: None,
+            list_check: Pending::none(),
+            list_toggle: Pending::none(),
+            list_title: String::new(),
+            list_recheck: false,
             seasons: Vec::new(),
             season_index: 0,
             season_due: None,
@@ -158,7 +173,6 @@ impl DetailScreen {
             focus: GridFocus::default(),
             scrolls: Scrolls::default(),
             page_scroll: ScrollHandle::new(),
-            list_job: Pending::none(),
             prepare: None,
             prepared: String::new(),
             prepare_job: Pending::none(),
@@ -210,8 +224,11 @@ impl DetailScreen {
         if let Some(first) = &first {
             self.buttons.push(play_label(self.season, first));
         }
-        self.list_button = account::listable(&session::to_account(&item), false).then(|| {
-            self.buttons.push(LIST_LABEL.into());
+        self.list_title = self.title.clone();
+        self.list = account::listable(&session::to_account(&item), false).then(|| ListButton::new(&item));
+        self.list_recheck = self.list.is_some();
+        self.list_button = self.list.as_ref().map(|b| {
+            self.buttons.push(b.label().into());
             self.buttons.len() - 1
         });
         self.play_target = first;
@@ -228,6 +245,7 @@ impl DetailScreen {
         if self.season {
             self.follow_memory();
         }
+        self.update_play();
         let lengths = self.lengths();
         self.focus.clamp(&lengths);
     }
@@ -299,7 +317,7 @@ impl DetailScreen {
         match self.zone_at(r) {
             Some(Zone::Buttons) => {
                 if Some(c) == self.list_button {
-                    self.add_to_list(env);
+                    self.press_list(env);
                 } else if let Some(item) = self.play_target.clone() {
                     env.act(Action::PlayVod { item, playlist: self.episodes.clone(), from: None });
                 }
@@ -358,19 +376,80 @@ impl DetailScreen {
         }
     }
 
-    fn add_to_list(&mut self, env: &mut Env) {
-        let Some(item) = self.item.clone() else { return };
-        if !session::logged_in() {
-            env.toast(justin_dr_core::api::auth::text::LOGIN_FOR_LIST);
+    /// Asks DR whether the page's title is on Min liste (a worker; logged out: a plus, nothing to ask)
+    fn check_list(&mut self, env: &mut Env) {
+        let (Some(item), Some(b)) = (self.item.clone(), self.list.as_mut()) else { return };
+        let Some(s) = session::get().filter(|s| s.auth.is_logged_in()) else {
+            b.logged_out();
+            self.sync_list_button();
             return;
+        };
+        let account = s.account.clone();
+        self.list_check = env.jobs.run(move |_| Ok(mylist::check_job(&account, &item)));
+    }
+
+    /// The button's text from its state (the icon is drawn from the state when the page renders)
+    fn sync_list_button(&mut self) {
+        if let (Some(i), Some(b)) = (self.list_button, &self.list)
+            && let Some(l) = self.buttons.get_mut(i)
+        {
+            *l = b.label().into();
         }
-        if self.list_job.waiting() {
-            return;
+    }
+
+    /// Enter or a click on the Min liste button: switches at once, DR is asked in the background (a failure turns the
+    /// button back, with its toast). Logged out: the login hint.
+    fn press_list(&mut self, env: &mut Env) {
+        let (Some(item), Some(b)) = (self.item.clone(), self.list.as_mut()) else { return };
+        match b.press(session::logged_in()) {
+            Press::Login => env.toast(justin_dr_core::api::auth::text::LOGIN_FOR_LIST),
+            Press::Wait => {}
+            Press::Add | Press::Remove => {
+                let Some(s) = session::get() else { return };
+                let account = s.account.clone();
+                if b.is_on() {
+                    self.list_toggle = env.jobs.run(move |_| Ok(mylist::add_job(&account, &item)));
+                } else {
+                    let title = self.list_title.clone();
+                    self.list_toggle = env.jobs.run(move |_| Ok(mylist::remove_job(&account, &item, &title)));
+                }
+            }
         }
-        self.list_job = env.jobs.run(move |_| {
-            let s = session::get().ok_or("ingen session")?;
-            Ok(s.account.list_key(&session::to_account(&item), false).toast().unwrap_or_default())
-        });
+        self.sync_list_button();
+    }
+
+    /// The episodes' bars, checks, badge and Afspil from where the user is now (the page was shown again, something was
+    /// marked seen, DR's positions arrived); the row moves to it unless the focus is on it
+    fn refresh_marks(&mut self) {
+        if !self.episodes.is_empty() {
+            let mut items = std::mem::take(&mut self.episodes);
+            self.plan = self.mark_episodes(&mut items);
+            self.episodes = items;
+            self.update_play();
+            let zones = self.zone_list();
+            if let (Some(plan), Some(er)) = (self.plan, zones.iter().position(|z| *z == Zone::Episodes))
+                && self.focus.get().0 != er
+            {
+                let here = self.focus.get();
+                self.focus.set(er, plan.index());
+                self.focus.set(here.0, here.1);
+                self.scrolls.get(er).scroll_to_item(plan.index());
+            }
+            if self.season {
+                self.follow_memory();
+            }
+        } else {
+            self.update_play();
+        }
+    }
+
+    /// The info panel's Markér buttons for the buttons row: on a season, Afspil marks the season; on a single title,
+    /// any button marks the title (the page's own)
+    fn page_marking(&self, col: usize) -> Vec<(String, HoldAction)> {
+        if self.season {
+            return if Some(col) == self.list_button { Vec::new() } else { season_marking_buttons(&self.episodes, series::watched) };
+        }
+        self.item.as_ref().map(|i| marking_buttons(i, series::watched(&i.id).as_ref())).unwrap_or_default()
     }
 
     fn pick_season(&mut self, index: usize, now: u64, at_once: bool) {
@@ -395,24 +474,10 @@ impl Screen for DetailScreen {
             self.job = env.jobs.run(move |net| catalog::get_page(net, &path));
         }
         // Back from the player: the bars, checks, badge and Afspil show where the user is now; the row moves to it
-        // unless the focus is on it
-        if !self.episodes.is_empty() {
-            let mut items = std::mem::take(&mut self.episodes);
-            self.plan = self.mark_episodes(&mut items);
-            self.episodes = items;
-            self.update_play();
-            let zones = self.zone_list();
-            if let (Some(plan), Some(er)) = (self.plan, zones.iter().position(|z| *z == Zone::Episodes))
-                && self.focus.get().0 != er
-            {
-                let here = self.focus.get();
-                self.focus.set(er, plan.index());
-                self.focus.set(here.0, here.1);
-                self.scrolls.get(er).scroll_to_item(plan.index());
-            }
-            if self.season {
-                self.follow_memory();
-            }
+        // unless the focus is on it. And Min liste may have changed meanwhile.
+        if self.item.is_some() {
+            self.refresh_marks();
+            self.check_list(env);
         }
     }
 
@@ -451,11 +516,27 @@ impl Screen for DetailScreen {
             self.set_episodes(page.episodes, "");
             changed = true;
         }
-        if let Some(r) = self.list_job.poll() {
-            let toast = r.unwrap_or_else(|_| "Kunne ikke tilføje den lige nu. Prøv igen.".into());
-            if !toast.is_empty() {
-                env.toast(toast);
+        if std::mem::take(&mut self.list_recheck) && self.item.is_some() {
+            self.check_list(env);
+        }
+        if let Some(answer) = self.list_check.poll()
+            && let (Ok(Some(on)), Some(b)) = (answer, self.list.as_mut())
+            && b.known(on)
+        {
+            self.sync_list_button();
+            changed = true;
+        }
+        if let Some(answer) = self.list_toggle.poll()
+            && let Some(b) = self.list.as_mut()
+        {
+            // (A job that failed outright: back to what the button was)
+            let toggled = answer.unwrap_or_else(|_| Toggled { on: !b.is_on(), toast: justin_dr_core::misc::toasts::TOAST_ADD_FAILED.to_string() });
+            b.done(&toggled);
+            if !toggled.toast.is_empty() {
+                env.toast(toggled.toast);
             }
+            self.sync_list_button();
+            changed = true;
         }
         for r in &mut self.rows {
             r.load(env.jobs);
@@ -515,9 +596,10 @@ impl Screen for DetailScreen {
         }
         let (r, c) = self.focus.get();
         let panel = match self.zone_at(r) {
-            Some(Zone::Episodes) => self.episodes.get(c).and_then(|it| tile_panel(it, None, OpenWith::Play)),
+            Some(Zone::Episodes) => self.episodes.get(c).and_then(|it| tile_panel_with(it, None, OpenWith::Play, marking_buttons(it, series::watched(&it.id).as_ref()))),
             Some(Zone::Row(i)) => self.rows.get(i).and_then(|row| row.items.get(c).and_then(|it| tile_panel(it, row.row.list, OpenWith::Open))),
-            Some(Zone::Buttons | Zone::Seasons) => self.item.as_ref().and_then(|it| tile_panel(it, None, OpenWith::Nothing)),
+            Some(Zone::Buttons) => self.item.as_ref().and_then(|it| tile_panel_with(it, None, OpenWith::Nothing, self.page_marking(c))),
+            Some(Zone::Seasons) => self.item.as_ref().and_then(|it| tile_panel(it, None, OpenWith::Nothing)),
             None => None,
         };
         match panel {
@@ -546,6 +628,25 @@ impl Screen for DetailScreen {
         for r in &mut self.rows {
             r.refresh();
         }
+        // DR's positions came in (watching, a mark), and the list may have changed: the marks again, and ask DR again
+        if self.item.is_some() {
+            self.refresh_marks();
+            self.list_recheck = true;
+        }
+    }
+
+    fn list_changed(&mut self, list: UserList, item_id: &str, index: i64) {
+        if let Some(b) = self.list.as_mut()
+            && b.heard(list, item_id, index)
+        {
+            self.sync_list_button();
+        }
+    }
+
+    fn watched_changed(&mut self) {
+        if self.item.is_some() {
+            self.refresh_marks();
+        }
     }
 
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
@@ -559,12 +660,17 @@ impl Screen for DetailScreen {
         let (bw, bh) = backdrop_size(ui.vw);
         let backdrop = ui.image(&backdrop_url(&item, ui.vw));
         let buttons_row = row_of(Zone::Buttons).unwrap_or(0);
+        let list = self.list.clone().zip(self.list_button);
         let buttons: Vec<AnyElement> = self
             .buttons
             .clone()
             .iter()
             .enumerate()
-            .map(|(c, label)| ui::button(ui, format!("btn-{c}"), label, (fr, fc) == (buttons_row, c), buttons_row, c))
+            .map(|(c, label)| match &list {
+                // Min liste: the plus, or the check once it is there; the width is the wider text's either way
+                Some((b, at)) if *at == c => ui::icon_button(ui, format!("btn-{c}"), b.label(), b.icon(), mylist::widest_label(), (fr, fc) == (buttons_row, c), buttons_row, c),
+                _ => ui::button(ui, format!("btn-{c}"), label, (fr, fc) == (buttons_row, c), buttons_row, c),
+            })
             .collect();
         let hero = div()
             .relative()
@@ -647,8 +753,11 @@ impl Screen for DetailScreen {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui's glob export has its own `test` attribute
-    use super::{Zone, backdrop_url, episode_start, meta_line, play_label, zones};
+    use super::{DetailScreen, Zone, backdrop_url, episode_start, meta_line, play_label, zones};
     use justin_dr_core::api::catalog::{Item, Page, Season};
+    use justin_dr_core::marking::{self, Mark};
+    use justin_dr_core::mylist::ListButton;
+    use justin_dr_core::panel::HoldAction;
 
     #[test]
     fn zones_top_to_bottom() {
@@ -683,5 +792,42 @@ mod tests {
         let eps = [Item { id: "a".into(), ..Default::default() }, Item { id: "b".into(), ..Default::default() }];
         assert_eq!(episode_start(&eps, "b"), 1);
         assert_eq!(episode_start(&eps, ""), 0);
+    }
+
+    fn labels(b: &[(String, HoldAction)]) -> Vec<&str> {
+        b.iter().map(|b| b.0.as_str()).collect()
+    }
+
+    #[test]
+    fn the_panel_of_the_buttons_marks_the_title_or_the_season() {
+        // A single title: any button marks it
+        let film = Item { id: "mylist-test-film".into(), kind: "movie".into(), duration: 5400, ..Default::default() };
+        let mut page = DetailScreen::new("/film");
+        page.item = Some(film.clone());
+        page.list = Some(ListButton::new(&film));
+        page.list_button = Some(1);
+        assert_eq!(labels(&page.page_marking(0)), ["Markér som set"]);
+        assert_eq!(labels(&page.page_marking(1)), ["Markér som set"]);
+        // Seen: the other way round, and the label of Afspil follows
+        marking::apply(justin_dr_core::playstate::resume(), std::slice::from_ref(&film), Mark::Seen);
+        assert_eq!(labels(&page.page_marking(0)), ["Markér som ikke set"]);
+        marking::apply(justin_dr_core::playstate::resume(), std::slice::from_ref(&film), Mark::Unseen);
+        assert_eq!(labels(&page.page_marking(0)), ["Markér som set"]);
+
+        // A season: Afspil marks the season, the Min liste button nothing
+        let season = Item { id: "mylist-test-season".into(), kind: "season".into(), ..Default::default() };
+        let ep = |id: &str| Item { id: id.into(), kind: "episode".into(), duration: 1800, ..Default::default() };
+        let mut page = DetailScreen::new("/serie");
+        page.item = Some(season);
+        page.season = true;
+        page.episodes = vec![ep("mylist-test-e1"), ep("mylist-test-e2")];
+        page.list_button = Some(1);
+        assert_eq!(labels(&page.page_marking(0)), ["Markér sæsonen som set"]);
+        assert!(page.page_marking(1).is_empty());
+        marking::apply(justin_dr_core::playstate::resume(), &page.episodes[..1], Mark::Seen);
+        assert_eq!(labels(&page.page_marking(0)), ["Markér sæsonen som set", "Markér sæsonen som ikke set"]);
+        // The page works its marks out again from the store
+        page.refresh_marks();
+        assert!(page.episodes[0].seen && !page.episodes[1].seen);
     }
 }
