@@ -10,17 +10,22 @@
 //! goes to the media server and `update` follows its `Status` (position, duration, pause, end, error). A stream that
 //! fails makes way for the next one (HLS, MP4, archive); none left: "Programmet kan ikke afspilles lige nu".
 //!
+//! Where it is in its series (docs/series-nav.md): an episode's own page is fetched (its season, the series' seasons), so
+//! the line over the title says "Matador  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season, and Up with
+//! the bar showing raises the episodes shelf (`views/shelf.rs`; on a film Up goes to the menu as before).
+//!
 //! Back from a title whose picture ran keeps it loaded paused for a minute (`vodhold.rs`): playing it again within the
 //! minute sends `Cmd::Resume` instead of loading. Not ported: the quality choice in the menu (the web app has it in
 //! Indstillinger only; the media server picks the HLS variant itself).
 
-use crate::api::catalog::{self, Item, image_url};
+use crate::api::catalog::{self, Item, Page, image_url};
 use crate::api::playback::{
     self, Access, Encryption, Failure, Http, Playback, Stream, StreamKind, Subtitles, check_hls, choose, streams, subtitle_file, ts_variant, version_for,
 };
 use crate::jobs::Pending;
 use crate::media::{Cmd, Status};
 use crate::playstate;
+use crate::series;
 use crate::subtitles::{SubtitleTrack, style};
 use crate::ui::gfx::{rect, rgba, white};
 use crate::ui::osd::{self, OsdContent, OsdTimer};
@@ -28,6 +33,7 @@ use crate::ui::pmenu::{Entry, PlayerMenu, PmKey};
 use crate::ui::subs;
 use crate::ui::theme::*;
 use crate::ui::view::{Action, Ctx, Key, View};
+use crate::views::shelf::{Shelf, ShelfKey};
 use crate::starttiming::StartTimes;
 use crate::vod::{self, Reporter, SeekKeys, Watched};
 use std::collections::HashMap;
@@ -221,9 +227,16 @@ struct KeysState {
     suggesting: bool,
     ended: bool,
     paused: bool,
+    /// An episode of a season: Up raises the shelf
+    episodes: bool,
+    /// The shelf is open
+    shelf: bool,
 }
 
 fn keys_line(s: &KeysState) -> &'static str {
+    if s.shelf {
+        return "OK: afspil  ·  venstre/højre: afsnit  ·  ned: luk";
+    }
     if let Some(retryable) = s.problem {
         if retryable { "OK: prøv igen  ·  Back: tilbage" } else { "Back: tilbage" }
     } else if s.counting {
@@ -233,7 +246,9 @@ fn keys_line(s: &KeysState) -> &'static str {
     } else if s.ended {
         "Slut  ·  OK: se igen  ·  Back: tilbage"
     } else if s.paused {
-        "Pause  ·  OK: afspil  ·  ned: menu"
+        if s.episodes { "Pause  ·  OK: afspil  ·  op: afsnit  ·  ned: menu" } else { "Pause  ·  OK: afspil  ·  ned: menu" }
+    } else if s.episodes {
+        "OK: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu"
     } else {
         "OK: pause  ·  venstre/højre: spol  ·  ned: menu"
     }
@@ -285,6 +300,8 @@ enum MenuId {
     Access(Access),
     Restart,
     Next,
+    /// The episodes shelf
+    Episodes,
     Page,
 }
 
@@ -355,6 +372,13 @@ pub struct VodPlayerView {
     continuing: Option<(u64, u64)>,
     /// The start being timed: its log line comes with the first picture
     timing: Option<StartMarks>,
+    // Where it is in its series
+    /// The playing episode's own page (its season's episodes, the series' seasons); None for a film or until fetched
+    season_page: Option<Page>,
+    season_pending: Pending<Page>,
+    /// "Matador  ·  Sæson 2  ·  Afsnit 3 af 8" ('' until known: DR's subtitle shows)
+    where_line: String,
+    shelf: Shelf,
 }
 
 /// What the view knows of a start for its timing line (ms on the view's clock)
@@ -437,6 +461,10 @@ impl VodPlayerView {
             opening: false,
             continuing: None,
             timing: None,
+            season_page: None,
+            season_pending: Pending::none(),
+            where_line: String::new(),
+            shelf: Shelf::default(),
         }
     }
 
@@ -487,6 +515,8 @@ impl VodPlayerView {
         self.continuing = (from.is_none() && !again).then(|| crate::vodhold::global().take(&id, None, crate::vodhold::now_ms())).flatten().map(|p| (p, self.now_ms + CONTINUE_WAIT_MS));
         self.seek.cancel();
         self.menu.close();
+        self.shelf.close();
+        self.follow_series(ctx);
         self.reporter.reset();
         self.stall.restart(self.now_ms);
         self.clock_pos = PositionClock::default();
@@ -495,6 +525,62 @@ impl VodPlayerView {
         self.fetch = ctx.jobs.run(move |net| playstate::playback_cache().get(net, &crate::session::LoginSession, &fetch_id).map_err(|e| e.message));
         self.next_pending = ctx.jobs.run(move |net| catalog::get_next(net, &id));
         ctx.animate(Duration::from_millis(300));
+    }
+
+    /// Where the new title is in its series: the season known already (the next episode, one picked on the shelf), else
+    /// the episode's own page is fetched (`on_season_page`)
+    fn follow_series(&mut self, ctx: &mut Ctx) {
+        let id = self.item.id.clone();
+        if self.season_page.as_ref().is_some_and(|p| p.episodes.iter().any(|e| e.id == id)) {
+            self.on_season_known(ctx);
+            self.shelf.set_playing(ctx, &id);
+            return;
+        }
+        self.season_page = None;
+        self.where_line.clear();
+        self.season_pending = Pending::none();
+        if self.item.kind == "episode" && !self.item.path.is_empty() {
+            let path = self.item.path.clone();
+            self.season_pending = ctx.jobs.run(move |net| catalog::get_page(net, &path));
+        }
+    }
+
+    fn on_season_page(&mut self, ctx: &mut Ctx, page: Page) {
+        // Only the page of what plays (the user may have moved on meanwhile)
+        let mine = page.item.as_ref().is_some_and(|i| i.id == self.item.id) || page.episodes.iter().any(|e| e.id == self.item.id);
+        if !mine {
+            return;
+        }
+        self.shelf.set_page(ctx, &page, &self.item);
+        self.season_page = Some(page);
+        self.on_season_known(ctx);
+    }
+
+    /// The line over the title, and the series remembers this episode (the detail page opens on its season)
+    fn on_season_known(&mut self, ctx: &mut Ctx) {
+        let Some(p) = &self.season_page else { return };
+        self.where_line = series::where_line(&p.show_title, series::season_number(&p.seasons, &p.season_id), self.item.episode_number, p.episodes.len());
+        let show = if self.item.show_id.is_empty() { p.item.as_ref().map(|i| i.show_id.clone()).unwrap_or_default() } else { self.item.show_id.clone() };
+        series::memory().remember(&show, &p.season_id, &self.item.id);
+        ctx.animate(Duration::from_millis(100));
+    }
+
+    fn open_shelf(&mut self, ctx: &mut Ctx) {
+        // Choosing another episode: the countdown to the next one stops
+        self.hide_end_card();
+        self.menu.close();
+        self.shelf.open(ctx);
+        self.show_osd(ctx, false);
+    }
+
+    /// An episode picked on the shelf: the position of this one is kept, that one starts
+    fn switch_to(&mut self, ctx: &mut Ctx, item: Item) {
+        let st = ctx.live.status.clone();
+        if self.sent && self.running {
+            let at = self.pos_ms(&st);
+            self.report(ctx, at, st.ended);
+        }
+        self.begin(ctx, item, None, false);
     }
 
     fn on_playback(&mut self, ctx: &mut Ctx, pb: Playback) {
@@ -639,6 +725,8 @@ impl VodPlayerView {
             suggesting: self.suggesting,
             ended: st.ended,
             paused: is_paused(st),
+            episodes: self.shelf.has_episodes(),
+            shelf: self.shelf.is_open(),
         }
     }
 
@@ -652,13 +740,14 @@ impl VodPlayerView {
             "Henter …".to_string()
         };
         OsdContent {
-            label: self.item.subtitle.clone(),
+            label: if self.where_line.is_empty() { self.item.subtitle.clone() } else { self.where_line.clone() },
             title: self.item.title.clone(),
             time,
             share: share as f32,
             marker: self.seek.pending().map(|s| if dur > 0 { (s * 1000.0 / dur as f64).min(1.0) as f32 } else { 0.0 }),
             description: self.item.description.clone(),
-            show_description: self.osd.asked(),
+            // (The shelf sits where the description would push the bar)
+            show_description: self.osd.asked() && !self.shelf.is_open(),
             line,
             quality: osd::quality_tag(st.height, st.frame_rate),
             message: self.problem.clone(),
@@ -667,7 +756,7 @@ impl VodPlayerView {
     }
 
     fn stays(&self, st: &Status) -> bool {
-        bar_stays(is_paused(st), st.ended, self.seek.pending().is_some(), self.countdown.active(), self.suggesting, !self.problem.is_empty(), self.menu.is_open())
+        bar_stays(is_paused(st), st.ended, self.seek.pending().is_some(), self.countdown.active(), self.suggesting, !self.problem.is_empty(), self.menu.is_open()) || self.shelf.is_open()
     }
 
     /// Left/Right: steps add up while presses repeat; quick presses take bigger steps. Each goes to the media
@@ -711,6 +800,9 @@ impl VodPlayerView {
         entries.push(Entry::item("Start forfra", false, MenuId::Restart));
         if let Some(next) = &self.next {
             entries.push(Entry::item(&format!("{}: {}", vod::next_label(&next.kind), next.title), false, MenuId::Next));
+        }
+        if self.shelf.has_episodes() {
+            entries.push(Entry::item("Alle afsnit", false, MenuId::Episodes));
         }
         if !self.item.path.is_empty() {
             entries.push(Entry::item("Gå til programsiden", false, MenuId::Page));
@@ -760,6 +852,10 @@ impl VodPlayerView {
                 self.play_next(ctx);
                 true
             }
+            MenuId::Episodes => {
+                self.open_shelf(ctx);
+                true
+            }
             MenuId::Page => {
                 self.leave_for(ctx, self.item.clone());
                 true
@@ -782,12 +878,19 @@ impl VodPlayerView {
         let end = st.position_ms.max(self.duration_ms(st));
         self.report(ctx, end, true);
         self.menu.close();
+        self.shelf.close();
         if self.next.is_some() {
             self.countdown.start(self.now_ms);
         } else {
             self.suggesting = self.suggestion.is_some();
         }
         self.show_osd(ctx, false);
+    }
+
+    /// The next episode is the first of another season (the season playing is known)
+    fn new_season(&self, next: &Item) -> bool {
+        let season = self.season_page.as_ref().map_or(&self.playlist, |p| &p.episodes);
+        series::is_new_season(next, season)
     }
 
     fn hide_end_card(&mut self) {
@@ -842,7 +945,7 @@ impl VodPlayerView {
         }
         ctx.gfx.round_corners(img, 24, rgba(30, 30, 32, 255));
         let label = match (self.countdown.left, &self.next) {
-            (Some(left), Some(n)) => vod::countdown_line(&n.kind, left),
+            (Some(left), Some(n)) => series::next_line(n, self.new_season(n), Some(left)),
             _ => "Du vil måske også kunne lide".to_string(),
         };
         let label = ctx.gfx.fit(F_NEXT_LABEL, &label, w - 48);
@@ -884,6 +987,7 @@ impl View for VodPlayerView {
         self.running = false;
         self.osd.hide();
         self.menu.close();
+        self.shelf.close();
         self.started = false;
         // The last position is on its way to DR: "Se videre" is fetched again once it has it
         playstate::player_closed();
@@ -932,6 +1036,12 @@ impl View for VodPlayerView {
         if let Some(Ok(list)) = self.suggest_pending.poll() {
             self.suggestion = list.into_iter().next();
         }
+        match self.season_pending.poll() {
+            Some(Ok(page)) => self.on_season_page(ctx, page),
+            Some(Err(e)) => crate::log(&format!("vod {}: its page: {e}", self.item.id)),
+            None => {}
+        }
+        self.shelf.update(ctx);
         self.report_jobs.retain_mut(|p| p.poll().is_none() && p.waiting());
 
         let st = ctx.live.status.clone();
@@ -1027,7 +1137,9 @@ impl View for VodPlayerView {
         // Draw when something that shows changed
         let c = self.content(&st);
         let sig = format!(
-            "{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            "{}|{}|{}|{}|{}|{}|{:?}|{}|{}|{}|{}|{}|{}",
+            self.shelf.sig(),
+            self.where_line,
             self.osd.shown(),
             c.time,
             (c.share * 1500.0) as i32,
@@ -1052,10 +1164,15 @@ impl View for VodPlayerView {
     fn draw(&mut self, ctx: &mut Ctx) {
         let st = ctx.live.status.clone();
         let raise = subs::raise_at(self.raise_from, self.raise_to, self.now_ms.saturating_sub(self.raise_since));
-        if !self.sub_text.is_empty() {
-            subs::draw(ctx.gfx, &self.sub_text, raise);
+        // The shelf covers the lower half: no subtitles or end card under it
+        if self.shelf.is_open() {
+            self.shelf.draw(ctx);
+        } else {
+            if !self.sub_text.is_empty() {
+                subs::draw(ctx.gfx, &self.sub_text, raise);
+            }
+            self.draw_end_card(ctx);
         }
-        self.draw_end_card(ctx);
         if self.osd.shown() {
             let c = self.content(&st);
             osd::draw(ctx, &c);
@@ -1077,6 +1194,18 @@ impl View for VodPlayerView {
                 PmKey::Closed | PmKey::Used => true,
                 PmKey::Unused => false,
             };
+        }
+        match self.shelf.key(ctx, key) {
+            ShelfKey::Play(item) => {
+                self.switch_to(ctx, item);
+                return true;
+            }
+            ShelfKey::Used | ShelfKey::Closed => {
+                self.show_osd(ctx, false);
+                return true;
+            }
+            // Closed, or a key that is the player's (▶/⏸, Blue)
+            ShelfKey::Unused => {}
         }
         let st = ctx.live.status.clone();
         match key {
@@ -1124,8 +1253,15 @@ impl View for VodPlayerView {
                 true
             }
             Key::Up => {
-                // Up again while the bar shows on request: the menu, like Down
-                if self.osd.asked() { self.open_menu(ctx) } else { self.show_osd(ctx, true) }
+                // With the bar showing, an episode raises its season's shelf; a film: Up again while the bar shows on
+                // request opens the menu, like Down
+                if self.shelf.has_episodes() && self.osd.shown() && self.problem.is_empty() {
+                    self.open_shelf(ctx);
+                } else if self.osd.asked() {
+                    self.open_menu(ctx);
+                } else {
+                    self.show_osd(ctx, true);
+                }
                 true
             }
             Key::Blue => {
@@ -1327,7 +1463,7 @@ mod tests {
 
     #[test]
     fn keys_line_texts_are_the_web_apps() {
-        let base = KeysState { problem: None, counting: false, suggesting: false, ended: false, paused: false };
+        let base = KeysState { problem: None, counting: false, suggesting: false, ended: false, paused: false, episodes: false, shelf: false };
         assert_eq!(keys_line(&base), "OK: pause  ·  venstre/højre: spol  ·  ned: menu");
         assert_eq!(keys_line(&KeysState { paused: true, ..base }), "Pause  ·  OK: afspil  ·  ned: menu");
         assert_eq!(keys_line(&KeysState { ended: true, ..base }), "Slut  ·  OK: se igen  ·  Back: tilbage");
@@ -1335,6 +1471,12 @@ mod tests {
         assert_eq!(keys_line(&KeysState { suggesting: true, ..base }), "OK: se mere  ·  Back: tilbage");
         assert_eq!(keys_line(&KeysState { problem: Some(true), ..base }), "OK: prøv igen  ·  Back: tilbage");
         assert_eq!(keys_line(&KeysState { problem: Some(false), paused: true, ..base }), "Back: tilbage");
+        // An episode: Up raises the shelf
+        assert_eq!(keys_line(&KeysState { episodes: true, ..base }), "OK: pause  ·  venstre/højre: spol  ·  op: afsnit  ·  ned: menu");
+        assert_eq!(keys_line(&KeysState { episodes: true, paused: true, ..base }), "Pause  ·  OK: afspil  ·  op: afsnit  ·  ned: menu");
+        // The end card's keys win over the shelf hint
+        assert_eq!(keys_line(&KeysState { episodes: true, counting: true, ..base }), "OK: afspil nu  ·  Back: stop");
+        assert_eq!(keys_line(&KeysState { shelf: true, paused: true, ..base }), "OK: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 
     #[test]

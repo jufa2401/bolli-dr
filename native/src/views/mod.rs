@@ -14,3 +14,4 @@ pub mod personal;
 pub mod player;
 pub mod search;
 pub mod settings;
+pub mod shelf;

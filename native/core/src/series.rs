@@ -188,6 +188,14 @@ pub fn season_meta(season_number: u32, seasons: usize, c: Count, year: u32) -> S
     parts.join("  ·  ")
 }
 
+/// A season's row heading in the player's shelf: "Sæson 2  ·  8 afsnit  ·  5 set" (no number: "8 afsnit  ·  5 set")
+pub fn season_line(number: Option<u32>, c: Count) -> String {
+    let mut parts: Vec<String> = number.map(|n| format!("Sæson {n}")).into_iter().collect();
+    parts.push(format!("{} afsnit", c.total));
+    parts.extend(seen_words(c));
+    parts.join("  ·  ")
+}
+
 /// The player's line over the title: "Matador  ·  Sæson 2  ·  Afsnit 3 af 8". `season`: the number, only when the
 /// series has more than one; "af N" only when the episode's number fits the list. '' when there is nothing to say.
 pub fn where_line(show: &str, season: Option<u32>, episode: u32, total: usize) -> String {
@@ -501,6 +509,8 @@ mod tests {
         assert_eq!(season_meta(0, 1, Count { seen: 0, total: 1 }, 0), "Sæson 1  ·  1 afsnit");
         assert_eq!(seen_words(Count { seen: 8, total: 8 }).as_deref(), Some("alle set"));
         assert_eq!(seen_words(Count { seen: 0, total: 8 }), None);
+        assert_eq!(season_line(Some(2), c), "Sæson 2  ·  8 afsnit  ·  2 set");
+        assert_eq!(season_line(None, Count { seen: 0, total: 6 }), "6 afsnit");
     }
 
     #[test]
