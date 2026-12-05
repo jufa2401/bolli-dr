@@ -12,6 +12,22 @@ files stay in this repository as they were made, under its name and licence: `sr
 Bolli DR in turn thanks the Kodi add-on for DR TV, yt-dlp, the webOS Homebrew project and Glasshouse for their work with
 DR's and LG's services. The Om (About) page of both native apps repeats that thanks.
 
+## Projects the native apps learned from
+
+The TV app talks to an LG TV's private interfaces, which LG does not document. These open-source projects measured or
+published how, and the comments and docs that rely on them name them. Their code is not part of this repository: what
+was taken is facts (key scancodes, event numbers, call sequences), written up in this project's own words and code.
+Both are GPL-3.0 like this project, so that would be allowed anyway.
+
+| Project | What it gave | Licence |
+|---|---|---|
+| **[plx-native](https://github.com/plxnative/plx-native)** (PlxNative, an unofficial Plex client for LG webOS; the repository now lives at [plyn-tv/plyn](https://github.com/plyn-tv/plyn)) | The remote's LG-private scancodes (Magic Remote CH rocker 480/481, Back 482, colour keys, play/FF/RW), the layout of LG's SDL key event, the hide/unhide events (`SDL_APP_*`) and that a webOS 4 Home ribbon does not background an app, how a relaunch reaches the app. See [native/docs/lifecycle-keys.md](native/docs/lifecycle-keys.md), `native/src/misc/sdlkeys.rs`, `native/core/src/lifecycle.rs` | GPL-3.0 |
+| **[ytnative](https://github.com/danzig666/ytnative)** (SmartTube for webOS, native Rust) | The recipe for calling Luna services from a native app without a window (anonymous registration, one GLib context per thread) and for handing a stream to the TV's media server (`native/src/luna.rs`, `native/src/media.rs`) | GPL-3.0 |
+| **[moonlight-tv](https://github.com/mariotaku/moonlight-tv)** (mariotaku) | Evidence that webosbrew's SDL port runs on the LG CX (the reason SDL3 for webOS was tried), see [native/docs/sdl3.md](native/docs/sdl3.md) | GPL-3.0 |
+
+Thanks to **mariotaku** and the **[webOS Homebrew](https://www.webosbrew.org) project** (Homebrew Channel, root, dev-manager-desktop,
+[SDL-webOS](https://github.com/webosbrew/SDL-webOS)): without them there is no native app on the TV at all.
+
 ## Copyright and licence
 
 Everything in this repository is under the **GNU General Public License, version 3 only** ([LICENSE](LICENSE), the
@@ -31,13 +47,21 @@ The copyright of the native apps is stated here, in the Cargo.toml `authors` and
 
 Justin's DR is an independent project. DR, DRTV, DR1, DR2, DR Ramasjang, TVA and the other names, logos, programmes,
 images and subtitles belong to DR (Danmarks Radio). LG, webOS, Apple, macOS and the other product names belong to their
-owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift)), not DR's logo.
+owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](desktop/scripts/make-icon.swift)): a red
+rounded square with a play glyph and the letters "DR" in our own lettering, not DR's logo and not DR's artwork.
+
+DR's own material that is in this repository is documentation and test data, not part of the apps, and is not covered by
+the GPL: the **screenshots** in `desktop/docs/screenshots/` show DR's programme artwork, channel logos and subtitles as the
+app displays them for a logged-in account, and the **test fixtures** in `native/core/tests/fixtures/` are trimmed
+answers of DR's anonymous API (programme titles and descriptions, a few lines of WebVTT subtitles, channel names and
+logo addresses; no login, token or personal data). The apps themselves contain no DR artwork, logo, text or video.
 
 ## Fonts, icons and other bundled assets
 
-- **TV app:** bundles no fonts. It draws text with the TV's own `LG_Smart_UI` fonts (through fontdue) and decodes WebP
-  artwork with the TV's own libwebp, loaded at run time; with the SDL2 fallback (below) it uses the TV's SDL2, SDL2_ttf
-  and SDL2_image. Its launcher icons (`native/icons/`) are our own drawing.
+- **TV app:** bundles no fonts. It draws text with the TV's own `LG_Smart_UI` fonts (through fontdue, read from
+  `/usr/share/fonts` at run time) and decodes WebP artwork with the TV's own libwebp, loaded at run time; with the SDL2
+  fallback (below) it uses the TV's SDL2, SDL2_ttf and SDL2_image. None of those is in the IPK. Its launcher icons
+  (`native/icons/`) are our own drawing (the desktop icon at the TV's two sizes).
 - **Desktop app:** bundles no fonts. Its icons (`desktop/icons/`) are our own drawing. The UI's symbols come from
   [Lucide](https://lucide.dev) (ISC licence, Copyright (c) 2026 Lucide Icons and Contributors), embedded through the
   `gpui-kit-assets` crate.
@@ -48,22 +72,36 @@ owners. The app icon is a drawing of our own ([desktop/scripts/make-icon.swift](
 ## Software the native apps are built on
 
 Every dependency is open source under its own licence; the exact versions are in `native/Cargo.lock` and
-`desktop/Cargo.lock`. The licences declared by the crates the apps build on (checked with `cargo metadata`) are
-permissive: MIT, Apache-2.0, ISC, BSD, Zlib, Unlicense/CC0, Unicode-3.0, with a few MPL-2.0 build and platform
-helpers in the desktop's tree (`cbindgen`, `dwrote`, `option-ext`) and CDLA-Permissive-2.0 for the Mozilla root
-certificates in `webpki-roots`. Notably:
+`desktop/Cargo.lock`. The inventory is generated (`cd native && bun scripts/licenses.ts tv|desktop --list`): **91 crates
+in the TV binary, 513 in the desktop app** (macOS and Linux targets together), each with its declared licence and the
+licence text its authors ship. All are compatible with GPL-3.0:
+
+- permissive: MIT, Apache-2.0 (GPL-3.0-compatible, not GPL-2.0), BSD-2/3-Clause, ISC, Zlib, Unicode-3.0, Unlicense, CC0-1.0,
+  0BSD, BSL-1.0 and `Apache-2.0 WITH LLVM-exception`;
+- the one copyleft licence is **MPL-2.0**, for `option-ext` (a dependency of `dirs`, desktop only), used unmodified as a
+  library; MPL-2.0 section 3.3 allows combining it with GPL-3.0 code;
+- `CDLA-Permissive-2.0` for the Mozilla root certificates in `webpki-roots` (data);
+- `self_cell` offers `Apache-2.0 OR GPL-2.0-only`: Apache-2.0 is the one used; `ryu` offers `Apache-2.0 OR BSL-1.0`;
+- `ring` (`Apache-2.0 AND ISC`, with BoringSSL parts) and `rustls`/`webpki` (HTTPS): no OpenSSL-licensed code.
+
+`licenses.ts --check` fails on any licence that is not on that list, so a new dependency with a GPL-incompatible
+licence stops the build. Notably:
 
 - **[GPUI](https://github.com/zed-industries/zed)** (Zed Industries; Apache-2.0, as `gpui-pre`) with
   **[GPUI Kit](https://github.com/longbridge/gpui-kit)** and gpui-component (Longbridge; Apache-2.0): the desktop UI.
 - **[SDL3](https://libsdl.org)** (zlib licence, Copyright (C) 1997-2026 Sam Lantinga), as built for webOS by the webOS
   Homebrew project ([SDL-webOS](https://github.com/webosbrew/SDL-webOS) `release-3.4.16-webos.6`): the TV UI, linked
-  statically into the TV app. When SDL3 does not start, the app falls back to the TV's own **SDL2** (zlib), loaded at
-  run time. Text on the SDL3 path is drawn by **fontdue** (MIT OR Apache-2.0 OR Zlib), JPEG and PNG artwork decoded by
+  statically into the TV app, together with the third-party code inside it (SDL's libm from Sun Microsystems, stb_image,
+  miniz, yuv_rgb by Adrien Descamps, HIDAPI, X Consortium keysym tables and the Wayland protocol code of Kristian
+  Høgsberg, Red Hat, Collabora and others: notices in the TV notices file). When SDL3 does not start, the app falls back
+  to the TV's own **SDL2** (zlib), loaded at run time. Text on the SDL3 path is drawn by **fontdue** (MIT OR Apache-2.0 OR Zlib), JPEG and PNG artwork decoded by
   **zune-jpeg** (MIT OR Apache-2.0 OR Zlib) and **png** (MIT OR Apache-2.0).
 - **[OpenH264](https://github.com/cisco/openh264)** (BSD-2-Clause, Copyright (c) 2013, Cisco Systems): decodes the scrub
   preview's keyframes in both apps, compiled from source by the **openh264-sys2** crate (BSD-2-Clause), decoder only.
   H.264 is patented, and Cisco's royalty-free patent licence covers only the OpenH264 binaries Cisco builds and
-  distributes. These apps build it from source, so that licence does not apply: Justin's DR is for personal use.
+  distributes. These apps build it from source, so that licence does not apply: Justin's DR is for personal use. On the
+  TV the C++ parts also bring **libc++, libc++abi, libunwind and compiler-rt** (LLVM, `Apache-2.0 WITH LLVM-exception`),
+  linked statically by **Zig**'s toolchain (MIT).
 - **[webOS Homebrew](https://www.webosbrew.org)** and its Homebrew Channel: root access and installing native apps on the TV.
 - **[GStreamer](https://gstreamer.freedesktop.org)** (LGPL-2.1+, used through gstreamer-rs, MIT/Apache-2.0) on Linux;
   **AVFoundation** on macOS (the system's).
@@ -73,9 +111,24 @@ certificates in `webpki-roots`. Notably:
 - `tiny_http`, `m3u8-rs`, `jiff`, `qrcodegen`, `serde`, `url`, `libloading`; on the desktop `objc2`, `keyring`,
   `souvlaki` (MPRIS), `keepawake`, `dirs`, and, in the tests, `insta` and `proptest`.
 - **[Bun](https://bun.sh)**, **[Zig](https://ziglang.org)** and **cargo-zigbuild** build the TV app's IPK;
-  **cargo-packager** packs the desktop app.
+  **cargo-packager** packs the desktop app. They are tools: nothing of Bun or cargo-packager is in the apps.
+- The icon set **[Lucide](https://lucide.dev)** (above) and, in the web app only, Inter and the QR Code Generator for
+  JavaScript.
 
-The licence notices of the compiled-in libraries that ask for them in binary distributions (OpenH264's BSD-2-Clause,
-SDL3's zlib licence, and the MIT text of the crates named above) are in
-[THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt), which ships inside the TV app's IPK (next to its binary) and the
-macOS app (`Contents/Resources/THIRD-PARTY-NOTICES.txt`).
+## Third-party notices and the source
+
+The licence notices of everything compiled in are generated, one file per app, and ship with it:
+
+- [THIRD-PARTY-NOTICES-tv.txt](THIRD-PARTY-NOTICES-tv.txt): in the IPK next to the binary (`THIRD-PARTY-NOTICES.txt`);
+- [THIRD-PARTY-NOTICES-desktop.txt](THIRD-PARTY-NOTICES-desktop.txt): in the macOS app (`Contents/Resources/THIRD-PARTY-NOTICES.txt`).
+
+Each has the components that are not Rust crates (OpenH264, SDL3 and what is inside it, the C++ runtime, Lucide), the
+list of crates with their licences and every licence text with the crates that use it. `cd native && bun scripts/licenses.ts
+<tv|desktop> --write` regenerates them, `--check` fails when they are stale (`scripts/package.ts` and
+`desktop/scripts/bundle.sh` run it), `bun scripts/sdl3-notices.ts` refreshes SDL3's part when its pinned tag changes, and
+`bun scripts/licenses.ts fetch-missing` fetches the licence text of a crate whose package ships none
+(`native/licenses/upstream/`). Hand-written parts: `native/licenses/`.
+
+The GPL-3.0 text ships as `LICENSE` in both packages, with a `SOURCE.txt` that names where the corresponding source is
+(this repository, at the commit the package was built from; the same commit is in the Om page and, on the TV, in the
+IPK's control file). For GPL-3.0 section 6 that is the written offer: the source is public and stays at that address.
