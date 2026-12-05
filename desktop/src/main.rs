@@ -60,6 +60,9 @@ fn set_up_menus(cx: &mut App) {
         KeyBinding::new("cmd-h", Hide, None),
         KeyBinding::new("alt-cmd-h", HideOthers, None),
     ]);
+    // Linux: `cmd` is the Super key there; F11 and Ctrl+Q are what GNOME and KDE apps use
+    #[cfg(target_os = "linux")]
+    cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None), KeyBinding::new("ctrl-q", Quit, None)]);
     cx.set_menus(vec![
         Menu::new("Justin's DR").items([
             MenuItem::os_submenu("Tjenester", SystemMenuType::Services),
@@ -145,15 +148,21 @@ fn main() {
     });
 }
 
-/// Opened from the Dock or Finder, stderr is /dev/null: the log is then written to
-/// `~/Library/Logs/Justin's DR/justin-dr.log` (the previous run's is kept as `.1.log`). A terminal, a pipe or a file
-/// (scripts and tests capturing the log) keep it.
+/// Opened from the Dock or Finder, stderr is /dev/null; opened from a Linux desktop's launcher it is the journal's
+/// socket. The log is then written to a file (the previous run's is kept as `.1.log`): macOS
+/// `~/Library/Logs/Justin's DR/justin-dr.log`, Linux `$XDG_STATE_HOME/<APP_ID>/justin-dr.log`
+/// (`~/.local/state/…`). A terminal, a pipe or a file (scripts and tests capturing the log) keep it.
 fn log_to_file_when_opened_from_finder() {
-    if !stderr_is_dev_null() {
+    if !stderr_is_dev_null() && !(cfg!(target_os = "linux") && stderr_is_socket()) {
         return;
     }
     let Some(home) = std::env::var_os("HOME") else { return };
-    let dir = std::path::Path::new(&home).join("Library/Logs/Justin's DR");
+    let home = std::path::Path::new(&home);
+    let dir = if cfg!(target_os = "macos") {
+        home.join("Library/Logs/Justin's DR")
+    } else {
+        dirs::state_dir().unwrap_or_else(|| home.join(".local/state")).join(APP_ID)
+    };
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
@@ -179,4 +188,12 @@ fn stderr_is_dev_null() -> bool {
         return false;
     }
     st.st_rdev as u64 == null.rdev() && (st.st_mode & libc::S_IFMT) == libc::S_IFCHR
+}
+
+/// Whether stderr is a socket (systemd's journal: what GNOME gives an app started from its launcher)
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn stderr_is_socket() -> bool {
+    // SAFETY: fstat fills a zeroed stat for an open descriptor and reads nothing else
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    unsafe { libc::fstat(libc::STDERR_FILENO, &mut st) == 0 && (st.st_mode & libc::S_IFMT) == libc::S_IFSOCK }
 }

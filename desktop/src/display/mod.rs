@@ -1,6 +1,8 @@
 //! The display's refresh rate matched to the video in full screen (Indstillinger › Tilpas skærmens Hz): DR's 25 and
 //! 50 fps on a 60 Hz display judder (5:6 cadence), on 50 or 100 Hz every frame shows equally long. macOS has no
 //! `AVDisplayCriteria` (tvOS/visionOS only), so the app picks a CoreGraphics display mode itself (`mac.rs`).
+//! Linux has no switching yet: the matching rules below are macOS's only user there (kept and tested on both).
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 #[cfg(target_os = "macos")]
 mod mac;
