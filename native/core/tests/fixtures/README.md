@@ -28,3 +28,13 @@ schedules and titles change daily, so expect a data-only diff then). Read the di
 missing is a parser to fix; changed text is only new data and can be accepted. Titles 626929 and 622108 may
 disappear from DR: pick others in `refresh.py` (`ENCRYPTED_TITLE`, `CLEAR_TITLE`) and update `ENCRYPTED_MASTER` /
 `CLEAR_MASTER` in `snapshots.rs`.
+
+## AES-128 fixtures (made by openssl, not DR)
+
+Independent of the RustCrypto crates `aes128.rs` wraps, for `aes128::tests`. Key `JustinsDR-aes-12`; plain texts:
+the first fragment (moof+mdat, bytes 772..4338) of `iframe_testsrc.mp4`, and the text in the test.
+
+    openssl enc -aes-128-cbc -K 4a757374696e7344522d6165732d3132 -iv 00000000000000000000000000000007 \
+        -in frag.bin -out iframe_testsrc_seq7.aes        # IV = media sequence 7, as DR's I-frame entries
+    openssl enc -aes-128-cbc -K 4a757374696e7344522d6165732d3132 -iv 0f1e2d3c4b5a69788796a5b4c3d2e1f0 \
+        -in plain.txt -out aes128_text.aes               # an explicit IV attribute

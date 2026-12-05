@@ -17,3 +17,43 @@ pub fn decrypt(key: &[u8; 16], iv: &[u8; 16], mut data: Vec<u8>) -> Result<Vec<u
     data.truncate(plain);
     Ok(data)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fmp4::{self, tests::{TESTSRC, split}};
+    use crate::hls::{parse_iv, sequence_iv};
+
+    /// The fixtures' key, as openssl was given it (`-K 4a757374696e7344522d6165732d3132`, "JustinsDR-aes-12")
+    const KEY: [u8; 16] = *b"JustinsDR-aes-12";
+
+    /// Made by openssl, not by the crate under test (`tests/fixtures/README.md` has the commands): the first
+    /// fragment of the testsrc keyframe fixture, encrypted the way DR's Akamai I-frame entries are (one entry, IV =
+    /// its media sequence number, 7 here)
+    #[test]
+    fn decrypts_an_openssl_encrypted_keyframe_with_the_sequence_iv() {
+        let enc = include_bytes!("../tests/fixtures/iframe_testsrc_seq7.aes").to_vec();
+        let (init, frag) = split(TESTSRC);
+        let plain = decrypt(&KEY, &sequence_iv(7), enc.clone()).unwrap();
+        assert_eq!(plain, frag);
+        // It is the picture: the decrypted fragment's sample decodes
+        let cfg = fmp4::avc_config(init).unwrap();
+        let (w, h, _) = crate::thumbs::decode(&fmp4::annex_b(&cfg, fmp4::first_sample(&plain).unwrap())).unwrap();
+        assert_eq!((w, h), (160, 90));
+        // The wrong sequence number or key does not give it back
+        assert_ne!(decrypt(&KEY, &sequence_iv(8), enc.clone()).ok().as_deref(), Some(frag));
+        let mut wrong = KEY;
+        wrong[0] ^= 1;
+        assert_ne!(decrypt(&wrong, &sequence_iv(7), enc).ok().as_deref(), Some(frag));
+    }
+
+    /// A text with an explicit IV attribute (`IV=0x0f1e…`) and a length that is not a multiple of 16 (PKCS7 pads 12)
+    #[test]
+    fn decrypts_openssl_text_with_an_explicit_iv() {
+        let enc = include_bytes!("../tests/fixtures/aes128_text.aes").to_vec();
+        let iv = parse_iv("0x0f1e2d3c4b5a69788796a5b4c3d2e1f0").unwrap();
+        let plain = decrypt(&KEY, &iv, enc.clone()).unwrap();
+        assert_eq!(plain, b"Justin's DR: an AES-128 fixture made by openssl, not by RustCrypto.\n");
+        assert!(decrypt(&KEY, &iv, enc[..enc.len() - 1].to_vec()).is_err());
+    }
+}
