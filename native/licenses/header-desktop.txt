@@ -14,3 +14,11 @@ programmes, images and subtitles belong to DR and are shown only as the user's o
 This file lists every third-party component that is compiled into the desktop app, with the licence notices their licences
 ask for. It is generated: do not edit it by hand; native/scripts/licenses.ts writes it (desktop --write) and checks it
 (desktop --check) from the dependency tree, native/licenses/ holds the hand-written parts.
+
+#if source
+Build: local, for personal use (cargo feature h264-source, the default): OpenH264 compiled in from source (part 1).
+#endif
+#if cisco
+Build: distribution (scripts/remote-build.sh --dist, bundle.sh --dist): no OpenH264 compiled in; the user downloads
+Cisco's OpenH264 binary from Cisco when switching the scrub preview on (part 1, with Cisco's binary licence).
+#endif

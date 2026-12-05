@@ -15,6 +15,8 @@ This file lists every third-party component that is compiled into the TV app for
 ask for. It is generated: do not edit it by hand; native/scripts/licenses.ts writes it (tv --write) and checks it
 (tv --check) from the dependency tree, native/licenses/ holds the hand-written parts.
 
+Build: local, for personal use (cargo feature h264-source, the default): OpenH264 compiled in from source (part 1).
+
 ==============================================================================
 Part 1: components that are not Rust crates
 ==============================================================================
@@ -27,8 +29,9 @@ compiled from source into the app by the Rust crate openh264-sys2 0.9.10 (Ralf B
 the decoder is used: it decodes the keyframes of the scrub preview.
 
 Patent note: H.264 is covered by patents. Cisco's royalty-free patent licence for OpenH264 covers only the binaries
-Cisco itself builds and distributes. This app compiles OpenH264 from source, so that licence does not apply to it.
-Justin's DR is a personal, non-commercial project and is distributed for personal use only.
+Cisco itself builds and distributes. This build compiles OpenH264 from source, so that licence does not apply to it:
+it is a local build for personal use (cargo feature h264-source). Builds for others use the distribution variant
+(native/docs/h264-variants.md), which has no OpenH264 compiled in.
 
 Copyright and licence of the OpenH264 source, as compiled in (upstream LICENSE):
 
@@ -70,7 +73,7 @@ stb_image, yuv_rgb, HIDAPI, the Wayland protocol code and others). Their notices
 (generated from that tag's source). When SDL3 cannot start, the app falls back to the TV's own SDL2, loaded at run time.
 
 3. C++ and compiler runtime (libc++, libc++abi, libunwind, compiler-rt)
-------------------------------------------------------------------------
+-----------------------------------------------------------------------
 
 OpenH264 is C++. The TV app is cross-built with Zig (https://ziglang.org, MIT licence, Copyright (c) Zig contributors) and
 cargo-zigbuild, and Zig's own copy of LLVM's C++ standard library (libc++, libc++abi), libunwind and compiler-rt is

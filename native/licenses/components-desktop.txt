@@ -1,13 +1,14 @@
-1. OpenH264
------------
+#if source
+## OpenH264
 
 Cisco's H.264 codec (https://github.com/cisco/openh264), upstream commit 1bca62311e447fd9c39fc93de2c4b96cd5ce971c,
 compiled from source into the app by the Rust crate openh264-sys2 0.9.10 (Ralf Biedert, BSD-2-Clause; see part 2). Only
 the decoder is used: it decodes the keyframes of the scrub preview.
 
 Patent note: H.264 is covered by patents. Cisco's royalty-free patent licence for OpenH264 covers only the binaries
-Cisco itself builds and distributes. This app compiles OpenH264 from source, so that licence does not apply to it.
-Justin's DR is a personal, non-commercial project and is distributed for personal use only.
+Cisco itself builds and distributes. This build compiles OpenH264 from source, so that licence does not apply to it:
+it is a local build for personal use (cargo feature h264-source). Builds for others use the distribution variant
+(native/docs/h264-variants.md), which has no OpenH264 compiled in.
 
 Copyright and licence of the OpenH264 source, as compiled in (upstream LICENSE):
 
@@ -40,21 +41,37 @@ Ltd.": the aarch64 NEON code, compiled into the desktop app on Apple Silicon) or
 Technology: the MIPS and LoongArch code, which neither app builds).
 
 
-2. Lucide icons
----------------
+#endif
+#if cisco
+## OpenH264 from Cisco (downloaded by the user, not included)
+
+Cisco's OpenH264 library is NOT part of this app. This distribution build (cargo feature h264-cisco) contains no
+OpenH264 code: when the user switches on "Forhåndsvisning ved spoling (OpenH264 fra Cisco)" (asked at the first scrub,
+and under Indstillinger), the app downloads Cisco's own prebuilt binary of OpenH264 2.7.0 for the user's platform
+from Cisco's server (https://ciscobinary.openh264.org/), checks it against a pinned SHA-256 and loads it at run time to
+decode the keyframes of the scrub preview. The user can switch it off and on again at any time; off, it is not used.
+The Rust crate openh264-sys2 (BSD-2-Clause; see part 2) provides the bindings, without OpenH264's source.
+
+OpenH264 Video Codec provided by Cisco Systems, Inc.
+
+Cisco's licence for that binary (https://www.openh264.org/BINARY_LICENSE.txt), reproduced as its condition 4 asks:
+
+#include openh264-cisco-binary-license.txt
+
+
+#endif
+## Lucide icons
 
 The desktop UI's symbols are Lucide icons (https://lucide.dev), embedded through the gpui-kit-assets crate (ISC licence,
 Copyright (c) Lucide Icons and Contributors, with portions MIT, Cole Bemis / Feather). The licence text ships in that
 crate (LICENSE-LUCIDE) and is in part 3, under gpui-kit-assets.
 
-3. The Rust standard library
-----------------------------
+## The Rust standard library
 
 Every Rust binary contains the Rust standard library (Copyright (c) The Rust Project Developers, MIT OR Apache-2.0; the
 texts are in part 3).
 
-4. Not part of the app: the operating system's libraries
---------------------------------------------------------
+## Not part of the app: the operating system's libraries
 
 On macOS the app links Apple's system frameworks (AVFoundation, AppKit, Metal and others) and the system's libc++; on
 Linux it uses the system's GStreamer (LGPL-2.1-or-later), Wayland, Vulkan and fontconfig libraries, dynamically. None of

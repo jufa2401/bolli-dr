@@ -1,7 +1,10 @@
 // Third-party licence inventory and notices for the two shipped apps, from the crates each binary is built from.
 //
-//   bun scripts/licenses.ts tv --write        regenerate ../THIRD-PARTY-NOTICES-tv.txt      (the TV app, armv7)
-//   bun scripts/licenses.ts desktop --write   regenerate ../THIRD-PARTY-NOTICES-desktop.txt (macOS and Linux)
+//   bun scripts/licenses.ts tv --write             regenerate ../THIRD-PARTY-NOTICES-tv.txt      (the TV app, armv7)
+//   bun scripts/licenses.ts desktop --write        regenerate ../THIRD-PARTY-NOTICES-desktop.txt (macOS and Linux)
+//   bun scripts/licenses.ts tv-dist --write        ... -tv-dist.txt: the TV app's distribution build (no H.264 decoder)
+//   bun scripts/licenses.ts desktop-dist --write   ... -desktop-dist.txt: the desktop distribution build (Cisco's OpenH264)
+//   bun scripts/licenses.ts all --write|--check    every variant
 //   bun scripts/licenses.ts <app> --check     fail when the committed file is stale or a licence is not GPL-3.0-compatible
 //   bun scripts/licenses.ts <app> --list      print the inventory (crate, version, SPDX expression)
 //   bun scripts/licenses.ts fetch-missing     fetch the licence files of crates that ship none (licenses/upstream/)
@@ -11,16 +14,53 @@
 // ~/.cargo/registry; crates whose package ships none use licenses/upstream/<owner>__<repo>/ (fetch-missing). The
 // non-crate parts (OpenH264, SDL3, the C++ runtime) are in licenses/components-<app>.txt (hand-written) and
 // licenses/sdl3-bundled.txt (scripts/sdl3-notices.ts). Needs cargo (no compiling: cargo tree and cargo metadata only).
+//
+// Each app has a local and a distribution variant, which differ in the scrub preview's H.264 decoder (docs/h264-variants.md):
+// the cargo features its tree is read with, and the hand-written parts. In header-<app>.txt and components-<app>.txt a
+// block between "#if <variants>" and "#endif" (variants: source, cisco, none; comma-separated, "!" negates) is kept for
+// the matching variants only, a "## Title" line becomes the next numbered heading ("3. Title" with its rule), and
+// "#include <file>" inserts licenses/<file> as it is (Cisco's binary licence).
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const repo = resolve(root, "..");
-const apps = {
-  tv: { dir: root, targets: ["armv7-unknown-linux-gnueabi"], root: "justin-dr-tv", out: "THIRD-PARTY-NOTICES-tv.txt" },
-  desktop: { dir: join(repo, "desktop"), targets: ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"], root: "justin-dr", out: "THIRD-PARTY-NOTICES-desktop.txt" },
-} as const;
+type H264 = "source" | "cisco" | "none";
+interface AppSpec { dir: string; targets: string[]; root: string; out: string; base: "tv" | "desktop"; features: string[]; h264: H264 }
+const tvTargets = ["armv7-unknown-linux-gnueabi"], deskTargets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu"];
+const apps: Record<"tv" | "tv-dist" | "desktop" | "desktop-dist", AppSpec> = {
+  tv: { dir: root, targets: tvTargets, root: "justin-dr-tv", out: "THIRD-PARTY-NOTICES-tv.txt", base: "tv", features: [], h264: "source" },
+  // bun scripts/package.ts --dist: no H.264 decoder (Cisco's ARM Linux library needs glibc 2.34, webOS 5 has 2.28)
+  "tv-dist": { dir: root, targets: tvTargets, root: "justin-dr-tv", out: "THIRD-PARTY-NOTICES-tv-dist.txt", base: "tv", features: ["--no-default-features", "--features", "sdl3"], h264: "none" },
+  desktop: { dir: join(repo, "desktop"), targets: deskTargets, root: "justin-dr", out: "THIRD-PARTY-NOTICES-desktop.txt", base: "desktop", features: [], h264: "source" },
+  // desktop/scripts/remote-build.sh --dist + bundle.sh --dist: Cisco's OpenH264, downloaded by the user at run time
+  "desktop-dist": { dir: join(repo, "desktop"), targets: deskTargets, root: "justin-dr", out: "THIRD-PARTY-NOTICES-desktop-dist.txt", base: "desktop", features: ["--no-default-features", "--features", "h264-cisco"], h264: "cisco" },
+};
 type App = keyof typeof apps;
+
+/** A hand-written part for one variant: its "#if" blocks resolved, its "## Title" headings numbered */
+export function variantText(text: string, h264: H264, include: (name: string) => string = (n) => readFileSync(join(root, "licenses", n), "utf8")): string {
+  const out: string[] = [];
+  const keep: boolean[] = [];
+  let n = 0;
+  for (const line of text.split("\n")) {
+    const m = /^#if\s+(.+)$/.exec(line);
+    if (m) {
+      const names = m[1].split(",").map((x) => x.trim());
+      keep.push(names.some((x) => (x.startsWith("!") ? x.slice(1) !== h264 : x === h264)));
+      continue;
+    }
+    if (/^#endif\s*$/.test(line)) { if (!keep.length) throw new Error("#endif without #if"); keep.pop(); continue; }
+    if (keep.some((k) => !k)) continue;
+    const inc = /^#include\s+(\S+)\s*$/.exec(line);
+    if (inc) { out.push(include(inc[1]).trimEnd()); continue; }
+    const h = /^## (.+)$/.exec(line);
+    if (h) { const title = `${++n}. ${h[1]}`; out.push(title, "-".repeat(title.length)); continue; }
+    out.push(line);
+  }
+  if (keep.length) throw new Error("#if without #endif");
+  return out.join("\n").replace(/\n{3,}/g, "\n\n\n");
+}
 
 interface Pkg { name: string; version: string; license: string | null; repository: string | null; manifest_path: string; source: string | null }
 const cargoEnv = { ...process.env, PATH: `${process.env.HOME}/.cargo/bin:${process.env.HOME}/.rustup/toolchains/stable-aarch64-apple-darwin/bin:/opt/homebrew/bin:${process.env.PATH}` };
@@ -36,7 +76,7 @@ function inventory(app: App): Map<string, Pkg> {
   const a = apps[app];
   const keys = new Set<string>();
   for (const target of a.targets) {
-    const tree = sh(["cargo", "tree", "--locked", "-p", a.root, "-e", "normal", "--target", target, "--prefix", "depth", "--no-dedupe", "-f", "{p}"], a.dir);
+    const tree = sh(["cargo", "tree", "--locked", "-p", a.root, ...a.features, "-e", "normal", "--target", target, "--prefix", "depth", "--no-dedupe", "-f", "{p}"], a.dir);
     // a proc-macro runs in the compiler: it and everything only it needs is not in the binary
     let skipFrom = Infinity;
     for (const line of tree.split("\n")) {
@@ -52,7 +92,7 @@ function inventory(app: App): Map<string, Pkg> {
   }
   const all = new Map<string, Pkg>();
   for (const target of a.targets) {
-    const meta = JSON.parse(sh(["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", target], a.dir)) as { packages: Pkg[] };
+    const meta = JSON.parse(sh(["cargo", "metadata", "--format-version", "1", "--locked", ...a.features, "--filter-platform", target], a.dir)) as { packages: Pkg[] };
     for (const p of meta.packages) all.set(`${p.name}@${p.version}`, p);
   }
   const out = new Map<string, Pkg>();
@@ -67,7 +107,8 @@ function inventory(app: App): Map<string, Pkg> {
 // --- licence compatibility with GPL-3.0-only ---
 // Every SPDX id below may be combined into a GPL-3.0 work (permissive licences, Apache-2.0 (GPLv3-compatible, not GPLv2),
 // MPL-2.0 (section 3.3, used unmodified), CDLA-Permissive-2.0 (data), GPL-3.0 itself).
-const compatible = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "Unlicense", "CC0-1.0", "0BSD", "BSL-1.0",
+// bzip2-1.0.6: bzip2's own BSD-style licence (libbz2-rs-sys, the desktop distribution build's .bz2 unpacker).
+const compatible = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "Unlicense", "CC0-1.0", "0BSD", "BSL-1.0", "bzip2-1.0.6",
   "MPL-2.0", "CDLA-Permissive-2.0", "GPL-3.0-only", "GPL-3.0-or-later", "LLVM-exception"]);
 /** Whether an SPDX expression (OR, AND, WITH, parentheses; legacy "/" = OR) can be satisfied with compatible licences only */
 export function gplCompatible(expr: string): boolean {
@@ -179,13 +220,13 @@ function render(app: App): { text: string; problems: string[] } {
   // numbered texts, most used first
   const ordered = [...groups.entries()].sort((x, y) => y[1].users.size - x[1].users.size || [...x[1].users][0].localeCompare([...y[1].users][0]) || x[0].localeCompare(y[0]));
   const number = new Map(ordered.map(([h], i) => [h, i + 1]));
-  const components = readFileSync(join(root, `licenses/components-${app}.txt`), "utf8").trimEnd();
-  const sdl3 = app === "tv" ? "\n\n" + readFileSync(join(root, "licenses/sdl3-bundled.txt"), "utf8").trimEnd() : "";
+  const components = variantText(readFileSync(join(root, `licenses/components-${a.base}.txt`), "utf8"), a.h264).trimEnd();
+  const sdl3 = a.base === "tv" ? "\n\n" + readFileSync(join(root, "licenses/sdl3-bundled.txt"), "utf8").trimEnd() : "";
   const rule = "=".repeat(78);
   const parts = [
-    readFileSync(join(root, `licenses/header-${app}.txt`), "utf8").trimEnd(),
+    variantText(readFileSync(join(root, `licenses/header-${a.base}.txt`), "utf8"), a.h264).trimEnd(),
     `${rule}\nPart 1: components that are not Rust crates\n${rule}\n\n${components}${sdl3}`,
-    `${rule}\nPart 2: Rust crates (${crates.size}) compiled into the ${app === "tv" ? "TV app" : "desktop app"}\n${rule}\n\n` +
+    `${rule}\nPart 2: Rust crates (${crates.size}) compiled into the ${a.base === "tv" ? "TV app" : "desktop app"}\n${rule}\n\n` +
       `Crate, version and the licence its authors declare (an SPDX expression: "A OR B" lets the user pick one). The\n` +
       `licence texts, with the copyright lines each crate's authors ship, are in part 3. Generated by native/scripts/licenses.ts.\n\n` + rows.join("\n"),
     `${rule}\nPart 3: licence texts\n${rule}\n\n` + ordered.map(([h, g]) => {
@@ -224,7 +265,15 @@ async function fetchMissing(): Promise<void> {
 async function main(): Promise<void> {
   const [mode, flag] = process.argv.slice(2);
   if (mode === "fetch-missing") { await fetchMissing(); process.exit(0); }
-  if (!(mode in apps)) { console.error("usage: bun scripts/licenses.ts <tv|desktop> --write|--check|--list  |  fetch-missing"); process.exit(2); }
+  if (mode === "all" && (flag === "--write" || flag === "--check")) {
+    let failed = 0;
+    for (const app of Object.keys(apps)) {
+      const r = Bun.spawnSync(["bun", import.meta.path, app, flag], { stdout: "inherit", stderr: "inherit" });
+      if (r.exitCode !== 0) failed++;
+    }
+    process.exit(failed ? 1 : 0);
+  }
+  if (!(mode in apps)) { console.error("usage: bun scripts/licenses.ts <tv|tv-dist|desktop|desktop-dist|all> --write|--check|--list  |  fetch-missing"); process.exit(2); }
   const app = mode as App;
   const outPath = join(repo, apps[app].out);
   if (flag === "--list") {
@@ -248,7 +297,7 @@ async function main(): Promise<void> {
     }
     console.log(`${apps[app].out}: up to date`);
   } else {
-    console.error("usage: bun scripts/licenses.ts <tv|desktop> --write|--check|--list");
+    console.error("usage: bun scripts/licenses.ts <tv|tv-dist|desktop|desktop-dist|all> --write|--check|--list");
     process.exit(2);
   }
 }

@@ -1,6 +1,6 @@
 // bun test scripts/licenses.test.ts: the licence-compatibility rule and the notices' own check
 import { expect, test } from "bun:test";
-import { gplCompatible, pieces } from "./licenses.ts";
+import { gplCompatible, pieces, variantText } from "./licenses.ts";
 
 test("SPDX expressions: GPL-3.0-compatible or not", () => {
   for (const ok of ["MIT", "MIT OR Apache-2.0", "MIT/Apache-2.0", "Apache-2.0 WITH LLVM-exception", "Apache-2.0 AND ISC", "(MIT OR Apache-2.0) AND Unicode-3.0",
@@ -15,7 +15,16 @@ test("an Apache-2.0 file is printed as its terms once; a filled-in appendix is k
   expect(pieces("MIT License\n\nCopyright (c) 2020 A\n").length).toBe(1);
 });
 
-for (const app of ["tv", "desktop"]) {
+test("a hand-written part per variant: #if blocks, numbered headings, includes", () => {
+  const text = "#if source\n## OpenH264\n\nbuilt in\n#endif\n#if cisco\n## Cisco's\n\n#include x.txt\n#endif\n#if !source\nno source\n#endif\n## Rust\n\nstd";
+  const inc = (n: string) => `[${n}]\n`;
+  expect(variantText(text, "source", inc)).toBe("1. OpenH264\n-----------\n\nbuilt in\n2. Rust\n-------\n\nstd");
+  expect(variantText(text, "cisco", inc)).toBe("1. Cisco's\n----------\n\n[x.txt]\nno source\n2. Rust\n-------\n\nstd");
+  expect(variantText(text, "none", inc)).toBe("no source\n1. Rust\n-------\n\nstd");
+  expect(() => variantText("#if source\nx", "source", inc)).toThrow();
+});
+
+for (const app of ["tv", "tv-dist", "desktop", "desktop-dist"]) {
   test(`THIRD-PARTY-NOTICES-${app}.txt matches the dependency tree`, () => {
     const r = Bun.spawnSync(["bun", "scripts/licenses.ts", app, "--check"], { cwd: import.meta.dir + "/..", stdout: "pipe", stderr: "pipe" });
     expect(r.stderr.toString() + r.stdout.toString()).toContain("up to date");
