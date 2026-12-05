@@ -328,6 +328,7 @@ impl DetailView {
             return;
         };
         let account = s.account.clone();
+        b.checking();
         self.list_check = ctx.jobs.run(move |_| Ok(mylist::check_job(&account, &item)));
     }
 

@@ -385,6 +385,7 @@ impl DetailScreen {
             return;
         };
         let account = s.account.clone();
+        b.checking();
         self.list_check = env.jobs.run(move |_| Ok(mylist::check_job(&account, &item)));
     }
 

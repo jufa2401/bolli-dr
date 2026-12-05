@@ -4,6 +4,8 @@
 //!
 //! - The state starts as "not on it" and is asked of DR when the page is up (`check_job`, a worker; DR's whole list,
 //!   cached a minute, so it is cheap to ask again when the page is shown again or the account says the lists changed).
+//!   The caller says `checking()` when it starts one; an answer to a check started before the last press (or the last
+//!   change heard) is older than what the button shows and is dropped.
 //! - A press switches at once (`ListButton::press`) and DR is asked in the background; its answer (`Toggled`) is what
 //!   the button ends up as, so a failure turns it back with the failure as a toast.
 //! - `ListButton::heard` follows the account's `ListChanged` (added or removed on another screen) while the page is open.
@@ -62,11 +64,15 @@ pub struct ListButton {
     id: String,
     on: bool,
     busy: bool,
+    /// Counts the presses and the changes heard
+    generation: u64,
+    /// `generation` when the check on its way started
+    checked_at: u64,
 }
 
 impl ListButton {
     pub fn new(item: &Item) -> ListButton {
-        ListButton { id: list_key_of(item), on: false, busy: false }
+        ListButton { id: list_key_of(item), on: false, busy: false, generation: 0, checked_at: 0 }
     }
 
     pub fn is_on(&self) -> bool {
@@ -81,9 +87,15 @@ impl ListButton {
         if self.on { LABEL_ON } else { LABEL_OFF }
     }
 
-    /// DR's answer to "is it on Min liste" (not while a press is waiting for its own answer); true when it changed
+    /// A check (`check_job`) starts now: its answer counts unless the user presses (or a change is heard) first
+    pub fn checking(&mut self) {
+        self.checked_at = self.generation;
+    }
+
+    /// DR's answer to "is it on Min liste" (not while a press is waiting for its own answer, and not when the check
+    /// started before the last press or change heard); true when it changed
     pub fn known(&mut self, on: bool) -> bool {
-        if self.busy || self.on == on {
+        if self.busy || self.checked_at != self.generation || self.on == on {
             return false;
         }
         self.on = on;
@@ -99,6 +111,7 @@ impl ListButton {
             return Press::Login;
         }
         self.busy = true;
+        self.generation += 1;
         self.on = !self.on;
         if self.on { Press::Add } else { Press::Remove }
     }
@@ -116,6 +129,7 @@ impl ListButton {
             return false;
         }
         self.on = index >= 0;
+        self.generation += 1;
         true
     }
 
@@ -202,6 +216,24 @@ mod tests {
         // The removal failed: still on the list
         b.done(&Toggled { on: true, toast: "Kunne ikke fjerne den lige nu. Prøv igen.".into() });
         assert!(b.is_on());
+    }
+
+    #[test]
+    fn a_check_older_than_the_last_press_is_dropped() {
+        // The page asked DR (a slow GET) before the user pressed; the press finished first
+        let mut b = ListButton::new(&episode());
+        assert_eq!(b.press(true), Press::Add);
+        b.done(&Toggled { on: true, toast: String::new() });
+        assert!(!b.known(false), "the check's answer is older than the press");
+        assert!(b.is_on());
+        // A check started after the press is DR's word again
+        b.checking();
+        assert!(b.known(false));
+        assert!(!b.is_on());
+        // The list changed on another screen after a check started: that check is old too
+        b.checking();
+        assert!(b.heard(UserList::Bookmarks, "77", 0));
+        assert!(!b.known(false) && b.is_on());
     }
 
     #[test]
