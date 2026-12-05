@@ -1,6 +1,6 @@
 [package]
 name = "justin-dr"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 publish = false
 license = "GPL-3.0-only"
@@ -65,8 +65,8 @@ linuxdeploy-plugins = { gstreamer = "https://raw.githubusercontent.com/linuxdepl
 # the default set includes `x11`; without it the Linux platform builds Wayland only.
 gpui-kit = { version = "=0.12.0", default-features = false, features = ["gpui-pre", "component", "assets"] }
 # DR's API, the screens' models, the store and the login, shared with the TV app. Without the decrypting HLS
-# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves.
-justin-dr-core = { path = "../native/core", default-features = false, features = ["safe-storage"] }
+# proxy: AVPlayer (and hlsdemux2) play DR's AES-128 HLS themselves. `thumbs`: the scrub preview (OpenH264).
+justin-dr-core = { path = "../native/core", default-features = false, features = ["safe-storage", "thumbs"] }
 serde_json = "1"
 raw-window-handle = "0.6"
 futures = "0.3"
@@ -77,7 +77,7 @@ keyring = "4.2"
 
 [dev-dependencies]
 # Sample channels and schedules for the screens' tests
-justin-dr-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage"] }
+justin-dr-core = { path = "../native/core", default-features = false, features = ["test-util", "safe-storage", "thumbs"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2"

@@ -8,9 +8,10 @@
 //! leaving (and to DR with a login); at the end the next episode counts down from 10, or DR's suggestion shows.
 //! Not ported: the TV's stall watch and hold-paused-after-Back (AVPlayer buffers and recovers on its own).
 //!
-//! Keys: Space/Enter pause and play, Left/Right seek (presses add up, quick presses take bigger steps), Up the bar
-//! with the description, Down the menu, Esc/Backspace back. Mouse: moving shows the bar, a click pauses, a click on
-//! the bar seeks.
+//! Keys: Space/Enter pause and play, Left/Right scrub (`scrub.rs`, native/docs/scrubbing.md: the picture holds, the
+//! target moves in growing steps with its keyframe over the bar, one seek and play when the presses rest or on
+//! Space/Enter, Esc undoes), Up the bar with the description, Down the menu, Esc/Backspace back. Mouse: moving shows
+//! the bar, a click pauses, hovering the bar shows the keyframe at the pointer, a click or drag on it seeks on release.
 //!
 //! Where it is in its series (native/docs/series-nav.md): an episode's own page is fetched (its season, the series'
 //! seasons), so the line over the title says "Matador  ·  Sæson 2  ·  Afsnit 3 af 8", the end card names a new season,
@@ -26,7 +27,7 @@ use justin_dr_core::jobs::Pending;
 use justin_dr_core::playstate;
 use justin_dr_core::series;
 use justin_dr_core::subtitles::SubtitleTrack;
-use justin_dr_core::vod::{self, Reporter, SeekKeys, Watched};
+use justin_dr_core::vod::{self, Reporter, Watched};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 
@@ -35,9 +36,12 @@ use super::{Action, Env, Screen};
 use crate::nav::Key;
 use crate::media::{NowPlaying, Remote};
 use crate::player::{PlayState, Seek, VideoRect};
+use crate::screens::scrub::{BarMouse, DeskScrub, PointerSeek};
 use crate::theme;
 use crate::ui::{self, Ui};
 
+/// Room over the bar for the scrub card (its picture, its time) while the title makes way
+const CARD_ROOM: f32 = crate::screens::scrub::CARD_H + 60.0;
 /// The bar hides after this long without a key or a mouse move
 const OSD_MS: u64 = 5000;
 /// A failed or not-yet-ready player state is believed only this long after a load (AVPlayer reports the last
@@ -238,7 +242,7 @@ pub struct VodScreen {
     osd_until: u64,
     osd_text: bool,
     menu: Option<Menu>,
-    seek: SeekKeys,
+    scrub: DeskScrub,
     was_paused: bool,
     next: Option<Item>,
     /// The episode before this one in its season (the previous-track key)
@@ -300,7 +304,7 @@ impl VodScreen {
             osd_until: 0,
             osd_text: false,
             menu: None,
-            seek: SeekKeys::new(),
+            scrub: DeskScrub::default(),
             was_paused: false,
             next: None,
             prev: None,
@@ -359,7 +363,7 @@ impl VodScreen {
         self.suggesting = false;
         self.countdown.stop();
         self.ended_handled = false;
-        self.seek.cancel();
+        self.scrub.title(None);
         self.menu = None;
         self.shelf.close();
         self.follow_series(env);
@@ -458,6 +462,8 @@ impl VodScreen {
         };
         let max = playstate::wishes().quality.max_height();
         eprintln!("justin-dr: vod {}: {:?} {}", self.item.id, stream.kind, stream.url);
+        // The scrub preview reads the master's I-frame playlist
+        self.scrub.title((stream.kind == StreamKind::Hls).then_some(stream.url.as_str()));
         self.prepare = env.jobs.run(move |net| Ok(prepare_stream(net, &stream, max)));
     }
 
@@ -533,7 +539,7 @@ impl VodScreen {
     }
 
     fn stays(&self) -> bool {
-        self.paused || self.ended || self.seek.pending().is_some() || self.countdown.active() || self.suggesting || !self.problem.is_empty() || self.menu.is_some() || self.shelf.open
+        self.paused || self.ended || self.scrub.active() || self.scrub.dragging() || self.countdown.active() || self.suggesting || !self.problem.is_empty() || self.menu.is_some() || self.shelf.open
     }
 
     fn osd_shown(&self, now: u64) -> bool {
@@ -732,26 +738,55 @@ impl VodScreen {
         }
     }
 
+    /// Left/Right (native/docs/scrubbing.md): while the picture runs, a scrub: the picture holds, the target moves in
+    /// growing steps with its keyframe over the bar, and `commit_scrub` seeks once. Before the picture runs each press
+    /// moves the start (or seeks) at once, 10 s.
     fn seek_key(&mut self, env: &mut Env, direction: i32) {
         self.hide_end_card();
-        let current = if self.sent { self.pos } else { self.start_at_s };
-        let target = self.seek.press(env.mono_ms, direction, current, self.dur);
         self.show_osd(env, false);
-        // Quick to the keyframe while the presses come; exactly there once they rest (`settle_seek`)
-        self.seek_to_s(env, target, Seek::Fast);
+        if !self.running {
+            let current = if self.sent { self.pos } else { self.start_at_s };
+            self.scrub.keys.press(env.mono_ms, direction, current, self.dur, false);
+            let target = self.scrub.keys.commit().map_or(current, |e| e.at);
+            return self.seek_to_s(env, target, Seek::Exact);
+        }
+        let first = !self.scrub.active();
+        let playing = !self.paused && !self.ended;
+        self.scrub.press(env.jobs, direction, env.mono_ms, self.pos, self.dur, playing);
+        // The picture holds while scrubbing
+        if first
+            && playing
+            && let Some(p) = env.video.p()
+        {
+            p.pause();
+        }
     }
 
-    /// The arrow presses have rested: the player goes to their target exactly
-    fn settle_seek(&mut self, env: &mut Env) {
-        if let Some(target) = self.seek.settle(env.mono_ms) {
-            self.seek_to_s(env, target, Seek::Exact);
+    /// The scrub ends at its target: one exact seek, then it plays (play: false for a pause key, which stays paused)
+    fn commit_scrub(&mut self, env: &mut Env, play: bool) {
+        let Some(end) = self.scrub.keys.commit() else { return };
+        self.scrub.ended();
+        self.seek_to_s(env, end.at, Seek::Exact);
+        if play && let Some(p) = env.video.p() {
+            p.play();
         }
+        self.show_osd(env, false);
+    }
+
+    /// Esc while scrubbing: no seek; it plays on where it stood if it played
+    fn cancel_scrub(&mut self, env: &mut Env) {
+        let Some(end) = self.scrub.keys.cancel() else { return };
+        self.scrub.ended();
+        if end.was_playing && let Some(p) = env.video.p() {
+            p.play();
+        }
+        self.show_osd(env, false);
     }
 
     /// The media keys' / Control Center's skip buttons
     fn skip(&mut self, env: &mut Env, by: f64) {
         self.hide_end_card();
-        self.seek.cancel();
+        self.cancel_scrub(env);
         let current = if self.sent { self.pos } else { self.start_at_s };
         let end = if self.dur > 0.0 { self.dur - 1.0 } else { f64::MAX };
         self.seek_to_s(env, (current + by).min(end).max(0.0), Seek::Exact);
@@ -892,6 +927,7 @@ impl Screen for VodScreen {
             self.report(env, at, self.ended);
         }
         env.video.stop();
+        self.scrub.close();
         self.sent = false;
         self.running = false;
         self.menu = None;
@@ -994,11 +1030,16 @@ impl Screen for VodScreen {
                 }
             }
         }
-        self.settle_seek(env);
+        // Presses have rested: the scrub's one seek, then it plays
+        if self.scrub.keys.due(now) {
+            self.commit_scrub(env, true);
+        }
+        let scrub_changed = self.scrub.update(env.jobs);
         if let Count::Play = self.countdown.tick(now) {
             self.play_next(env);
         }
-        let text = if self.running { self.track.as_ref().and_then(|t| t.text_at(self.pos)).unwrap_or("").to_string() } else { String::new() };
+        // (Not while scrubbing: the card sits over the bar)
+        let text = if self.running && !self.scrub.active() { self.track.as_ref().and_then(|t| t.text_at(self.pos)).unwrap_or("").to_string() } else { String::new() };
         self.sub_text = text;
         self.osd_visible = self.osd_shown(now);
         let sig = format!(
@@ -1017,14 +1058,30 @@ impl Screen for VodScreen {
             self.problem,
             self.quality,
             self.menu.as_ref().map(|m| m.focus).unwrap_or(999),
-            self.seek.pending().map(|s| s as i64)
+            self.scrub.sig()
         );
-        let changed = sig != self.seen || shelf_changed;
+        let changed = sig != self.seen || shelf_changed || scrub_changed;
         self.seen = sig;
         changed
     }
 
     fn key(&mut self, key: Key, env: &mut Env) -> bool {
+        // Scrubbing: Space/Enter seek there and play, Esc/Backspace undo; another key seeks and plays, then does what
+        // it does
+        if self.scrub.active() {
+            match key {
+                Key::Left | Key::Right => {}
+                Key::Back | Key::Delete => {
+                    self.cancel_scrub(env);
+                    return true;
+                }
+                Key::Enter | Key::Space => {
+                    self.commit_scrub(env, true);
+                    return true;
+                }
+                _ => self.commit_scrub(env, true),
+            }
+        }
         if self.menu.is_some() {
             self.menu_key(key, env);
             return true;
@@ -1128,16 +1185,28 @@ impl Screen for VodScreen {
         !was
     }
 
-    fn seek_share(&mut self, share: f32, env: &mut Env) {
-        if self.dur > 0.0 {
-            let target = (share.clamp(0.0, 1.0) as f64 * self.dur).min(self.dur - 1.0).max(0.0);
-            self.hide_end_card();
-            self.seek_to_s(env, target, Seek::Exact);
-            self.show_osd(env, false);
+    fn bar_mouse(&mut self, ev: BarMouse, env: &mut Env) -> bool {
+        if matches!(ev, BarMouse::Down(_)) {
+            // A press on the bar ends a keys' scrub where it is (the drag decides the place)
+            self.commit_scrub(env, true);
         }
+        match self.scrub.mouse(env.jobs, ev, if self.sent { self.dur } else { 0.0 }) {
+            PointerSeek::To(at) => {
+                self.hide_end_card();
+                self.seek_to_s(env, at, Seek::Exact);
+            }
+            PointerSeek::None => {}
+        }
+        self.show_osd(env, false);
+        true
     }
 
     fn remote(&mut self, cmd: Remote, env: &mut Env) -> bool {
+        // Scrubbing: play/toggle seek there and play, pause seeks and stays paused
+        if self.scrub.active() && matches!(cmd, Remote::Play | Remote::Pause | Remote::Toggle) {
+            self.commit_scrub(env, cmd != Remote::Pause);
+            return true;
+        }
         let playing = self.sent && self.running && !self.paused && !self.ended && self.problem.is_empty();
         match cmd {
             Remote::Play if playing => {}
@@ -1163,7 +1232,7 @@ impl Screen for VodScreen {
             title: self.item.title.clone(),
             programme: if self.item.subtitle.is_empty() { "DR".to_string() } else { self.item.subtitle.clone() },
             artwork_url: if src.is_empty() { src } else { catalog::image_url(&src, 640, 360, Some("jpg")) },
-            elapsed: self.seek.pending().unwrap_or(self.pos),
+            elapsed: self.pos,
             duration: (self.dur > 0.0).then_some(self.dur),
             playing: self.running && !self.paused && !self.ended,
             live: false,
@@ -1189,10 +1258,12 @@ impl Screen for VodScreen {
     fn render(&mut self, ui: &mut Ui) -> AnyElement {
         // No background: the video under the window shows through
         let shown = self.osd_visible || self.stays();
-        let pos = self.seek.pending().unwrap_or(self.pos);
-        let (time, share) = vod::time_line((pos * 1000.0) as u64, (self.dur * 1000.0) as u64);
-        let marker = self.seek.pending().map(|s| if self.dur > 0.0 { (s / self.dur).min(1.0) as f32 } else { 0.0 });
-        let line = if !self.problem.is_empty() || self.running {
+        // (Scrubbing: the time and the fill say where the picture holds; the card over the marker says the target)
+        let (time, share) = vod::time_line((self.pos * 1000.0) as u64, (self.dur * 1000.0) as u64);
+        let marker = self.scrub.keys.share();
+        let line = if self.scrub.active() {
+            "Enter: afspil herfra  ·  Esc: fortryd".to_string()
+        } else if !self.problem.is_empty() || self.running {
             keys_line((!self.problem.is_empty()).then_some(self.retryable), self.countdown.active(), self.suggesting, self.ended, self.paused, self.shelf.has_episodes(), self.shelf.open).to_string()
         } else {
             "Henter …".to_string()
@@ -1224,31 +1295,43 @@ impl Screen for VodScreen {
             });
             let right = div().flex().gap(px(10.0)).children(episodes).child(menu);
             root = root.child(div().absolute().top(px(34.0)).left(theme::PAD).right(theme::PAD).flex().justify_between().child(back).child(right));
+            // The pointer on the bar (`scrub.rs`): hover previews, press and drag move the card, release seeks once
+            let at = move |x: Pixels| (f32::from(x) - theme::PAD_F) / bar_w;
+            let card = self.scrub.render(bar_w, if self.sent { self.dur } else { 0.0 });
             let seek_bar = div()
                 .id("seekbar")
                 .relative()
                 .w(px(bar_w))
-                .h(px(18.0))
+                .h(px(24.0))
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    ui.cx.listener(move |app, ev: &MouseDownEvent, _, cx| {
-                        let share = (f32::from(ev.position.x) - theme::PAD_F) / bar_w;
-                        app.seek_share(share, cx);
-                    }),
-                )
+                .on_mouse_down(MouseButton::Left, ui.cx.listener(move |app, ev: &MouseDownEvent, _, cx| app.bar_mouse(BarMouse::Down(at(ev.position.x)), cx)))
+                .on_mouse_move(ui.cx.listener(move |app, ev: &MouseMoveEvent, _, cx| app.bar_mouse(BarMouse::Move(at(ev.position.x)), cx)))
+                .on_mouse_up(MouseButton::Left, ui.cx.listener(move |app, ev: &MouseUpEvent, _, cx| app.bar_mouse(BarMouse::Up(at(ev.position.x)), cx)))
+                .on_mouse_up_out(MouseButton::Left, ui.cx.listener(move |app, ev: &MouseUpEvent, _, cx| app.bar_mouse(BarMouse::Up(at(ev.position.x)), cx)))
+                .on_hover(ui.cx.listener(move |app, hovered: &bool, _, cx| {
+                    if !*hovered {
+                        app.bar_mouse(BarMouse::Leave, cx);
+                    }
+                }))
                 .child(ui::bar(share as f32, px(bar_w), px(6.0)))
-                .when_some(marker, |d, m| d.child(div().absolute().top(px(1.0)).left(px(m * bar_w - 2.0)).w(px(4.0)).h(px(16.0)).rounded(px(2.0)).bg(theme::white(1.0))));
+                .when_some(marker, |d, m| d.child(div().absolute().top(px(4.0)).left(px(m * bar_w - 2.0)).w(px(4.0)).h(px(16.0)).rounded(px(2.0)).bg(theme::white(1.0))))
+                .children(card);
             let mut bottom = div().px(theme::PAD).pb(px(28.0)).flex().flex_col().gap(px(10.0));
             // Where it is in its series, else DR's line
             let label = if self.where_line.is_empty() { self.item.subtitle.clone() } else { self.where_line.clone() };
-            if !label.is_empty() {
+            // While the scrub card shows, the label, title and description make way for it
+            let carding = self.scrub.card(if self.sent { self.dur } else { 0.0 }).is_some();
+            if carding {
+                bottom = bottom.child(div().h(px(CARD_ROOM)));
+            } else if !label.is_empty() {
                 bottom = bottom.child(div().text_size(px(16.0)).text_color(theme::white(0.65)).child(label));
             }
-            bottom = bottom.child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).truncate().child(self.item.title.clone()));
-            if self.osd_text && !self.shelf.open && !self.item.description.is_empty() {
+            if !carding {
+                bottom = bottom.child(div().text_size(px(30.0)).font_weight(FontWeight::BOLD).truncate().child(self.item.title.clone()));
+            }
+            if !carding && self.osd_text && !self.shelf.open && !self.item.description.is_empty() {
                 bottom = bottom.child(div().w(px(bar_w.min(900.0))).text_size(px(17.0)).text_color(theme::white(0.85)).line_clamp(4).child(self.item.description.clone()));
             }
             if !self.problem.is_empty() {
@@ -1307,7 +1390,9 @@ impl Screen for VodScreen {
 mod tests {
     use super::{Count, Countdown, Menu, MenuId, MenuLine, VodScreen, keys_line, plan_start, playlist_next, playlist_prev};
     use crate::media::Remote;
+    use crate::nav::Key;
     use crate::player::{PlayState, Player, PlayerEvent, Seek, Stats, VideoRect};
+    use crate::screens::scrub::BarMouse;
     use crate::screens::{Env, Live, Screen, Video};
     use justin_dr_core::api::catalog::Item;
     use justin_dr_core::jobs::Jobs;
@@ -1360,15 +1445,21 @@ mod tests {
         assert_eq!(keys_line(None, false, false, false, true, true, true), "Enter: afspil  ·  venstre/højre: afsnit  ·  ned: luk");
     }
 
-    /// A player that only writes down the seeks it is asked for
+    /// A player that only writes down the seeks it is asked for, and play / pause as these marks
     struct SeekLog(Rc<RefCell<Vec<(f64, Seek)>>>);
+    const PLAY: (f64, Seek) = (-1.0, Seek::Fast);
+    const PAUSE: (f64, Seek) = (-2.0, Seek::Fast);
 
     impl Player for SeekLog {
         fn load(&mut self, _url: &str) -> Result<(), String> {
             Ok(())
         }
-        fn play(&mut self) {}
-        fn pause(&mut self) {}
+        fn play(&mut self) {
+            self.0.borrow_mut().push(PLAY);
+        }
+        fn pause(&mut self) {
+            self.0.borrow_mut().push(PAUSE);
+        }
         fn seek(&mut self, seconds: f64, how: Seek) {
             self.0.borrow_mut().push((seconds, how));
         }
@@ -1401,30 +1492,61 @@ mod tests {
     }
 
     #[test]
-    fn clicks_and_skips_seek_exactly_held_keys_quickly_then_exactly() {
+    fn clicks_and_skips_seek_exactly_and_a_scrub_seeks_once_then_plays() {
         let jobs = Jobs::new(Net::new(), 1);
         let mut live = Live::default();
         let (mut s, mut video, log) = playing();
         let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
         // A click half way along the bar
-        s.seek_share(0.5, &mut env);
+        s.bar_mouse(BarMouse::Down(0.5), &mut env);
+        s.bar_mouse(BarMouse::Up(0.5), &mut env);
         assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1500.0, Seek::Exact)]);
         // The skip buttons (media keys, Control Center)
         assert!(s.remote(Remote::SkipForward(10.0), &mut env));
         assert!(s.remote(Remote::SkipBackward(10.0), &mut env));
         assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1510.0, Seek::Exact), (1500.0, Seek::Exact)]);
-        // Right twice: quick seeks while pressed, then once more exactly at the target once the presses rest
+        // Right twice: the picture holds, no seek while the presses come
         s.seek_key(&mut env, 1);
         env.mono_ms += 100;
         s.seek_key(&mut env, 1);
-        let target = s.seek.pending().unwrap();
-        assert!(log.borrow().iter().all(|(_, how)| *how == Seek::Fast));
-        assert_eq!(log.borrow().last().unwrap().0, target);
+        assert_eq!(s.scrub.keys.target(), Some(1520.0));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![PAUSE]);
+        // Resting: one exact seek at the target, then it plays
+        env.mono_ms += justin_dr_core::scrub::REST_MS;
+        s.update(&mut env);
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1520.0, Seek::Exact), PLAY]);
+        assert!(!s.scrub.active());
+        // Paused before: Enter seeks and plays at once
+        s.paused = true;
+        s.seek_key(&mut env, -1);
+        assert_eq!(log.borrow().len(), 0, "a paused picture is not paused again");
+        assert!(s.key(Key::Enter, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1510.0, Seek::Exact), PLAY]);
+        // Esc undoes: no seek, and a title that was paused stays paused
+        s.seek_key(&mut env, 1);
+        assert!(s.key(Key::Back, &mut env));
+        assert_eq!(log.borrow().len(), 0);
+        s.paused = false;
+        // The pause key during a scrub seeks and stays paused
+        s.seek_key(&mut env, 1);
         log.borrow_mut().clear();
-        env.mono_ms += 5_000;
-        s.settle_seek(&mut env);
-        assert_eq!(*log.borrow(), vec![(target, Seek::Exact)]);
-        assert_eq!(s.seek.pending(), None);
+        assert!(s.remote(Remote::Pause, &mut env));
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1520.0, Seek::Exact)]);
+    }
+
+    #[test]
+    fn the_pointer_previews_and_seeks_once_on_release() {
+        let jobs = Jobs::new(Net::new(), 0);
+        let mut live = Live::default();
+        let (mut s, mut video, log) = playing();
+        let mut env = Env { jobs: &jobs, video: &mut video, live: &mut live, actions: Vec::new(), now_ms: 0, mono_ms: 10_000 };
+        s.scrub.title(Some("https://x/master.m3u8"));
+        s.bar_mouse(BarMouse::Move(0.1), &mut env);
+        s.bar_mouse(BarMouse::Down(0.2), &mut env);
+        s.bar_mouse(BarMouse::Move(0.4), &mut env);
+        assert_eq!(log.borrow().len(), 0, "no seek while dragging");
+        s.bar_mouse(BarMouse::Up(0.5), &mut env);
+        assert_eq!(log.borrow_mut().drain(..).collect::<Vec<_>>(), vec![(1500.0, Seek::Exact)]);
     }
 
     #[test]

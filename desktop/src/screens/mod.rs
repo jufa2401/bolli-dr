@@ -8,6 +8,7 @@ pub mod guide;
 pub mod live;
 pub mod page;
 pub mod player;
+pub mod scrub;
 pub mod search;
 pub mod settings;
 pub mod shelf;
@@ -246,8 +247,10 @@ pub trait Screen {
     fn hover(&mut self, _row: usize, _col: usize, _env: &mut Env) -> bool {
         false
     }
-    /// A click on a seek bar at `share` (0..1) of its length
-    fn seek_share(&mut self, _share: f32, _env: &mut Env) {}
+    /// The pointer on a seek bar (hover, press, drag, release: `screens/scrub.rs`); true when that changed something
+    fn bar_mouse(&mut self, _ev: scrub::BarMouse, _env: &mut Env) -> bool {
+        false
+    }
     /// A full-screen player: whether its bar / info is on screen now (`mono_ms`); when it is not, the pointer hides
     fn controls_shown(&self, _mono_ms: u64) -> bool {
         true

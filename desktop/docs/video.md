@@ -26,8 +26,9 @@ frames to the compositor (CoreAnimation, or the Wayland compositor) directly.
   `ReadyToPlay`, seeks, then plays (no frame from 0 first).
 - Seeks are exact where the user asked for a time: `Player::seek(s, Seek::Exact)` is
   `seekToTime:toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero` (GStreamer: `ACCURATE`) for the resume
-  position, a click on the bar, the skip buttons, Start forfra and the arrow presses' final target. While arrow
-  presses come, each goes with `Seek::Fast` (plain `seekToTime:`, the keyframe before; GStreamer `KEY_UNIT`). Before,
+  position, a click or drag on the bar (on release), the skip buttons, Start forfra and a scrub's target (0.8.0: the
+  arrow presses only move a target while the picture holds, `native/docs/scrubbing.md`; one exact seek when they rest).
+  `Seek::Fast` (plain `seekToTime:`, the keyframe before; GStreamer `KEY_UNIT`) is no longer used by the keys. Before,
   a resume at 1:47 started at 1:42; measured on the mini (626929): resume 108 s → playing at 108.05 s, clicks on the
   bar 533.17 s → 533.2 s and 1000.85 s → 1000.8 s (paused, `--stats`).
 - Wayland: `waylandsink` embeds by creating a subsurface of the surface it is given, and Wayland stacks a new

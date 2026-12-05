@@ -22,11 +22,6 @@ pub const RESUME_MIN_S: f64 = 30.0;
 pub const END_MARGIN_S: f64 = 60.0;
 /// The end card's countdown to the next episode (seconds)
 pub const NEXT_COUNTDOWN_S: u32 = 10;
-/// Left/Right step (seconds); presses closer together than QUICK_MS take three times that
-pub const STEP_S: f64 = 10.0;
-pub const QUICK_MS: u64 = 300;
-/// Left/Right presses this close together add up; the pending jump settles after this
-pub const SEEK_MS: u64 = 600;
 /// After Back the title may stay loaded and paused this long, so playing it again continues at once
 pub const LEFT_MS: u64 = 60 * 1000;
 /// How often the position is reported to DR while playing
@@ -154,54 +149,6 @@ impl Reporter {
     }
 }
 
-/// Left/Right seeking: steps add up while presses repeat, quick presses take bigger steps. The first jump goes
-/// to the player at once (the TV needs the same time to decode whenever it is asked), further ones as they come;
-/// the pending target (shown as the marker on the bar) clears when presses rest for SEEK_MS (`settle`).
-#[derive(Debug, Default)]
-pub struct SeekKeys {
-    target: Option<f64>,
-    last_key_ms: Option<u64>,
-}
-
-impl SeekKeys {
-    pub fn new() -> SeekKeys {
-        SeekKeys::default()
-    }
-
-    /// The pending jump target (seconds)
-    pub fn pending(&self) -> Option<f64> {
-        self.target
-    }
-
-    /// A Left (-1) or Right (+1) press: the new target (seconds). current: the player's position;
-    /// duration: 0 when unknown.
-    pub fn press(&mut self, now_ms: u64, direction: i32, current: f64, duration: f64) -> f64 {
-        let quick = self.last_key_ms.is_some_and(|l| now_ms.saturating_sub(l) < QUICK_MS);
-        self.last_key_ms = Some(now_ms);
-        let step = if quick { STEP_S * 3.0 } else { STEP_S };
-        let base = self.target.unwrap_or(current);
-        let want = base + direction as f64 * step;
-        let t = want.min(if duration > 0.0 { duration - 1.0 } else { base + step }).max(0.0);
-        self.target = Some(t);
-        t
-    }
-
-    /// Presses have rested: clears the target and returns it
-    pub fn settle(&mut self, now_ms: u64) -> Option<f64> {
-        match (self.target, self.last_key_ms) {
-            (Some(t), Some(l)) if now_ms.saturating_sub(l) >= SEEK_MS => {
-                self.target = None;
-                Some(t)
-            }
-            _ => None,
-        }
-    }
-
-    pub fn cancel(&mut self) {
-        self.target = None;
-    }
-}
-
 /// Position in the media server's milliseconds as the bar's text and fill: ("12:03 / 58:10", 0.207)
 pub fn time_line(position_ms: u64, duration_ms: u64) -> (String, f64) {
     let (p, d) = (position_ms as f64 / 1000.0, duration_ms as f64 / 1000.0);
@@ -286,32 +233,5 @@ mod tests {
         assert_eq!(r.report(50_000), Some(50));
         assert_eq!(r.tick(61_000, 50_400), None);
         assert_eq!(r.tick(92_000, 80_000), Some(80));
-    }
-
-    #[test]
-    fn seek_keys_add_up_and_settle() {
-        let mut s = SeekKeys::new();
-        // A first press: 10 s
-        assert_eq!(s.press(1000, 1, 100.0, 3000.0), 110.0);
-        // Quick press: 30 s from the pending target, not the player
-        assert_eq!(s.press(1200, 1, 100.0, 3000.0), 140.0);
-        // Slower press: 10 s again
-        assert_eq!(s.press(1700, -1, 100.0, 3000.0), 130.0);
-        assert_eq!(s.pending(), Some(130.0));
-        assert_eq!(s.settle(2000), None);
-        assert_eq!(s.settle(2300), Some(130.0));
-        assert_eq!(s.pending(), None);
-        assert_eq!(s.settle(9000), None);
-    }
-
-    #[test]
-    fn seek_keys_clamp() {
-        let mut s = SeekKeys::new();
-        assert_eq!(s.press(0, -1, 4.0, 3000.0), 0.0);
-        s.cancel();
-        assert_eq!(s.press(5000, 1, 2995.0, 3000.0), 2999.0);
-        s.cancel();
-        // Unknown duration: no upper limit
-        assert_eq!(s.press(9000, 1, 5000.0, 0.0), 5010.0);
     }
 }

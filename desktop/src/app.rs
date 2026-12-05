@@ -870,9 +870,12 @@ impl JustinDrApp {
         }
     }
 
-    pub fn seek_share(&mut self, share: f32, cx: &mut Context<Self>) {
-        let _ = self.with_top(|s, env| s.seek_share(share, env));
-        cx.notify();
+    /// The pointer on the player's seek bar (`screens/scrub.rs`)
+    pub fn bar_mouse(&mut self, ev: crate::screens::scrub::BarMouse, cx: &mut Context<Self>) {
+        let (r, _) = self.with_top(|s, env| s.bar_mouse(ev, env));
+        if r != Some(false) {
+            cx.notify();
+        }
     }
 
     fn mouse_moved(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {

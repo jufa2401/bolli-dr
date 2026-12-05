@@ -25,7 +25,9 @@ pub enum PlayState {
 /// How exactly a seek lands
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Seek {
-    /// At the nearest keyframe before the time (quick: held arrow keys)
+    /// At the nearest keyframe before the time (quick). No caller since the keys scrub without seeking (0.8.0); the
+    /// backends keep the quick path
+    #[allow(dead_code)]
     Fast,
     /// At the time itself (the resume position, a click on the bar, the presses' final target)
     Exact,
